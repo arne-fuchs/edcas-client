@@ -1,48 +1,57 @@
 <div align="center">
 
-<img src="assets/graphics/logo/edcas.png" alt="EDCAS logo" width="256">
+<img src="assets/graphics/logo/edcas_128.png" alt="EDCAS logo" width="128">
 
-# EDCAS — Elite Dangerous Commander Assistant System
+# EDCAS client
 
-**This repository is used for issue tracking only.**
+**Elite Dangerous Commander Assistant System, the desktop client**
 
-The development of EDCAS has moved to a private repository. The official
-source code and ready-to-use builds of the client are available on the
-EDCAS website.
-
-[Website](https://edcas.de) · [Client downloads & source code](https://edcas.de/client)
+[Website](https://edcas.de) · [Downloads](https://edcas.de/client) · [Discord](https://discord.gg/T623MPQvja) · [Issues](https://github.com/arne-fuchs/edcas-client/issues) · [Ko-fi](https://ko-fi.com/cmdrfexx)
 
 </div>
 
-## Downloads
+## This repository is a mirror
 
-Pick your platform on the [client page](https://edcas.de/client) — Linux,
-Windows, Debian `.deb`, Arch `.pkg.tar.zst`, and the client source code
-(`.tar.gz`, builds with `cargo`) are all provided there. Each download shows
-its SHA-256 so you can verify what you install.
+The client is developed in another repository. This one is a read-only copy of the
+client's source, written here automatically with every release: one commit per release,
+the same files as the source code download on [edcas.de/client](https://edcas.de/client).
 
-## Community & Support
+- **Commits made here are overwritten** by the next release, and pull requests cannot be
+  merged here. Found a bug or have a change in mind? Open an
+  [issue](https://github.com/arne-fuchs/edcas-client/issues) or come to the
+  [Discord](https://discord.gg/T623MPQvja); a patch attached there is welcome.
+- **The older branches** (`master`, `egui`, `archive/source-snapshot`) are the client as it
+  was before the move and are no longer updated.
 
-* **Discord** — help with the install, bug reports, feature requests and news
-  about every new build: [EDCAS Discord](https://discord.gg/T623MPQvja)
-* **Ko-fi** — EDCAS is free and stays free; a coffee helps keep the servers
-  running: [Support EDCAS on Ko-fi](https://ko-fi.com/cmdrfexx)
+## Where to find what
 
-## Issues
+| You want | Go to |
+|---|---|
+| A ready-to-use build (Linux, Windows, `.deb`, Arch package), each with its SHA-256 | [edcas.de/client](https://edcas.de/client) |
+| The client's manual: what it does and how to set it up | [`crates/client/README.md`](crates/client/README.md) |
+| The galaxy explorer (systems, bodies, stations, factions, markets) | [edcas.de](https://edcas.de) |
+| Help with the install, bug reports, feature requests, news of every build | [EDCAS Discord](https://discord.gg/T623MPQvja) |
+| To report a bug in writing | [Issues](https://github.com/arne-fuchs/edcas-client/issues) |
+| To support the servers and the work | [Ko-fi](https://ko-fi.com/cmdrfexx) |
 
-Bugs and feature requests are still very welcome — please open a
-[GitHub issue](https://github.com/arne-fuchs/edcas-client/issues) or bring
-them to the [EDCAS Discord](https://discord.gg/T623MPQvja).
+## What is in here
 
-## Historical source code
+- `crates/client`: the client (`edcas-client`), a desktop application in Rust.
+- `crates/common`: `edcas-common`, the types the client shares with the rest of EDCAS.
+- `crates/client/shader_mods`: the visual mods the client installs into the game on
+  request (HLSL shaders and a [3DMigoto](https://github.com/bo3b/3Dmigoto) ini), which the
+  binary embeds.
 
-The last publicly developed state of this codebase is preserved in the
-[`archive/source-snapshot`](https://github.com/arne-fuchs/edcas-client/tree/archive/source-snapshot)
-branch (tagged [`last-public-source`](https://github.com/arne-fuchs/edcas-client/releases/tag/last-public-source)).
-It is kept for reference only and is no longer maintained here.
+The EDCAS server and the web site are not part of this repository.
 
----
+## Build
 
-*Elite Dangerous is a trademark of Frontier Developments plc. This is an
-unofficial, fan-made tool and is not affiliated with or endorsed by Frontier
-Developments.*
+Rust stable; `crates/client/Cargo.toml` names the native libraries a Linux build needs.
+
+    cargo build --release -p edcas-client
+
+The binary is `target/release/edcas-client`.
+
+## Licence
+
+Apache-2.0, see [`LICENSE`](LICENSE).

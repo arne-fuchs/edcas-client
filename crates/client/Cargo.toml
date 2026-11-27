@@ -1,0 +1,66 @@
+[package]
+name = "edcas-client"
+version = "0.43.300"
+edition = "2021"
+rust-version = "1.95"
+readme = "../../README.md"
+repository = "https://github.com/arne-fuchs/edcas-client"
+license = "Apache-2.0"
+description = "Elite Dangerous Commander Assistant System — desktop client (live journal & EDDN data, exploration value, alerts)."
+
+[lib]
+crate-type = ["rlib"]
+
+# Debian packaging (cargo-deb). The CI builds the binary first (with EDCAS_BUILD
+# set) then runs `cargo deb --no-build --deb-version $CI_PIPELINE_IID`, so the
+# package version is the pipeline/build number. `$auto` pulls shared-lib deps
+# (libssl, libxcb, libspeechd) from the binary; speech-dispatcher is the runtime
+# daemon for optional voice alerts. The window's OpenGL/EGL and X11/Wayland libraries
+# are loaded at runtime (dlopen), so `$auto` can't see them and they're listed here.
+[target.'cfg(windows)'.dependencies]
+# Hide the console window Windows opens for a console binary started by double-click.
+windows-sys = { version = "0.61", features = ["Win32_System_Console"] }
+
+[package.metadata.deb]
+maintainer = "Arne Fuchs <arne-fuchs@users.noreply.github.com>"
+section = "utils"
+priority = "optional"
+depends = "$auto, speech-dispatcher, libgl1, libegl1, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libwayland-cursor0, libwayland-egl1, libx11-6, libxcursor1, libxrandr2, libxi6"
+assets = [
+    ["target/release/edcas-client", "usr/bin/edcas-client", "755"],
+    ["settings-example.json", "etc/edcas-client/settings-example.json", "644"],
+    ["packaging/edcas.desktop", "usr/share/applications/edcas-client.desktop", "644"],
+    ["../../assets/graphics/logo/edcas_128.png", "usr/share/edcas-client/edcas_128.png", "644"],
+]
+
+[features]
+
+[dependencies]
+edcas-common = { path = "../common" }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.145"
+chrono = "0.4.42"
+tracing = "0.1"
+anyhow = "1.0"
+
+# Desktop GUI. OpenGL (glow) only: wgpu would reserve ~200 MB of VRAM next to the game.
+# The feature list is hand-picked (no wgpu), so every eframe default the window needs has
+# to be named. "clipboard" is the system clipboard for text fields: built in up to 0.36, a
+# default feature since 0.37. Without it copy and paste stay inside the client. At each
+# major update, compare this list with eframe's `default`.
+eframe     = { version = "0.37", default-features = false, features = ["glow", "default_fonts", "x11", "wayland", "clipboard"] }
+egui_extras = { version = "0.37", default-features = false }
+tokio      = { version = "1.47.1", features = ["full"] }
+# As with 0.12's defaults: the system's TLS (0.13's own default is rustls with aws-lc-rs, more to cross-build for
+# Windows) and no ALPN, so HTTP/1.1 to the API as before ("native-tls" alone would switch it to HTTP/2).
+reqwest    = { version = "0.13", default-features = false, features = ["native-tls-no-alpn", "charset", "http2", "system-proxy", "blocking", "json", "gzip", "query"] }
+opener     = "0.9"
+# Reads the game's graphics override file (game_graphics.rs).
+roxmltree  = "0.21"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tracing-appender   = "0.2"
+arboard    = "3"
+# Shader mods (shader_mods.rs): the 3DMigoto download is checked against its SHA-256 and unpacked.
+sha2       = "0.11"
+zip        = { version = "9", default-features = false, features = ["deflate"] }
+tts        = "0.26"
