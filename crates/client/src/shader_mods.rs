@@ -2141,6 +2141,10 @@ pub fn comment_out(ini: &str, key: &str) -> String {
 /// `reload_config`, and 3DMigoto registers `reload_config` with hunting off too: F10 is Elite's screenshot key, so
 /// every screenshot compiled all of EDCAS's shaders again and froze the game for some 30 s (a player's report,
 /// 2026-11-26).
+///
+/// `wipe_user_config` (Ctrl+Alt+F10 in the release) goes out whole with [`comment_out`]: AltGr is Ctrl+Alt to
+/// Windows, so AltGr+F10 (Elite's large screenshot, Alt+F10, with the other Alt key) reloaded the config in the
+/// middle of the picture (a player's report, 2026-11-27).
 pub fn unbind_plain(ini: &str, key: &str) -> String {
     let plain = |l: &str| {
         is_assignment(l, key, false)
@@ -2358,7 +2362,8 @@ fn setup_ini(dir: &Path) -> Result<(), String> {
         // compile, which the game paid at every start (2026-11-27). Another 3DMigoto ignores it.
         let ini = set_option(&ini, "Rendering", "cache_custom_shaders", "1");
         // F10 is Elite's screenshot key: no reload of every shader on it.
-        unbind_plain(&unbind_plain(&ini, "reload_fixes"), "reload_config")
+        // Nor a wipe and reload on Ctrl+Alt+F10: AltGr is Ctrl+Alt, and Alt+F10 is Elite's large screenshot.
+        comment_out(&unbind_plain(&unbind_plain(&ini, "reload_fixes"), "reload_config"), "wipe_user_config")
     })
 }
 
@@ -4475,7 +4480,7 @@ ret\n";
         assert_eq!(get_option(&ini, "Rendering", "export_shaders").as_deref(), Some("1"), "the export is on until the shaders are there");
         assert_eq!(ini.matches("include = ShaderFixes\\edcas.ini").count(), 1);
         assert!(ini.contains(";analyse_frame = 1"));
-        assert!(ini.contains(";reload_fixes = no_modifiers VK_F10\n;reload_config = no_modifiers VK_F10\nwipe_user_config = ctrl alt no_shift VK_F10"), "F10 is Elite's screenshot key: {ini}");
+        assert!(ini.contains(";reload_fixes = no_modifiers VK_F10\n;reload_config = no_modifiers VK_F10\n;wipe_user_config = ctrl alt no_shift VK_F10"), "F10 is Elite's screenshot key: {ini}");
 
         // Installed, ground tint to come: the exports aren't there.
         assert_eq!(status(&dir, "1.0.0"), Status::Installed { ground_tint: false, star_light: 0 });

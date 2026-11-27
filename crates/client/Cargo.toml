@@ -1,6 +1,6 @@
 [package]
 name = "edcas-client"
-version = "0.43.300"
+version = "0.43.302"
 edition = "2021"
 rust-version = "1.95"
 readme = "../../README.md"
