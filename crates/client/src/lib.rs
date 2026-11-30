@@ -12,6 +12,7 @@ pub mod eddn;
 pub mod game_graphics;
 pub mod ground_detail;
 pub mod ground_tint;
+pub mod info_panel;
 pub mod engineering_data;
 pub mod event_shim;
 pub mod gui;

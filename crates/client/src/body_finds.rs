@@ -197,6 +197,12 @@ impl Finds {
         }
     }
 
+    /// The scan's shared snapshot, for a reader on another thread ([`crate::ground_tint`]):
+    /// it sees new finds also while the GUI draws nothing.
+    pub fn handle(&self) -> Option<Arc<std::sync::Mutex<Arc<BodyFinds>>>> {
+        self.scanner.as_ref().map(JournalFollower::handle)
+    }
+
     pub fn data(&self) -> Arc<BodyFinds> {
         self.scanner.as_ref().map(JournalFollower::snapshot).unwrap_or_default()
     }

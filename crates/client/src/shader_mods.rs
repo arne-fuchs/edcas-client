@@ -429,7 +429,7 @@ const OLD_TEXTURES: [&str; 4] = ["edcas_ground_detail.dds", "edcas_ground_relief
 
 /// Every shader `edcas.ini` runs or they include, as `SKY_SHADERS` in `install.py` (a test
 /// checks they are the same list).
-pub const SKY_SHADERS: [(&str, &str); 49] = [
+pub const SKY_SHADERS: [(&str, &str); 50] = [
     ("edcas_noise.hlsl", include_str!("../shader_mods/edcas_noise.hlsl")),
     ("edcas_clouds.hlsl", include_str!("../shader_mods/edcas_clouds.hlsl")),
     ("edcas_clouds_final.hlsl", include_str!("../shader_mods/edcas_clouds_final.hlsl")),
@@ -453,6 +453,7 @@ pub const SKY_SHADERS: [(&str, &str); 49] = [
     ("edcas_lens.hlsl", include_str!("../shader_mods/edcas_lens.hlsl")),
     ("edcas_copy.hlsl", include_str!("../shader_mods/edcas_copy.hlsl")),
     ("edcas_debug_overlay.hlsl", include_str!("../shader_mods/edcas_debug_overlay.hlsl")),
+    ("edcas_info_panel.hlsl", include_str!("../shader_mods/edcas_info_panel.hlsl")),
     ("edcas_post.hlsl", include_str!("../shader_mods/edcas_post.hlsl")),
     ("edcas_post_colour.hlsl", include_str!("../shader_mods/edcas_post_colour.hlsl")),
     ("edcas_post_blur.hlsl", include_str!("../shader_mods/edcas_post_blur.hlsl")),
@@ -660,6 +661,12 @@ const SUNSET_CENTRE: &str = "cb12";
 /// The sine of the sun's height from which down it counts as set for a point of the ground, and from
 /// which up as risen: 0.29 degrees either way, about the sun's disc from the Earth.
 const SUNSET_SINE: f32 = 0.005;
+/// The sunset counts only where the point lies on the held centre's own sphere: the radius (`cb2[12].w`)
+/// over the point's distance from the centre within this much of 1. With a centre that is not this
+/// ground's (another body's ground drawn first in the frame, or zeros) all ground within [`MASK_FAR_M`]
+/// lost its sunlight at once, in daylight (players' reports of 2026-11-21 and 2026-11-28).
+/// `star_light.py` `SUNSET_ON_SPHERE`.
+const SUNSET_ON_SPHERE: f32 = 0.2;
 
 /// The lines that take from the sun's colour in `reg.xyz` the share of the sun that has set for the
 /// ground under the pixel. Elite dims the sun by what the camera sees of it; from a few hundred
@@ -697,6 +704,11 @@ fn sunset_block(reg: &str, clock: &str) -> Vec<String> {
         format!("dp3 {reg}.w, {clock}.yzwy, {clock}.yzwy"),
         format!("rsq {reg}.w, {reg}.w"),
         format!("mul {clock}.yzw, {clock}.yyzw, {reg}.wwww"),
+        "// only where the point lies on the sphere of that centre (its radius in .w): else the centre is not this ground's".to_string(),
+        format!("mul {reg}.w, {reg}.w, {SUNSET_CENTRE}[12].w"),
+        format!("add {reg}.w, {reg}.w, l(-1.000000)"),
+        format!("lt {reg}.w, |{reg}.w|, l({SUNSET_ON_SPHERE:.6})"),
+        format!("and {clock}.x, {clock}.x, {reg}.w"),
         format!("dp3 {reg}.w, {clock}.yzwy, cb2[42].xyzx"),
         format!("mad_sat {reg}.w, {reg}.w, l({:.6}), l(0.500000)", -0.5 / SUNSET_SINE),
         format!("mad {clock}.y, {reg}.w, l(-2.000000), l(3.000000)"),
@@ -2723,6 +2735,14 @@ pub fn runtime_outdated(dir: &Path) -> bool {
 fn keeps_bytecode(bytes: &[u8]) -> bool {
     let mark: Vec<u8> = "cache_custom_shaders".encode_utf16().flat_map(u16::to_le_bytes).collect();
     bytes.windows(mark.len()).any(|w| w == mark.as_slice())
+}
+
+/// Whether the 3DMigoto the game loads can show the in-game info panel ([`crate::info_panel`]):
+/// EDCAS's build with live textures (`live_file`, 2026-11-27). An older one ignores the key
+/// and the panel's texture stays empty; an Update from Settings brings the new dll.
+pub fn live_textures(dir: &Path) -> bool {
+    let mark: Vec<u8> = "live_file".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    migoto_dll(dir).and_then(|name| fs::read(dir.join(name)).ok()).is_some_and(|b| is_edcas_dll(&b) && b.windows(mark.len()).any(|w| w == mark.as_slice()))
 }
 
 /// EDCAS's `d3d11.dll` kept beside the live one, so [`repair`] can put it back after

@@ -39,6 +39,7 @@ use crate::journal_reader::{BodyScan, JournalData, Place};
 use crate::planet_clouds::{self, Clouds, Forecast};
 use crate::planet_dust::{self, Dust};
 use crate::black_hole;
+use crate::info_panel::{self, PanelLook};
 use crate::post_effects::PostLook;
 use crate::star_light::{self, StarLight};
 use crate::settings::game_graphics::{FadeWay, GameGraphicsSettings, GaugeLook, PartLook, TintMode, DUST_REACH_RANGE, FOG_DEPTH_RANGE, MAX_LOOK_PERCENT};
@@ -300,6 +301,8 @@ pub struct Look {
     /// The post effects on the tonemapped picture (see [`crate::post_effects`]): the player's
     /// choice, whatever the place.
     pub post: PostLook,
+    /// The in-game info panel's switch and place (see [`crate::info_panel`]).
+    pub panel: PanelLook,
 }
 
 /// The rows of the HUD's shader copies ([`crate::shader_mods::hud`]).
@@ -412,7 +415,7 @@ impl HudLook {
 }
 
 impl Look {
-    pub const NONE: Look = Look { tint: Tint::NONE, clouds: Clouds::NONE, dust: Dust::NONE, detail: Detail::NONE, star: StarLight::NONE, hud: HudLook::NONE, disc: black_hole::Disc::NONE, post: PostLook::NONE };
+    pub const NONE: Look = Look { tint: Tint::NONE, clouds: Clouds::NONE, dust: Dust::NONE, detail: Detail::NONE, star: StarLight::NONE, hud: HudLook::NONE, disc: black_hole::Disc::NONE, post: PostLook::NONE, panel: PanelLook::NONE };
 
     /// The values file's lines for it.
     pub fn assignments(&self) -> Vec<(&'static str, String)> {
@@ -424,6 +427,7 @@ impl Look {
         ours.extend(self.hud.assignments());
         ours.extend(self.disc.assignments());
         ours.extend(self.post.assignments());
+        ours.extend(self.panel.assignments());
         ours
     }
 }
@@ -534,8 +538,8 @@ fn star_at(g: &GameGraphicsSettings, near: Option<&BodyScan>, lists: &[&[BodySca
 /// and the server's), for the stars that light it.
 fn look_at(g: &GameGraphicsSettings, body: Option<&BodyScan>, near: Option<&BodyScan>, lists: &[&[BodyScan]], jump: Option<&str>) -> Look {
     let dust = dust_at(g, body);
-    let disc = black_hole::at(near, lists);
-    Look { tint: tint_at(g, body), clouds: clouds_at(g, body).clouds, dust, detail: detail_at(g, body), star: star_at(g, near, lists, jump), hud: HudLook::of(g), disc, post: PostLook::of(g) }
+    let disc = if g.black_holes { black_hole::at(near, lists) } else { black_hole::Disc::NONE };
+    Look { tint: tint_at(g, body), clouds: clouds_at(g, body).clouds, dust, detail: detail_at(g, body), star: star_at(g, near, lists, jump), hud: HudLook::of(g), disc, post: PostLook::of(g), panel: PanelLook::NONE }
 }
 
 /// What the GUI and the journal reader hand to the background thread. Each part is its
@@ -546,7 +550,12 @@ pub struct Feed {
     place: Arc<Mutex<Place>>,
     /// The current system's bodies from the server, for those the journal never scanned.
     api_bodies: Mutex<Vec<BodyScan>>,
+    /// The commander's finds per body, as the journal scan of the GUI keeps them
+    /// ([`crate::body_finds::Finds::handle`]); the info panel shows the samples taken.
+    finds: Mutex<Option<FindsHandle>>,
 }
+
+type FindsHandle = Arc<Mutex<Arc<crate::body_finds::BodyFinds>>>;
 
 /// The settings the writer depends on.
 #[derive(Clone)]
@@ -567,7 +576,7 @@ fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Feed {
     pub fn new(settings: &Settings) -> Self {
-        Feed { config: Mutex::new(Config::of(settings)), place: Arc::default(), api_bodies: Mutex::default() }
+        Feed { config: Mutex::new(Config::of(settings)), place: Arc::default(), api_bodies: Mutex::default(), finds: Mutex::default() }
     }
 
     /// The current settings; picked up at the thread's next tick.
@@ -583,6 +592,11 @@ impl Feed {
     /// Where the journal reader publishes where the commander is.
     pub fn place(&self) -> Arc<Mutex<Place>> {
         Arc::clone(&self.place)
+    }
+
+    /// The finds' journal scan; `None` while there is none.
+    pub fn set_finds(&self, finds: Option<FindsHandle>) {
+        *locked(&self.finds) = finds;
     }
 }
 
@@ -627,6 +641,11 @@ impl GroundTint {
 
     pub fn set_api_bodies(&self, bodies: &[BodyScan]) {
         self.feed.set_api_bodies(bodies);
+    }
+
+    /// Hands over the finds' journal scan. Cheap; called every frame.
+    pub fn set_finds(&self, finds: Option<FindsHandle>) {
+        self.feed.set_finds(finds);
     }
 
     /// Where the journal reader publishes where the commander is.
@@ -680,20 +699,40 @@ impl Drop for GroundTint {
 /// and writes the file when that changed. Everything the thread does, bar the sleeping.
 pub fn tick(feed: &Feed, updater: &mut Updater) {
     let config = locked(&feed.config).clone();
-    let (body_name, wanted) = {
+    let (body_name, wanted, panel) = {
         let place = locked(&feed.place);
         let api = locked(&feed.api_bodies);
         let lists: [&[BodyScan]; 2] = [&place.bodies, &api];
         let body = body_here(&place.body_name, &lists);
         let near = body_here(&place.near_body_name, &lists);
         updater.note_body(&place.body_name, body, &config.graphics);
-        (place.body_name.clone(), look_at(&config.graphics, body, near, &lists, place.jump.as_deref()))
+        // The commander's own scans only: the server's bodies carry no value.
+        // Close to a body: that body. Else the system's bodies worth mapping.
+        let panel = if config.graphics.info_panel {
+            let parts = &config.graphics.info_panel_parts;
+            let finds = locked(&feed.finds).as_ref().map(|f| Arc::clone(&locked(f)));
+            let found = finds.as_deref().map_or(&[][..], |f| f.on(place.system_address, near.map_or(-1, |b| b.body_id)));
+            let content = near.and_then(|b| info_panel::planet(&place, b, found, parts)).or_else(|| info_panel::system(&place, finds.as_deref(), parts));
+            let radius = near.map_or(0.0, |b| f64::from(b.radius));
+            // Only on the body the samples were taken on.
+            let sampling = place.sampling.as_ref().filter(|s| near.is_some_and(|b| s.body_id.is_none_or(|id| id == b.body_id)));
+            let content = if parts.sample { info_panel::with_sample(content, info_panel::sample(sampling, place.stand.as_ref(), radius)) } else { content };
+            if parts.fuel_star { info_panel::with_route(content, &place) } else { content }
+        } else {
+            None
+        };
+        let panel = panel.map(|content| info_panel::Content { paint: info_panel::paint_of(&config.graphics), ..content });
+        (place.body_name.clone(), look_at(&config.graphics, body, near, &lists, place.jump.as_deref()), panel)
     };
     let dir = game_dir_of(&config.graphics.game_folder, &config.journal_directory).filter(|d| installed(d));
     // EDCAS's lens only with the star lens's copy in place (else Elite's stars stand in the physical shadow).
     let mut wanted = wanted;
     if let Some(d) = dir.as_deref() {
         wanted.disc.hole = crate::shader_mods::black_hole_lens(d, wanted.disc.hole, crate::shader_mods::Wanted::of(&config.graphics));
+    }
+    // The info panel: its picture first, then the switch, so it never shows another content's picture.
+    if let (Some(d), Some(content)) = (dir.as_deref(), &panel) {
+        wanted.panel = PanelLook { shown: updater.panel.step(d, content), place: info_panel::place_of(&config.graphics), size: info_panel::size_of(content) };
     }
     let keep_tint_on_close = config.graphics.ground_tint && config.graphics.ground_tint_mode == TintMode::Fixed;
     updater.step(dir.as_deref(), keep_tint_on_close, &body_name, wanted);
@@ -707,6 +746,8 @@ pub struct Updater {
     /// What the file was last asked to hold (ours), once known.
     target: Option<Look>,
     written: Option<Written>,
+    /// The in-game info panel's picture file.
+    panel: info_panel::Writer,
 }
 
 /// The file and the values last written to it.
@@ -886,6 +927,17 @@ mod tests {
     }
 
     #[test]
+    fn the_black_holes_switch_leaves_elites_own() {
+        let hole = BodyScan { body_id: 1, body_name: "Sagittarius A*".into(), star_type: "SupermassiveBlackHole".into(), ..Default::default() };
+        let bodies = vec![hole.clone()];
+        let lists: [&[BodyScan]; 1] = [&bodies];
+        let on = look_at(&GameGraphicsSettings::default(), Some(&hole), Some(&hole), &lists, None).disc;
+        assert!(on.hole && on.kind == black_hole::Kind::Supermassive, "{on:?}");
+        let off = GameGraphicsSettings { black_holes: false, ..GameGraphicsSettings::default() };
+        assert_eq!(look_at(&off, Some(&hole), Some(&hole), &lists, None).disc, black_hole::Disc::NONE);
+    }
+
+    #[test]
     fn the_star_light_follows_the_body_the_game_says_is_near_not_the_target() {
         let star = |id: i32, name: &str, t: &str, k: f32, r: f32, d: f32| BodyScan {
             body_id: id,
@@ -967,9 +1019,9 @@ mod tests {
         // With clouds and a tint all eighteen are written (and the dust's x515) and x505 stays; stale x, x503, y503 don't double up.
         let tinted = Tint { strength: 0.5, colour: [1.1, 1.3, 1.6] };
         let star = StarLight { colour: [1.9, 0.8, 0.2], strength: 1.0, rainbow: false };
-        let text = params_text(existing, &Look { tint: tinted, clouds: cloudy, dust: Dust::NONE, detail: Detail::NONE, star, hud: HudLook { gauges: [[1.0, 0.0, 0.0, 0.0], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4]], ..HudLook::NONE }, disc: black_hole::Disc::NONE, post: PostLook::NONE });
+        let text = params_text(existing, &Look { tint: tinted, clouds: cloudy, dust: Dust::NONE, detail: Detail::NONE, star, hud: HudLook { gauges: [[1.0, 0.0, 0.0, 0.0], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4]], ..HudLook::NONE }, disc: black_hole::Disc::NONE, post: PostLook::NONE, panel: PanelLook::NONE });
         let names: Vec<_> = text.lines().filter_map(|l| l.split_once(" = ")).map(|(n, _)| n).collect();
-        assert_eq!(names, ["x500", "y500", "z500", "w500", "x503", "y503", "z503", "w503", "x504", "y504", "w504", "z505", "x501", "y501", "z501", "w501", "x502", "y502", "z502", "x550", "y550", "z550", "w550", "x507", "w507", "y507", "x508", "x509", "w509", "x521", "y521", "z521", "w521", "x529", "y529", "z529", "w529", "x530", "y530", "z530", "w530", "x522", "x515", "x531", "x511", "z511", "x520", "w520", "x526", "y526", "z526", "w526", "x527", "x533", "y533", "z533", "w533", "x535", "y535", "z535", "w535", "x536", "y536", "z536", "w536", "x537", "y537", "z537", "w537", "x538", "y538", "z538", "w538", "x539", "y539", "z539", "w539", "x534", "y534", "x542", "y542", "x543", "y543", "y540", "z540", "w540", "y541", "z541", "w541", "y544", "z544", "w544", "y545", "z545", "w545", "y546", "z546", "w546", "x547", "y547", "z547", "w547", "x548", "y548", "z548", "w548", "x549", "y549", "z549", "w549", "x551", "x553", "$\\ShaderFixes\\edcas.ini\\post_w602", "$\\ShaderFixes\\edcas.ini\\post_x602", "$\\ShaderFixes\\edcas.ini\\post_y602", "$\\ShaderFixes\\edcas.ini\\post_z602", "$\\ShaderFixes\\edcas.ini\\post_z611", "$\\ShaderFixes\\edcas.ini\\post_w600", "$\\ShaderFixes\\edcas.ini\\post_y603", "$\\ShaderFixes\\edcas.ini\\post_z603", "$\\ShaderFixes\\edcas.ini\\post_y600", "$\\ShaderFixes\\edcas.ini\\post_w603", "$\\ShaderFixes\\edcas.ini\\post_z600", "$\\ShaderFixes\\edcas.ini\\post_x601", "$\\ShaderFixes\\edcas.ini\\post_z601", "$\\ShaderFixes\\edcas.ini\\post_x600", "$\\ShaderFixes\\edcas.ini\\post_x603", "$\\ShaderFixes\\edcas.ini\\post_y601", "$\\ShaderFixes\\edcas.ini\\post_x607", "$\\ShaderFixes\\edcas.ini\\post_z609", "$\\ShaderFixes\\edcas.ini\\post_x610", "$\\ShaderFixes\\edcas.ini\\post_y610", "$\\ShaderFixes\\edcas.ini\\post_z610", "$\\ShaderFixes\\edcas.ini\\post_x609", "$\\ShaderFixes\\edcas.ini\\post_y609", "$\\ShaderFixes\\edcas.ini\\post_x611", "$\\ShaderFixes\\edcas.ini\\post_y611", "$\\ShaderFixes\\edcas.ini\\post_x604", "$\\ShaderFixes\\edcas.ini\\post_y604", "$\\ShaderFixes\\edcas.ini\\post_z604", "$\\ShaderFixes\\edcas.ini\\post_x605", "$\\ShaderFixes\\edcas.ini\\post_y605", "$\\ShaderFixes\\edcas.ini\\post_z605", "$\\ShaderFixes\\edcas.ini\\post_x606", "$\\ShaderFixes\\edcas.ini\\post_y606", "$\\ShaderFixes\\edcas.ini\\post_z606", "$\\ShaderFixes\\edcas.ini\\post_w609", "$\\ShaderFixes\\edcas.ini\\daltonize_type", "$\\ShaderFixes\\edcas.ini\\post_x608", "x505", "X1"], "{text}");
+        assert_eq!(names, ["x500", "y500", "z500", "w500", "x503", "y503", "z503", "w503", "x504", "y504", "w504", "z505", "x501", "y501", "z501", "w501", "x502", "y502", "z502", "x550", "y550", "z550", "w550", "x507", "w507", "y507", "x508", "x509", "w509", "x521", "y521", "z521", "w521", "x529", "y529", "z529", "w529", "x530", "y530", "z530", "w530", "x522", "x515", "x531", "x511", "z511", "x520", "w520", "x526", "y526", "z526", "w526", "x527", "x533", "y533", "z533", "w533", "x535", "y535", "z535", "w535", "x536", "y536", "z536", "w536", "x537", "y537", "z537", "w537", "x538", "y538", "z538", "w538", "x539", "y539", "z539", "w539", "x534", "y534", "x542", "y542", "x543", "y543", "y540", "z540", "w540", "y541", "z541", "w541", "y544", "z544", "w544", "y545", "z545", "w545", "y546", "z546", "w546", "x547", "y547", "z547", "w547", "x548", "y548", "z548", "w548", "x549", "y549", "z549", "w549", "x551", "x553", "$\\ShaderFixes\\edcas.ini\\post_w602", "$\\ShaderFixes\\edcas.ini\\post_x602", "$\\ShaderFixes\\edcas.ini\\post_y602", "$\\ShaderFixes\\edcas.ini\\post_z602", "$\\ShaderFixes\\edcas.ini\\post_z611", "$\\ShaderFixes\\edcas.ini\\post_w600", "$\\ShaderFixes\\edcas.ini\\post_y603", "$\\ShaderFixes\\edcas.ini\\post_z603", "$\\ShaderFixes\\edcas.ini\\post_y600", "$\\ShaderFixes\\edcas.ini\\post_w603", "$\\ShaderFixes\\edcas.ini\\post_z600", "$\\ShaderFixes\\edcas.ini\\post_x601", "$\\ShaderFixes\\edcas.ini\\post_z601", "$\\ShaderFixes\\edcas.ini\\post_x600", "$\\ShaderFixes\\edcas.ini\\post_x603", "$\\ShaderFixes\\edcas.ini\\post_y601", "$\\ShaderFixes\\edcas.ini\\post_x607", "$\\ShaderFixes\\edcas.ini\\post_z609", "$\\ShaderFixes\\edcas.ini\\post_x610", "$\\ShaderFixes\\edcas.ini\\post_y610", "$\\ShaderFixes\\edcas.ini\\post_z610", "$\\ShaderFixes\\edcas.ini\\post_x609", "$\\ShaderFixes\\edcas.ini\\post_y609", "$\\ShaderFixes\\edcas.ini\\post_x611", "$\\ShaderFixes\\edcas.ini\\post_y611", "$\\ShaderFixes\\edcas.ini\\post_x604", "$\\ShaderFixes\\edcas.ini\\post_y604", "$\\ShaderFixes\\edcas.ini\\post_z604", "$\\ShaderFixes\\edcas.ini\\post_x605", "$\\ShaderFixes\\edcas.ini\\post_y605", "$\\ShaderFixes\\edcas.ini\\post_z605", "$\\ShaderFixes\\edcas.ini\\post_x606", "$\\ShaderFixes\\edcas.ini\\post_y606", "$\\ShaderFixes\\edcas.ini\\post_z606", "$\\ShaderFixes\\edcas.ini\\post_w609", "$\\ShaderFixes\\edcas.ini\\daltonize_type", "$\\ShaderFixes\\edcas.ini\\post_x608", "$\\ShaderFixes\\edcas.ini\\info_panel", "x505", "X1"], "{text}");
         assert!(text.contains("x533 = 1.000\n"), "the fuel bar in the spectrum: {text}");
         assert!(text.contains("x505 = 0.35\n") && text.contains("y503 = 8.000\n"), "{text}");
 

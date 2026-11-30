@@ -105,6 +105,10 @@ pub struct GameGraphicsSettings {
     /// keeping the last star's colour.
     #[serde(default = "default_true")]
     pub star_light_rainbow: bool,
+    /// EDCAS's black holes: the physical lens round a black hole and its accretion disc
+    /// ([`crate::black_hole`]). Off: Elite's own lens and no disc, as without the shader mods.
+    #[serde(default = "default_true")]
+    pub black_holes: bool,
     /// The fuel bar's switch of the releases up to 0.43.244, when the spectrum was its one look:
     /// read from an older settings file and never written again. [`Self::adopt_defaults`] moves
     /// it over to the fuel bar's look in [`Self::hud_gauges`].
@@ -149,6 +153,24 @@ pub struct GameGraphicsSettings {
     /// the physical 100 % turned the fog in front of the ship's lights white; 10 % looked right.
     #[serde(default = "default_lamp_glow")]
     pub planet_lamp_glow: u16,
+    /// The in-game info panel (see [`crate::info_panel`]): a small panel EDCAS paints, shown
+    /// inside the game over its picture. Off unless the player asks.
+    #[serde(default)]
+    pub info_panel: bool,
+    /// The info panel's colour: with the look [`PartLook::Colour`] one of the player's own
+    /// (and a second one it fades into, across the panel or up it), with any other look the
+    /// HUD's ([`crate::info_panel::paint_of`]).
+    #[serde(default = "default_info_panel_colour")]
+    pub info_panel_colour: PartSetting,
+    /// Where the info panel stands, in percent of the room it has in the picture: across
+    /// (0 the left edge, 100 the right one) and down (0 the top, 100 the bottom).
+    #[serde(default = "default_info_panel_x")]
+    pub info_panel_x: u8,
+    #[serde(default = "default_info_panel_y")]
+    pub info_panel_y: u8,
+    /// What the info panel shows: each part of it can be left out.
+    #[serde(default)]
+    pub info_panel_parts: PanelParts,
     /// Picture effects (fake HDR, film looks, blur, chromatic aberration, grain),
     /// on Elite's tonemapped picture (see [`crate::post_effects`]). All off unless the player asks.
     #[serde(default)]
@@ -191,6 +213,43 @@ pub enum FadeWay {
     Across,
     /// From the picture's bottom to its top.
     Up,
+}
+
+/// The parts of the in-game info panel ([`crate::info_panel`]), each on unless the player
+/// switches it off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PanelParts {
+    /// The system's bodies worth mapping.
+    pub mapping: bool,
+    /// The system's bodies with biological signals.
+    pub life_signals: bool,
+    /// Close to a planet: its gravity, temperature, atmosphere and volcanism.
+    pub planet: bool,
+    /// Close to a planet: what grows there.
+    pub planet_life: bool,
+    /// The next star on the route to scoop fuel at.
+    pub fuel_star: bool,
+    /// Between a plant's samples: the distance and the compass.
+    pub sample: bool,
+}
+
+impl Default for PanelParts {
+    fn default() -> Self {
+        PanelParts { mapping: true, life_signals: true, planet: true, planet_life: true, fuel_star: true, sample: true }
+    }
+}
+
+fn default_info_panel_colour() -> PartSetting {
+    PartSetting { look: PartLook::Elite, colour: "#ff820a".to_string(), fade_to: String::new(), fade_way: FadeWay::Across }
+}
+
+fn default_info_panel_x() -> u8 {
+    100
+}
+
+fn default_info_panel_y() -> u8 {
+    30
 }
 
 /// One part's look and the colour of [`PartLook::Colour`]: a name, `#rrggbb` or `r,g,b`.
@@ -611,6 +670,11 @@ impl Default for GameGraphicsSettings {
             ground_detail: true,
             ground_detail_strength: default_full_percent(),
             planet_clouds: false,
+            info_panel: false,
+            info_panel_colour: default_info_panel_colour(),
+            info_panel_x: default_info_panel_x(),
+            info_panel_y: default_info_panel_y(),
+            info_panel_parts: PanelParts::default(),
             planet_clouds_strength: default_tint_strength(),
             planet_clouds_volumetric: true,
             planet_cloud_shadows: true,
@@ -628,6 +692,7 @@ impl Default for GameGraphicsSettings {
             star_light_percent: None,
             star_light_strength_before_default: None,
             star_light_rainbow: true,
+            black_holes: true,
             fuel_bar_spectrum_before_gauge: false,
             hud_colour: false,
             hud_parts: HudParts::default(),

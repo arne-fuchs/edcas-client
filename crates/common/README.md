@@ -1,9 +1,9 @@
 # edcas-common
 
 Shared types for the [EDCAS](https://edcas.de) workspace — *Elite Dangerous
-Commander Assistant System*. This crate has no binary and no runtime logic of its
-own; it is the common vocabulary that the client, server and web app all speak so
-their wire formats can never drift apart.
+Commander Assistant System*. This crate has no binary; it is the common vocabulary that the client,
+server and web app all speak so their wire formats can never drift apart, plus the
+game knowledge more than one of them needs.
 
 It is consumed as a path dependency by [`edcas-client`](../client),
 [`edcas-server`](../server) and [`edcas-web`](../web).
@@ -12,7 +12,7 @@ It is consumed as a path dependency by [`edcas-client`](../client),
 
 - **`api`** — the request and response types for the edcas REST API
   (`SystemResponse`, `BodyResponse`, `StationResponse`, `FactionResponse`,
-  trade-route/commodity types, `DatabaseStatsResponse`, `ServerTickResponse`,
+  trade-route/commodity types, `DatabaseStatsResponse`, `SystemTickResponse`,
   `ClientVersionResponse`, the search/query parameter structs, …). The server
   serialises them, the client and web app deserialise them — one definition, both
   ends.
@@ -21,6 +21,12 @@ It is consumed as a path dependency by [`edcas-client`](../client),
   `travel` (FSDJump, Location, CarrierJump), `scan`, `station` (Docked, market /
   outfitting / shipyard), `colonisation`, and shared `types`. `JournalEvent`
   parses a raw EDDN-format message into the right typed variant.
+- **Game knowledge shared by client and web** — `exobiology` (which species a
+  body can carry, from `data/exobiology.json`, built by `scripts/exobiology/`),
+  `exploration` (credit-value estimates for scans), `codex` (region and entry
+  names, the codex page families), `system_address` (what a system address says
+  about its position), plus the helpers `format` (display formatting) and `tree`
+  (parent→child body trees).
 
 ## Why a separate crate
 

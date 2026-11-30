@@ -57,6 +57,11 @@ impl<T: JournalLog> JournalFollower<T> {
         Self { shared, stop, dir }
     }
 
+    /// Where the thread puts each new snapshot, to read it from yet another thread.
+    pub fn handle(&self) -> Arc<Mutex<Arc<T>>> {
+        Arc::clone(&self.shared)
+    }
+
     /// The latest snapshot (cheap: an `Arc` clone).
     pub fn snapshot(&self) -> Arc<T> {
         Arc::clone(&self.shared.lock().unwrap())

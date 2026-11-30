@@ -697,7 +697,7 @@ dependencies = [
 
 [[package]]
 name = "edcas-client"
-version = "0.43.302"
+version = "0.43.318"
 dependencies = [
  "anyhow",
  "arboard",

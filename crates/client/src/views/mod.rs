@@ -4,7 +4,7 @@ mod commander;
 mod construction;
 pub(super) mod engineers;
 mod event;
-mod explorer;
+pub(crate) mod explorer;
 mod factions;
 mod galaxy_map;
 pub(super) mod inventory;

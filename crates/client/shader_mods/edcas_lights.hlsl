@@ -29,6 +29,9 @@
 // less glow from 40 m (a model with the lamp records of FrameAnalysis-2026-10-28, 2026-11-10).
 #define LIGHT_FOOTPRINT 1.25
 
+// How far from the camera a lamp's glow is looked for at all, metres (lightsInMedium's first test by day).
+#define LAMPS_FAR_M 1e5
+
 float3 lightsInMedium(float3 v0, float3 v1, Ray planetRay)
 {
 	// The angle one texel of this buffer covers, before any branch (a derivative).
@@ -91,6 +94,14 @@ float3 lightsInMedium(float3 v0, float3 v1, Ray planetRay)
 	// The lights whose reach the ray passes through, tested on each record's place and range before
 	// the rest of it is decoded: 46 lamps beside a parked ship, at most LIGHTS_MAX of them taken
 	// (PERFORMANCE.md C6, 2026-11-10: every one was decoded in full for every texel).
+	// By day, before the lamps are read: no fog within LAMPS_FAR_M of the camera (the sun high over all
+	// of it), so none where any lamp shines. The test after the loop found the same, but only after every
+	// texel had gone through every lamp's place and range: 0.37 ms of the cloud pass for nothing, on foot
+	// by day with 34 lamps in the lists (`ed_frame12667.rdc`, 2026-11-29; without the glow 0 pixels differ).
+	// Takes that no lamp's light reaches further from the camera than LAMPS_FAR_M: a lamp's range is at
+	// most 100 km here (below), and Elite lists the lamps near the camera.
+	if (!fogWithin(f, LAMPS_FAR_M))
+		return 0;
 	Light lights[LIGHTS_MAX];
 	int count = 0;
 	float reach = 0;

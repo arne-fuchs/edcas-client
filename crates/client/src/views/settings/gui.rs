@@ -584,6 +584,44 @@ impl SettingsView {
                     }
                     resp.response.on_hover_text("Elite: as the game draws it. Spectrum: the colours of the rainbow along the gauge. Colour: one colour of your own. Each pixel stays as bright as Elite drew it.");
                 }
+                _ if label == super::INFO_PANEL_ROWS[0] => {
+                    let looks = super::INFO_PANEL_LOOKS;
+                    let current = looks.iter().position(|l| *l == value).unwrap_or(0);
+                    let resp = ui.scope(|ui| widgets::tab_strip(ui, &looks, current));
+                    if let Some(i) = resp.inner {
+                        if i != current {
+                            keep(ev, self.commit_value(idx, col, looks[i].to_string(), settings));
+                        }
+                    }
+                    resp.response.on_hover_text("HUD: the colour of Elite's HUD, or your own where HUD Colour gives the head-up lines or the panels one. Colour: a colour of the panel's own");
+                }
+                _ if label == super::INFO_PANEL_ROWS[1] => {
+                    // One colour, or two that fade into each other over the panel.
+                    let (first, second) = super::parse_fade(&value).unwrap_or_default();
+                    let stored = crate::theme::parse_rgb(&first).unwrap_or((255, 255, 255));
+                    self.fade_cell(ui, idx, col, &value, stored, crate::theme::parse_rgb(&second), 190.0, "#rrggbb, or two with > to fade", "The panel is painted in exactly this colour; names and values a little brighter", settings, ev);
+                    ui.add_space(10.0);
+                    self.swatches(ui, idx, &first, &GAUGE_PRESETS, settings, ev);
+                }
+                _ if label == super::INFO_PANEL_ROWS[2] => {
+                    let ways = super::FADE_WAYS;
+                    let current = ways.iter().position(|w| *w == value).unwrap_or(0);
+                    let resp = ui.scope(|ui| widgets::tab_strip(ui, &ways, current));
+                    if let Some(i) = resp.inner {
+                        if i != current {
+                            keep(ev, self.commit_value(idx, col, ways[i].to_string(), settings));
+                        }
+                    }
+                    resp.response.on_hover_text("Across: the first colour at the panel's left edge, the second at its right one. Up: the first at its bottom, the second at its top");
+                }
+                _ if label == super::INFO_PANEL_ROWS[3] => {
+                    let v = settings.game_graphics.info_panel_x;
+                    self.percent_slider(ui, idx, v, "Where the panel stands across the screen: 0 % at the left edge, 100 % at the right one. It glides there over 4 seconds — drag, or click the number to type", settings, ev);
+                }
+                _ if label == super::INFO_PANEL_ROWS[4] => {
+                    let v = settings.game_graphics.info_panel_y;
+                    self.percent_slider(ui, idx, v, "Where the panel stands down the screen: 0 % at the top, 100 % at the bottom. It glides there over 4 seconds — drag, or click the number to type", settings, ev);
+                }
                 _ if super::HUD_PART_ROWS.iter().any(|(look, _, _)| *look == label) => {
                     let looks = super::PART_LOOKS;
                     let current = looks.iter().position(|l| *l == value).unwrap_or(0);

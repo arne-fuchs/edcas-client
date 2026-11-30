@@ -1006,10 +1006,15 @@ fn tree_bodies<'a>(nodes: &'a [TreeNode], out: &mut Vec<&'a BodyScan>) {
 /// What the exobiology prediction needs to know of `body` in the system `tree` at
 /// `position`: `None` for a body nobody can land on, or one the commander didn't scan.
 pub(crate) fn exobiology_facts(tree: &[TreeNode], position: Option<[f32; 3]>, body: &BodyScan) -> Option<BodyFacts> {
-    let exo = body.exo.as_ref().filter(|_| body.landable)?;
     let mut bodies = Vec::new();
     tree_bodies(tree, &mut bodies);
-    let stars: Vec<&BodyScan> = bodies.into_iter().filter(|b| !b.star_type.is_empty()).collect();
+    exobiology_facts_among(&bodies, position, body)
+}
+
+/// [`exobiology_facts`] with the system's scanned bodies as a list.
+pub(crate) fn exobiology_facts_among(bodies: &[&BodyScan], position: Option<[f32; 3]>, body: &BodyScan) -> Option<BodyFacts> {
+    let exo = body.exo.as_ref().filter(|_| body.landable)?;
+    let stars: Vec<&BodyScan> = bodies.iter().copied().filter(|b| !b.star_type.is_empty()).collect();
     // The main star has the lowest body ID; the star a body orbits names it ("X B 3" orbits
     // "X B"), else it's the main star.
     let main = stars.iter().min_by_key(|b| b.body_id);

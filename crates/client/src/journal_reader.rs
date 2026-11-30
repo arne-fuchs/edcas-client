@@ -470,6 +470,12 @@ pub struct StatusData {
     pub legal_state: String,
     pub body_name: String,
     pub altitude: Option<f64>,
+    /// Where on the body the commander is, in degrees, the way they face (0 north, 90 east)
+    /// and the body's radius in metres: given only close to a surface.
+    pub latitude: Option<f64>,
+    pub longitude: Option<f64>,
+    pub heading: Option<f32>,
+    pub planet_radius: Option<f64>,
     pub destination: String,
     /// The targeted destination's system address and body ID (Status.json `Destination`);
     /// the ID names a body only when `destination` is that body's name.
@@ -618,6 +624,11 @@ pub struct JournalData {
     pub fss_body_count: Option<u32>,
     pub fss_non_body_count: Option<u32>,
     pub fss_all_bodies_found: bool,
+    /// The plotted route (`NavRoute.json`), from the system it was plotted in to its end;
+    /// empty without one.
+    pub route: Vec<RouteStop>,
+    /// The species the commander is taking samples of right now ([`Sampling`]).
+    pub sampling: Option<Sampling>,
     pub nav_beacon_bodies: Option<u32>,
     /// The body the commander last turned to in the current system — targeted it, approached
     /// it, dropped out of supercruise at it, or scanned it in detail (FSS or surface map) —
@@ -682,6 +693,8 @@ impl JournalData {
             fss_body_count: None,
             fss_non_body_count: None,
             fss_all_bodies_found: false,
+            route: Vec::new(),
+            sampling: None,
             nav_beacon_bodies: None,
             body_in_focus: None,
             latest_event_timestamp: String::new(),
@@ -1083,6 +1096,19 @@ impl JournalData {
                 // "Analyse" is the third and final sample — the species is now complete and sellable.
                 if e.scan_type.eq_ignore_ascii_case("Analyse") {
                     self.session.bio_species_complete += 1;
+                    self.sampling = None;
+                } else {
+                    // A first sample ("Log") or one of another species starts over, as the
+                    // sampler does. The event carries no place: Status.json's is the
+                    // commander's at most a second ago.
+                    let same = self.sampling.as_ref().is_some_and(|s| s.species == e.species && s.body_id == e.body_id);
+                    if !same || e.scan_type.eq_ignore_ascii_case("Log") {
+                        let name = e.species_localised.clone().or(e.genus_localised.clone()).unwrap_or_else(|| e.species.clone());
+                        self.sampling = Some(Sampling { genus: e.genus.clone(), species: e.species.clone(), name, body_id: e.body_id, points: Vec::new() });
+                    }
+                    if let (Some(sampling), Some(lat), Some(lon)) = (self.sampling.as_mut(), self.status.latitude, self.status.longitude) {
+                        sampling.points.push([lat, lon]);
+                    }
                 }
             }
             None => {
@@ -1813,6 +1839,51 @@ pub struct Place {
     /// class of the star being jumped to, for its light to fade in at arrival.
     pub jump: Option<String>,
     pub bodies: Vec<BodyScan>,
+    /// The current system's name, cut from the bodies' names by the in-game info panel
+    /// ([`crate::info_panel`]); empty when unknown.
+    pub system_name: String,
+    /// The current system's address (0 when unknown) and place in the galaxy (ly): the info
+    /// panel looks up the commander's finds and what can grow here with them.
+    pub system_address: i64,
+    pub position: Option<[f32; 3]>,
+    /// What the scans say of life on the body of [`Self::near_body_name`]; `None` away from
+    /// a scanned body.
+    pub near_signs: Option<Signs>,
+    /// The plotted route's systems after the one the commander is in; empty without a route,
+    /// at its end, or away from it.
+    pub route_ahead: Vec<RouteStop>,
+    /// The species being sampled and where the commander stands, for the info panel's
+    /// distance to the last samples.
+    pub sampling: Option<Sampling>,
+    pub stand: Option<Stand>,
+    /// The system's bodies with biological signals, by body id, with how many.
+    pub bio_bodies: Vec<(i32, u32)>,
+}
+
+/// The signals of one body, as the system scan (FSS) and the surface map told them.
+#[derive(Clone, Default)]
+pub struct Signs {
+    /// Biological and geological signals; `None` while no scan counted them.
+    pub bio: Option<u32>,
+    pub geo: Option<u32>,
+    /// The genera a surface map named.
+    pub genuses: Vec<GenusSignal>,
+    /// The system scan found every body: a body without a signal count then has none.
+    pub all_found: bool,
+}
+
+impl Signs {
+    fn of(data: &JournalData, body_id: i32) -> Self {
+        let saa = data.saa_data.get(&body_id);
+        let signals = saa.map(|s| &s.signals).or_else(|| data.fss_signals.get(&body_id));
+        let count = |is: fn(&BodySignal) -> bool| signals.map(|sigs| sigs.iter().filter(|s| is(s)).map(|s| s.count.max(0) as u32).sum());
+        Signs {
+            bio: count(BodySignal::is_biological),
+            geo: count(BodySignal::is_geological),
+            genuses: saa.map(|s| s.genuses.clone()).unwrap_or_default(),
+            all_found: data.fss_all_bodies_found,
+        }
+    }
 }
 
 impl Place {
@@ -1822,6 +1893,19 @@ impl Place {
             near_body_name: data.status.body_name.clone(),
             jump: data.witch_space.then(|| data.jump_star_class.clone()),
             bodies: data.bodies.clone(),
+            system_name: data.current_system.as_ref().map(|s| s.name.clone()).unwrap_or_default(),
+            system_address: data.current_system.as_ref().map_or(0, |s| s.system_address),
+            position: data.current_system.as_ref().and_then(|s| s.star_pos),
+            route_ahead: data.current_system.as_ref().and_then(|here| data.route.iter().position(|s| s.system_address == here.system_address)).map(|i| data.route[i + 1..].to_vec()).unwrap_or_default(),
+            bio_bodies: data.bodies.iter().filter_map(|b| Signs::of(data, b.body_id).bio.filter(|n| *n > 0).map(|n| (b.body_id, n))).collect(),
+            sampling: data.sampling.clone(),
+            stand: data.status.latitude.zip(data.status.longitude).map(|(latitude, longitude)| Stand {
+                latitude,
+                longitude,
+                heading: data.status.heading.unwrap_or(0.0),
+                radius: data.status.planet_radius.unwrap_or(0.0),
+            }),
+            near_signs: data.bodies.iter().find(|b| !b.body_name.is_empty() && b.body_name == data.status.body_name).map(|b| Signs::of(data, b.body_id)),
         }
     }
 }
@@ -2347,6 +2431,59 @@ fn load_onfoot_file(path: &Path) -> OnFootInventory {
 
 /// Parses `Status.json` (live ship/on-foot telemetry) into a [`StatusData`] snapshot.
 /// Returns `None` if the file is missing or unparseable so the previous snapshot is kept.
+/// The samples of one species taken so far (one or two; the third finishes it), with where
+/// each was taken, for the distance the next one needs.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Sampling {
+    /// The genus' and the species' codex symbols.
+    pub genus: String,
+    pub species: String,
+    /// The species in the game's language.
+    pub name: String,
+    pub body_id: Option<i32>,
+    /// Latitude and longitude in degrees of each sample whose place was known (none for
+    /// samples taken before EDCAS ran).
+    pub points: Vec<[f64; 2]>,
+}
+
+/// Where on a body the commander stands and the way they face.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Stand {
+    /// Degrees.
+    pub latitude: f64,
+    pub longitude: f64,
+    /// Degrees, 0 north, 90 east.
+    pub heading: f32,
+    /// The body's radius in metres; 0 when the game gave none.
+    pub radius: f64,
+}
+
+/// One system of the plotted route.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RouteStop {
+    pub name: String,
+    pub system_address: i64,
+    /// The main star's class as the game names it ("K", "TTS", "N").
+    pub star_class: String,
+    /// Galactic coordinates in ly.
+    pub pos: [f32; 3],
+}
+
+/// The route in `NavRoute.json`; empty when there is none (cleared, or no file).
+fn load_route_file(path: &Path) -> Vec<RouteStop> {
+    let Some(v) = std::fs::read_to_string(path).ok().and_then(|c| serde_json::from_str::<serde_json::Value>(&c).ok()) else { return Vec::new() };
+    let stop = |s: &serde_json::Value| {
+        let pos = s["StarPos"].as_array()?;
+        Some(RouteStop {
+            name: s["StarSystem"].as_str()?.to_string(),
+            system_address: s["SystemAddress"].as_i64()?,
+            star_class: s["StarClass"].as_str().unwrap_or_default().to_string(),
+            pos: std::array::from_fn(|i| pos.get(i).and_then(serde_json::Value::as_f64).unwrap_or(0.0) as f32),
+        })
+    };
+    v["Route"].as_array().map(|r| r.iter().filter_map(stop).collect()).unwrap_or_default()
+}
+
 fn load_status_file(path: &Path) -> Option<StatusData> {
     let content = std::fs::read_to_string(path).ok()?;
     let v: serde_json::Value = serde_json::from_str(&content).ok()?;
@@ -2367,6 +2504,10 @@ fn load_status_file(path: &Path) -> Option<StatusData> {
         legal_state: v["LegalState"].as_str().unwrap_or("").to_string(),
         body_name: v["BodyName"].as_str().unwrap_or("").to_string(),
         altitude: v["Altitude"].as_f64(),
+        latitude: v["Latitude"].as_f64(),
+        longitude: v["Longitude"].as_f64(),
+        heading: opt_f32("Heading"),
+        planet_radius: v["PlanetRadius"].as_f64(),
         destination: v["Destination"]["Name"].as_str().unwrap_or("").to_string(),
         destination_system: v["Destination"]["System"].as_i64().unwrap_or(0),
         destination_body: v["Destination"]["Body"].as_i64().unwrap_or(0) as i32,
@@ -2668,6 +2809,9 @@ fn watch_latest_file(
     let mut last_shipyard_mtime = mtime_of("Shipyard.json");
     let mut shipyard_polls = 0;
     let mut last_navroute_mtime = mtime_of("NavRoute.json");
+    // The route itself is read at once: a route plotted before EDCAS started still holds.
+    data.route = load_route_file(&dir.join("NavRoute.json"));
+    publish(sinks, data);
     let mut last_status_mtime = mtime_of("Status.json");
     let mut status_seq: u64 = 0;
 
@@ -2864,6 +3008,8 @@ fn watch_latest_file(
         if let Ok(mtime) = navroute_path.metadata().and_then(|m| m.modified()) {
             if Some(mtime) != last_navroute_mtime {
                 last_navroute_mtime = Some(mtime);
+                data.route = load_route_file(&navroute_path);
+                changed = true;
                 if let Some(ref ed_tx) = eddn_tx {
                     send_companion_to_eddn(
                         &navroute_path,

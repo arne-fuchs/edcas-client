@@ -159,6 +159,26 @@ pub(crate) const GAUGE_ROWS: [(&str, &str, &str); 6] = [
 pub(crate) const HUD_PART_ROWS: [(&str, &str, &str); 3] =
     [("  Panels and Gauges", "  Panels Colour", "  Panels Fade"), ("  Head-up Lines", "  Lines Colour", "  Lines Fade"), ("  Radar", "  Radar Colour", "  Radar Fade")];
 
+/// The in-game info panel's switch ([`crate::info_panel`]).
+pub(crate) const INFO_PANEL: &str = "In-game Info Panel";
+
+/// The info panel's rows under its switch: whose colour it takes, its own colour (one, or
+/// `first > second` for a fade), the fade's way, and its place across and down the picture.
+pub(crate) const INFO_PANEL_ROWS: [&str; 5] = ["  Info Panel Colour", "  Info Panel Own Colour", "  Info Panel Fade", "  Info Panel Across (%)", "  Info Panel Down (%)"];
+
+/// The info panel's parts, each a switch under its place: what it shows.
+pub(crate) const INFO_PANEL_PARTS: [&str; 6] =
+    ["  Show Bodies Worth Mapping", "  Show Bodies With Life Signals", "  Show Planet Facts", "  Show Planet Life", "  Show Next Fuel Star", "  Show Sample Compass"];
+
+/// The switch of an info panel part by its row's label.
+fn info_panel_part<'a>(parts: &'a mut crate::settings::game_graphics::PanelParts, label: &str) -> Option<&'a mut bool> {
+    let i = INFO_PANEL_PARTS.iter().position(|l| *l == label)?;
+    [&mut parts.mapping, &mut parts.life_signals, &mut parts.planet, &mut parts.planet_life, &mut parts.fuel_star, &mut parts.sample].into_iter().nth(i)
+}
+
+/// Whose colour the info panel takes, as the settings show it.
+pub(crate) const INFO_PANEL_LOOKS: [&str; 2] = ["HUD", "Colour"];
+
 /// The ways a part's colour fades into its second one, as the settings show them.
 pub(crate) const FADE_WAYS: [&str; 2] = ["Across", "Up"];
 
@@ -210,6 +230,30 @@ fn hud_status(settings: &Settings) -> Option<CellType> {
         ),
         Hud::Failed(why) => CellType::Info(format!("⚠ {why}"), true),
     })
+}
+
+/// What the in-game info panel does, shown under its switch.
+fn info_panel_status(settings: &Settings) -> CellType {
+    if !settings.game_graphics.info_panel {
+        return CellType::Info("Off — nothing is drawn inside the game".to_string(), false);
+    }
+    // The look at the dll (megabytes) holds for some seconds: this runs with every frame drawn.
+    static READY: std::sync::Mutex<Option<(std::path::PathBuf, std::time::Instant, bool)>> = std::sync::Mutex::new(None);
+    let ready = |dir: &std::path::Path| {
+        let mut cache = READY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        match &*cache {
+            Some((d, at, ready)) if d == dir && at.elapsed() < std::time::Duration::from_secs(5) => *ready,
+            _ => {
+                let ready = shader_mods::live_textures(dir);
+                *cache = Some((dir.to_path_buf(), std::time::Instant::now(), ready));
+                ready
+            }
+        }
+    };
+    match crate::ground_tint::game_dir(settings) {
+        Some(dir) if !ready(&dir) => CellType::Info("⚠ Needs the newer 3DMigoto file: close the game and press Update under Shader Mods".to_string(), true),
+        _ => CellType::Info("✓ Inside the game, with the cockpit's HUD: close to a planet its facts and life, else the system's bodies worth mapping and those with life signals, the next star on the route to scoop fuel at, and between a plant's samples the distance walked with a compass; off while there is nothing to show".to_string(), false),
+    }
 }
 
 /// What the planet clouds do, shown under their settings.
@@ -758,6 +802,7 @@ impl SettingsView {
                     switch("Star Light Colour", g.star_light),
                     percent("  Star Light Strength (%)", g.star_light_strength()),
                     switch("  Witch Space Rainbow", g.star_light_rainbow),
+                    switch("Black Hole Lens and Disc", g.black_holes),
                     GridRow { cells: vec![CellType::Header("Cockpit")] },
                     switch("Canopy Frost", g.planet_canopy_frost),
                     percent("  Canopy Frost Strength (%)", g.planet_canopy_frost_strength),
@@ -791,6 +836,24 @@ impl SettingsView {
                     }
                 }
                 rows.extend(hud_status(settings).map(|cell| GridRow { cells: vec![cell] }));
+                // The in-game info panel: its switch, then its colour and place as the HUD's parts have them.
+                rows.push(switch(INFO_PANEL, g.info_panel));
+                if g.info_panel {
+                    let own = g.info_panel_colour.look == PartLook::Colour;
+                    rows.push(GridRow { cells: vec![CellType::Label(INFO_PANEL_ROWS[0].to_string()), CellType::StringValue(INFO_PANEL_LOOKS[usize::from(own)].to_string())] });
+                    if own {
+                        rows.push(GridRow { cells: vec![CellType::Label(INFO_PANEL_ROWS[1].to_string()), CellType::StringValue(g.info_panel_colour.colour_text())] });
+                        if g.info_panel_colour.fades() {
+                            let way = FADE_WAYS[usize::from(g.info_panel_colour.fade_way == FadeWay::Up)];
+                            rows.push(GridRow { cells: vec![CellType::Label(INFO_PANEL_ROWS[2].to_string()), CellType::StringValue(way.to_string())] });
+                        }
+                    }
+                    rows.extend([percent(INFO_PANEL_ROWS[3], u16::from(g.info_panel_x)), percent(INFO_PANEL_ROWS[4], u16::from(g.info_panel_y))]);
+                    let p = g.info_panel_parts;
+                    let shown = [p.mapping, p.life_signals, p.planet, p.planet_life, p.fuel_star, p.sample];
+                    rows.extend(INFO_PANEL_PARTS.iter().zip(shown).map(|(label, on)| switch(label, on)));
+                }
+                rows.push(GridRow { cells: vec![info_panel_status(settings)] });
                 rows.push(GridRow { cells: vec![CellType::Header(POST_EFFECTS)] });
                 let list = g.post.list();
                 for group in crate::post_effects::GROUPS {
@@ -1151,6 +1214,44 @@ impl SettingsView {
                                     None => self.feedback = Some("Use #rrggbb, r,g,b or a colour name".to_string()),
                                 }
                             }
+                        }
+                    }
+                    Some(label) if INFO_PANEL_ROWS.contains(&label) => {
+                        let g = &mut settings.game_graphics;
+                        let row = INFO_PANEL_ROWS.iter().position(|r| *r == label).unwrap_or(0);
+                        match row {
+                            0 => match INFO_PANEL_LOOKS.iter().position(|l| l.eq_ignore_ascii_case(value.trim())) {
+                                Some(l) => {
+                                    g.info_panel_colour.look = [PartLook::Elite, PartLook::Colour][l];
+                                    info!("Updated the info panel's colour: {}", INFO_PANEL_LOOKS[l]);
+                                }
+                                None => self.feedback = Some("Expected: HUD or Colour".to_string()),
+                            },
+                            1 => match parse_fade(&value) {
+                                Some((colour, fade_to)) => {
+                                    (g.info_panel_colour.colour, g.info_panel_colour.fade_to) = (colour, fade_to);
+                                    info!("Updated the info panel's own colour: {}", g.info_panel_colour.colour_text());
+                                }
+                                None => self.feedback = Some("Use #rrggbb, r,g,b or a colour name; two with > between them fade".to_string()),
+                            },
+                            2 => match FADE_WAYS.iter().position(|w| w.eq_ignore_ascii_case(value.trim())) {
+                                Some(w) => {
+                                    g.info_panel_colour.fade_way = [FadeWay::Across, FadeWay::Up][w];
+                                    info!("Updated the info panel's fade: {}", FADE_WAYS[w]);
+                                }
+                                None => self.feedback = Some("Expected: Across or Up".to_string()),
+                            },
+                            _ => match value.trim().trim_end_matches('%').trim().parse::<u8>() {
+                                Ok(n) if n <= 100 => {
+                                    if row == 3 {
+                                        g.info_panel_x = n;
+                                    } else {
+                                        g.info_panel_y = n;
+                                    }
+                                    info!("Updated the info panel's place: {} % across, {} % down", g.info_panel_x, g.info_panel_y);
+                                }
+                                _ => self.feedback = Some("Must be a whole number 0-100".to_string()),
+                            },
                         }
                     }
                     Some(label) if HUD_PART_ROWS.iter().any(|(look, colour, fade)| [*look, *colour, *fade].contains(&label)) => {
@@ -1601,6 +1702,17 @@ impl SettingsView {
                     g.planet_canopy_frost = !g.planet_canopy_frost;
                     info!("Toggled canopy frost: {}", g.planet_canopy_frost);
                 }
+                Some(label) if INFO_PANEL_PARTS.contains(&label) => {
+                    if let Some(part) = info_panel_part(&mut settings.game_graphics.info_panel_parts, label) {
+                        *part = !*part;
+                        info!("Toggled the info panel's part{label}: {}", *part);
+                    }
+                }
+                Some(INFO_PANEL) => {
+                    let g = &mut settings.game_graphics;
+                    g.info_panel = !g.info_panel;
+                    info!("Toggled the in-game info panel: {}", g.info_panel);
+                }
                 Some("HUD Colour") => {
                     let g = &mut settings.game_graphics;
                     g.hud_colour = !g.hud_colour;
@@ -1637,6 +1749,11 @@ impl SettingsView {
                     let g = &mut settings.game_graphics;
                     g.star_light_rainbow = !g.star_light_rainbow;
                     info!("Toggled witch space rainbow: {}", g.star_light_rainbow);
+                }
+                Some("Black Hole Lens and Disc") => {
+                    let g = &mut settings.game_graphics;
+                    g.black_holes = !g.black_holes;
+                    info!("Toggled black hole lens and disc: {}", g.black_holes);
                 }
                 Some("Manage Override File") => {
                     let g = &mut settings.game_graphics;

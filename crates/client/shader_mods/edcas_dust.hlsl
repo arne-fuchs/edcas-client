@@ -623,6 +623,13 @@ float streamers(Dust d, float3 relM, float footM, float footAcrossM, float smear
 float sheetDepth(Dust d, float3 cam, float3 dir, float ground, float pixelAngle, float3 normal, float front)
 {
 	float3 hit = cam + dir * ground;
+	// No sheet beyond DUST_FAR_M or where the ray only grazes the planet (`near` is 0 there): worked out
+	// first, since the gust and the streamers after it are most of the sheet's cost (0.65 ms of the cloud
+	// pass on foot at 5160 x 2160, `ed_frame12667.rdc`, 2026-11-29) and were multiplied by that 0.
+	float meets = max(max(-dot(dir, normalize(hit)), -dot(dir, normal)), 0);
+	float near = (1 - smoothstep(DUST_NEAR_M, DUST_FAR_M, ground * d.mPerUnit)) * smoothstep(0.003, 0.02, meets);
+	[branch] if (near <= 0)
+		return 0;
 	float slope = groundSlope(dir, hit, normal);
 	float path = sheetPath(d, dir, hit, ground, d.sheetM, slope);
 	// The ground one pixel covers, in metres: stretched along the ray where it meets the
@@ -642,8 +649,7 @@ float sheetDepth(Dust d, float3 cam, float3 dir, float ground, float pixelAngle,
 	// at all; the sand ended in a straight line across the slope at eye level, which climbed it as the
 	// camera rose (the owner, 2026-11-24, `ed_frame33212.rdc`, `ed_frame39915.rdc` the camera higher).
 	// On level ground the two are the same angle.
-	float meets = max(max(-dot(dir, normalize(hit)), -dot(dir, normal)), 0);
-	float near = (1 - smoothstep(DUST_NEAR_M, DUST_FAR_M, ground * d.mPerUnit)) * smoothstep(0.003, 0.02, meets);
+	// (`meets` and `near`: at the top.)
 	// 0.12 / m was tuned for a sheet of SHEET_M: a shallower one is as much denser, so that looking
 	// straight down the sheet is as thick as it was.
 	// The sheet's floor between the gusts, 0.15, by the share of fronts: between them the ground is

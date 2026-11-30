@@ -687,6 +687,7 @@ impl App {
         self.commander.set_unsold(unsold);
         self.finds.follow(&self.settings.journal_reader.journal_directory);
         self.explorer.finds = self.finds.data();
+        self.ground_tint.set_finds(self.finds.handle());
         self.carrier.poll(&self.api, &self.owned_carriers);
     }
 }
