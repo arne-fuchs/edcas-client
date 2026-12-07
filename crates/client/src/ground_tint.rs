@@ -185,7 +185,7 @@ impl Tint {
 /// is no tint) stay as they were.
 pub fn params_text(existing: &str, look: &Look) -> String {
     let ours = look.assignments();
-    let mut text = String::from("; written by EDCAS: planet ground tint (x500 y500 z500 w500), ground detail (x511, z511, $ground_type) and its ice look's switches (x520, w520), clouds (x503 to w504, z505, x501 to w501, x502, y502, their shadow z502, the air's Rayleigh depth x550 y550 z550 and methane w550, x507, w507, y507, x508, x509, w509, x521 to w521, the waves x529 y529, the deck's cells and rows z529 w529, the fall streaks x530, the smooth veil and its halo y530 z530, a droplet layer's edges w530, the haze x522 to w522 and x528 to z528), dust (x515 to z516, x519 to w519, the haze x531 y531), the star's light (x526 y526 z526 w526, x527 the witch-space rainbow), the HUD (the gauges x533 to w533 and x535 to w539, the colour's turn and brightness x534 y534 on the panels, x542 y542 on the head-up lines, x543 y543 on the radar, a part's own colour y z w of 544 to 546, the holograms' colours y540 z540 w540 and y541 z541 w541), a black hole's accretion disc (x551 to w551, x552 to z552, the blackbody table x560 to z591) whether EDCAS's lens is on (x553) and the post effects (x600 to z611)\n");
+    let mut text = String::from("; written by EDCAS: planet ground tint (x500 y500 z500 w500), ground detail (x511, z511, $ground_type) and its ice look's switches (x520, w520), clouds (x503 to w504, z505, x501 to w501, x502, y502, their shadow z502, the air's Rayleigh depth x550 y550 z550 and methane w550, x507, w507, y507, x508, x509, w509, x521 to w521, the waves x529 y529, the deck's cells and rows z529 w529, the fall streaks x530, the smooth veil and its halo y530 z530, a droplet layer's edges w530, the haze x522 to w522 and x528 to z528), dust (x515 to z516, x519 to w519, the haze x531 y531), the star's light (x526 y526 z526 w526, x527 the witch-space rainbow), the HUD (the gauges x533 to w533 and x535 to w539, their fades x554 to w559 and y592 to w597, the colour's turn and brightness x534 y534 on the panels, x542 y542 on the head-up lines, x543 y543 on the radar, a part's own colour y z w of 544 to 546, the holograms' colours y540 z540 w540 and y541 z541 w541, the accents x598 to w598, y599 to w599 and y613 to w613), a black hole's accretion disc (x551 to w551, x552 to z552, the blackbody table x560 to z591) whether EDCAS's lens is on (x553) and the post effects (x600 to z611)\n");
     for (name, value) in &ours {
         text.push_str(&format!("{name} = {value}\n"));
     }
@@ -319,10 +319,23 @@ pub struct HudLook {
     /// The gauges in the order of [`GAUGE_ROWS`]: how far each is taken to the spectrum, and its
     /// own colour (linear light, its largest part 1) times how far it is taken to that.
     pub gauges: [[f32; 4]; 6],
+    /// The gauges' fades along themselves, in the same order: the switch (0 one colour, 1 a
+    /// fade), the colour half way and the last colour, each as the own colour is given
+    /// (`x y z w` of the gauge's row in [`GAUGE_FADE_ROWS`], `y z w` of its row in
+    /// [`GAUGE_FADE_END_ROWS`]). A fade of two colours has their mix half way.
+    pub gauge_fades: [[f32; 7]; 6],
     /// The holograms' own colours, the ship's and the target's (linear light, the largest part
     /// 1; `y540 z540 w540` and `y541 z541 w541`), all 0 for Elite's.
     pub holograms: [[f32; 3]; 2],
+    /// Elite's accents under the parts' looks ([`crate::shader_mods::ACCENT_ROWS`]): the way (0
+    /// kept, 1 folded into the looks), the active's colour, the warnings' and the marked's (each
+    /// linear light, its largest part 1, all 0 for Elite's).
+    pub accents: [f32; 10],
 }
+
+/// The rows of the accents, as [`crate::shader_mods::ACCENT_ROWS`] has them: the way and the
+/// active's colour, the warnings' colour, the marked's colour.
+const ACCENT_ROWS: [&str; 10] = ["x598", "y598", "z598", "w598", "y599", "z599", "w599", "y613", "z613", "w613"];
 
 /// The rows of the gauges, as [`crate::shader_mods::GAUGES`] has them: the fuel bar, the heat,
 /// the speed, the shields, the hull, the distributor.
@@ -334,6 +347,30 @@ const GAUGE_ROWS: [[&str; 4]; 6] = [
     ["x538", "y538", "z538", "w538"],
     ["x539", "y539", "z539", "w539"],
 ];
+
+/// The rows of the gauges' fades (as [`crate::shader_mods::GAUGE_FADE_ROWS`] has them): the
+/// switch and the colour half way along the gauge.
+const GAUGE_FADE_ROWS: [[&str; 4]; 6] = [
+    ["x554", "y554", "z554", "w554"],
+    ["x555", "y555", "z555", "w555"],
+    ["x556", "y556", "z556", "w556"],
+    ["x557", "y557", "z557", "w557"],
+    ["x558", "y558", "z558", "w558"],
+    ["x559", "y559", "z559", "w559"],
+];
+
+/// The rows of the last colours of the gauges' fades
+/// ([`crate::shader_mods::GAUGE_FADE_END_AFTER`] after their fade rows).
+const GAUGE_FADE_END_ROWS: [[&str; 3]; 6] =
+    [["y592", "z592", "w592"], ["y593", "z593", "w593"], ["y594", "z594", "w594"], ["y595", "z595", "w595"], ["y596", "z596", "w596"], ["y597", "z597", "w597"]];
+
+/// The colour half way between two (each linear light, its largest part 1), as bright as they
+/// are: what the fade of two colours passes there.
+fn half_way(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    let mix = [0, 1, 2].map(|i| (a[i] + b[i]) / 2.0);
+    let most = mix.iter().copied().fold(0.0, f32::max);
+    if most > 0.0 { mix.map(|c| c / most) } else { [1.0; 3] }
+}
 
 /// A picked colour as light (the HUD is drawn in linear light), its largest part 1: what takes
 /// it keeps the brightness Elite drew each pixel with.
@@ -361,17 +398,23 @@ const HUD_FADE_ROWS: [[&str; 4]; 3] = [["x547", "y547", "z547", "w547"], ["x548"
 const HOLOGRAM_ROWS: [[&str; 3]; 2] = [["y540", "z540", "w540"], ["y541", "z541", "w541"]];
 
 impl HudLook {
-    pub const NONE: HudLook = HudLook { parts: [[0.0; 9]; 3], gauges: [[0.0; 4]; 6], holograms: [[0.0; 3]; 2] };
+    pub const NONE: HudLook = HudLook { parts: [[0.0; 9]; 3], gauges: [[0.0; 4]; 6], gauge_fades: [[0.0; 7]; 6], holograms: [[0.0; 3]; 2], accents: [0.0; 10] };
 
     /// What the settings ask for.
     pub fn of(g: &GameGraphicsSettings) -> Self {
         let mut gauges = [[0.0; 4]; 6];
-        for (row, (_, gauge)) in gauges.iter_mut().zip(g.hud_gauges.list()) {
+        let mut gauge_fades = [[0.0; 7]; 6];
+        for ((row, fade), (_, gauge)) in gauges.iter_mut().zip(&mut gauge_fades).zip(g.hud_gauges.list()) {
             *row = match gauge.look {
                 GaugeLook::Elite => [0.0; 4],
                 GaugeLook::Spectrum => [1.0, 0.0, 0.0, 0.0],
                 GaugeLook::Colour => {
                     let light = hud_light(&gauge.colour);
+                    if gauge.fade().is_some() {
+                        let to = hud_light(&gauge.fade_to);
+                        let mid = if crate::theme::parse_rgb(&gauge.fade_mid).is_some() { hud_light(&gauge.fade_mid) } else { half_way(light, to) };
+                        *fade = [1.0, mid[0], mid[1], mid[2], to[0], to[1], to[2]];
+                    }
                     [0.0, light[0], light[1], light[2]]
                 }
             };
@@ -389,7 +432,16 @@ impl HudLook {
         });
         let hologram = |on: bool, colour: &str| if on { hud_light(colour) } else { [0.0; 3] };
         let holograms = [hologram(g.hud_hologram, &g.hud_hologram_colour), hologram(g.hud_target_hologram, &g.hud_target_hologram_colour)];
-        HudLook { parts, gauges, holograms }
+        let accent = |colour: &str| if crate::theme::parse_rgb(colour).is_some() { hud_light(colour) } else { [0.0; 3] };
+        let accents = match (g.hud_colour, g.hud_keep_accents) {
+            (false, _) => [0.0; 10],
+            (true, false) => [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            (true, true) => {
+                let (active, warn, marked) = (accent(&g.hud_active_colour), accent(&g.hud_warning_colour), accent(&g.hud_marked_colour));
+                [0.0, active[0], active[1], active[2], warn[0], warn[1], warn[2], marked[0], marked[1], marked[2]]
+            }
+        };
+        HudLook { parts, gauges, gauge_fades, holograms, accents }
     }
 
     /// The values file's lines: every row always, so a switch that goes off is written as 0.
@@ -410,6 +462,10 @@ impl HudLook {
         for (names, part) in HUD_FADE_ROWS.iter().zip(&self.parts) {
             ours.extend(names.iter().zip(&part[5..]).map(|(name, value)| (*name, format!("{value:.3}"))));
         }
+        for ((names, ends), fade) in GAUGE_FADE_ROWS.iter().zip(&GAUGE_FADE_END_ROWS).zip(&self.gauge_fades) {
+            ours.extend(names.iter().chain(ends).zip(fade).map(|(name, value)| (*name, format!("{value:.3}"))));
+        }
+        ours.extend(ACCENT_ROWS.iter().zip(&self.accents).map(|(name, value)| (*name, format!("{value:.3}"))));
         ours
     }
 }
@@ -553,6 +609,8 @@ pub struct Feed {
     /// The commander's finds per body, as the journal scan of the GUI keeps them
     /// ([`crate::body_finds::Finds::handle`]); the info panel shows the samples taken.
     finds: Mutex<Option<FindsHandle>>,
+    /// What the black hole effects do where the commander is ([`black_hole::status`]); the writer sets it.
+    black_hole_status: Mutex<String>,
 }
 
 type FindsHandle = Arc<Mutex<Arc<crate::body_finds::BodyFinds>>>;
@@ -576,7 +634,7 @@ fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Feed {
     pub fn new(settings: &Settings) -> Self {
-        Feed { config: Mutex::new(Config::of(settings)), place: Arc::default(), api_bodies: Mutex::default(), finds: Mutex::default() }
+        Feed { config: Mutex::new(Config::of(settings)), place: Arc::default(), api_bodies: Mutex::default(), finds: Mutex::default(), black_hole_status: Mutex::default() }
     }
 
     /// The current settings; picked up at the thread's next tick.
@@ -648,6 +706,12 @@ impl GroundTint {
         self.feed.set_finds(finds);
     }
 
+    /// What the black hole effects do where the commander is, as the writer last saw it; empty while they are off or
+    /// no black hole or neutron star of the system is known.
+    pub fn black_hole_status(&self) -> String {
+        locked(&self.feed.black_hole_status).clone()
+    }
+
     /// Where the journal reader publishes where the commander is.
     pub fn place(&self) -> Arc<Mutex<Place>> {
         self.feed.place()
@@ -699,12 +763,28 @@ impl Drop for GroundTint {
 /// and writes the file when that changed. Everything the thread does, bar the sleeping.
 pub fn tick(feed: &Feed, updater: &mut Updater) {
     let config = locked(&feed.config).clone();
-    let (body_name, wanted, panel) = {
+    let dir = game_dir_of(&config.graphics.game_folder, &config.journal_directory).filter(|d| installed(d));
+    let (body_name, wanted, panel, gui_focus) = {
         let place = locked(&feed.place);
         let api = locked(&feed.api_bodies);
         let lists: [&[BodyScan]; 2] = [&place.bodies, &api];
         let body = body_here(&place.body_name, &lists);
         let near = body_here(&place.near_body_name, &lists);
+        // The copy's files are looked at only at a black hole.
+        let at_hole = config.graphics.black_holes && black_hole::lens_body(near, &lists).is_some_and(black_hole::is_black_hole);
+        let copy = match dir.as_deref() {
+            Some(d) if at_hole => crate::shader_mods::lens_copy(d),
+            _ => black_hole::LensCopy::NotInstalled,
+        };
+        let said = black_hole::status(config.graphics.black_holes, near, &lists, copy);
+        let mut status = locked(&feed.black_hole_status);
+        if *status != said {
+            if !said.is_empty() {
+                info!("Black hole here: {said}");
+            }
+            *status = said;
+        }
+        drop(status);
         updater.note_body(&place.body_name, body, &config.graphics);
         // The commander's own scans only: the server's bodies carry no value.
         // Close to a body: that body. Else the system's bodies worth mapping.
@@ -722,9 +802,8 @@ pub fn tick(feed: &Feed, updater: &mut Updater) {
             None
         };
         let panel = panel.map(|content| info_panel::Content { paint: info_panel::paint_of(&config.graphics), ..content });
-        (place.body_name.clone(), look_at(&config.graphics, body, near, &lists, place.jump.as_deref()), panel)
+        (place.body_name.clone(), look_at(&config.graphics, body, near, &lists, place.jump.as_deref()), panel, place.gui_focus)
     };
-    let dir = game_dir_of(&config.graphics.game_folder, &config.journal_directory).filter(|d| installed(d));
     // EDCAS's lens only with the star lens's copy in place (else Elite's stars stand in the physical shadow).
     let mut wanted = wanted;
     if let Some(d) = dir.as_deref() {
@@ -734,6 +813,12 @@ pub fn tick(feed: &Feed, updater: &mut Updater) {
     if let (Some(d), Some(content)) = (dir.as_deref(), &panel) {
         wanted.panel = PanelLook { shown: updater.panel.step(d, content), place: info_panel::place_of(&config.graphics), size: info_panel::size_of(content) };
     }
+    // The temporal anti-aliasing only where it can run (EDCAS's DLL with the camera's shift, no ED-UP temporal
+    // anti-aliasing, not in VR): a temporal filter without the shift only blurs, and two must never run together.
+    if wanted.post.taa {
+        wanted.post.taa = dir.as_deref().is_some_and(|d| updater.taa_gate(d) == crate::post_effects::TaaGate::Ready);
+    }
+    wanted.post.map = wanted.post.taa && crate::post_effects::map_open(gui_focus);
     let keep_tint_on_close = config.graphics.ground_tint && config.graphics.ground_tint_mode == TintMode::Fixed;
     updater.step(dir.as_deref(), keep_tint_on_close, &body_name, wanted);
 }
@@ -748,6 +833,8 @@ pub struct Updater {
     written: Option<Written>,
     /// The in-game info panel's picture file.
     panel: info_panel::Writer,
+    /// The temporal anti-aliasing's gate for a game folder and when it was looked at ([`Self::taa_gate`]).
+    taa: Option<(PathBuf, std::time::Instant, crate::post_effects::TaaGate)>,
 }
 
 /// The file and the values last written to it.
@@ -761,6 +848,22 @@ struct Written {
 }
 
 impl Updater {
+    /// [`crate::shader_mods::taa_gate`] for `dir`, looked at again after 5 s: it reads the DLL (megabytes), and
+    /// this runs four times a second. An Update or Repair counts within 5 s.
+    fn taa_gate(&mut self, dir: &Path) -> crate::post_effects::TaaGate {
+        match &self.taa {
+            Some((d, at, gate)) if d == dir && at.elapsed() < Duration::from_secs(5) => *gate,
+            _ => {
+                let gate = crate::shader_mods::taa_gate(dir);
+                if self.taa.as_ref().is_none_or(|(d, _, was)| d != dir || *was != gate) {
+                    info!("Temporal anti-aliasing in {}: {gate:?}", dir.display());
+                }
+                self.taa = Some((dir.to_path_buf(), std::time::Instant::now(), gate));
+                gate
+            }
+        }
+    }
+
     /// Logs the body the commander is at once per change (2026-11-08: a tester's "no clouds"
     /// or wrong tint could not be told from the log without knowing what the scan held):
     /// its scan data as far as `BodyScan` has it, and, when the forecast gives no clouds,
@@ -1021,7 +1124,7 @@ mod tests {
         let star = StarLight { colour: [1.9, 0.8, 0.2], strength: 1.0, rainbow: false };
         let text = params_text(existing, &Look { tint: tinted, clouds: cloudy, dust: Dust::NONE, detail: Detail::NONE, star, hud: HudLook { gauges: [[1.0, 0.0, 0.0, 0.0], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4]], ..HudLook::NONE }, disc: black_hole::Disc::NONE, post: PostLook::NONE, panel: PanelLook::NONE });
         let names: Vec<_> = text.lines().filter_map(|l| l.split_once(" = ")).map(|(n, _)| n).collect();
-        assert_eq!(names, ["x500", "y500", "z500", "w500", "x503", "y503", "z503", "w503", "x504", "y504", "w504", "z505", "x501", "y501", "z501", "w501", "x502", "y502", "z502", "x550", "y550", "z550", "w550", "x507", "w507", "y507", "x508", "x509", "w509", "x521", "y521", "z521", "w521", "x529", "y529", "z529", "w529", "x530", "y530", "z530", "w530", "x522", "x515", "x531", "x511", "z511", "x520", "w520", "x526", "y526", "z526", "w526", "x527", "x533", "y533", "z533", "w533", "x535", "y535", "z535", "w535", "x536", "y536", "z536", "w536", "x537", "y537", "z537", "w537", "x538", "y538", "z538", "w538", "x539", "y539", "z539", "w539", "x534", "y534", "x542", "y542", "x543", "y543", "y540", "z540", "w540", "y541", "z541", "w541", "y544", "z544", "w544", "y545", "z545", "w545", "y546", "z546", "w546", "x547", "y547", "z547", "w547", "x548", "y548", "z548", "w548", "x549", "y549", "z549", "w549", "x551", "x553", "$\\ShaderFixes\\edcas.ini\\post_w602", "$\\ShaderFixes\\edcas.ini\\post_x602", "$\\ShaderFixes\\edcas.ini\\post_y602", "$\\ShaderFixes\\edcas.ini\\post_z602", "$\\ShaderFixes\\edcas.ini\\post_z611", "$\\ShaderFixes\\edcas.ini\\post_w600", "$\\ShaderFixes\\edcas.ini\\post_y603", "$\\ShaderFixes\\edcas.ini\\post_z603", "$\\ShaderFixes\\edcas.ini\\post_y600", "$\\ShaderFixes\\edcas.ini\\post_w603", "$\\ShaderFixes\\edcas.ini\\post_z600", "$\\ShaderFixes\\edcas.ini\\post_x601", "$\\ShaderFixes\\edcas.ini\\post_z601", "$\\ShaderFixes\\edcas.ini\\post_x600", "$\\ShaderFixes\\edcas.ini\\post_x603", "$\\ShaderFixes\\edcas.ini\\post_y601", "$\\ShaderFixes\\edcas.ini\\post_x607", "$\\ShaderFixes\\edcas.ini\\post_z609", "$\\ShaderFixes\\edcas.ini\\post_x610", "$\\ShaderFixes\\edcas.ini\\post_y610", "$\\ShaderFixes\\edcas.ini\\post_z610", "$\\ShaderFixes\\edcas.ini\\post_x609", "$\\ShaderFixes\\edcas.ini\\post_y609", "$\\ShaderFixes\\edcas.ini\\post_x611", "$\\ShaderFixes\\edcas.ini\\post_y611", "$\\ShaderFixes\\edcas.ini\\post_x604", "$\\ShaderFixes\\edcas.ini\\post_y604", "$\\ShaderFixes\\edcas.ini\\post_z604", "$\\ShaderFixes\\edcas.ini\\post_x605", "$\\ShaderFixes\\edcas.ini\\post_y605", "$\\ShaderFixes\\edcas.ini\\post_z605", "$\\ShaderFixes\\edcas.ini\\post_x606", "$\\ShaderFixes\\edcas.ini\\post_y606", "$\\ShaderFixes\\edcas.ini\\post_z606", "$\\ShaderFixes\\edcas.ini\\post_w609", "$\\ShaderFixes\\edcas.ini\\daltonize_type", "$\\ShaderFixes\\edcas.ini\\post_x608", "$\\ShaderFixes\\edcas.ini\\info_panel", "x505", "X1"], "{text}");
+        assert_eq!(names, ["x500", "y500", "z500", "w500", "x503", "y503", "z503", "w503", "x504", "y504", "w504", "z505", "x501", "y501", "z501", "w501", "x502", "y502", "z502", "x550", "y550", "z550", "w550", "x507", "w507", "y507", "x508", "x509", "w509", "x521", "y521", "z521", "w521", "x529", "y529", "z529", "w529", "x530", "y530", "z530", "w530", "x522", "x515", "x531", "x511", "z511", "x520", "w520", "x526", "y526", "z526", "w526", "x527", "x533", "y533", "z533", "w533", "x535", "y535", "z535", "w535", "x536", "y536", "z536", "w536", "x537", "y537", "z537", "w537", "x538", "y538", "z538", "w538", "x539", "y539", "z539", "w539", "x534", "y534", "x542", "y542", "x543", "y543", "y540", "z540", "w540", "y541", "z541", "w541", "y544", "z544", "w544", "y545", "z545", "w545", "y546", "z546", "w546", "x547", "y547", "z547", "w547", "x548", "y548", "z548", "w548", "x549", "y549", "z549", "w549", "x554", "y554", "z554", "w554", "y592", "z592", "w592", "x555", "y555", "z555", "w555", "y593", "z593", "w593", "x556", "y556", "z556", "w556", "y594", "z594", "w594", "x557", "y557", "z557", "w557", "y595", "z595", "w595", "x558", "y558", "z558", "w558", "y596", "z596", "w596", "x559", "y559", "z559", "w559", "y597", "z597", "w597", "x598", "y598", "z598", "w598", "y599", "z599", "w599", "y613", "z613", "w613", "x551", "x553", "$\\ShaderFixes\\edcas.ini\\post_w602", "$\\ShaderFixes\\edcas.ini\\post_x602", "$\\ShaderFixes\\edcas.ini\\post_y602", "$\\ShaderFixes\\edcas.ini\\post_z602", "$\\ShaderFixes\\edcas.ini\\post_z611", "$\\ShaderFixes\\edcas.ini\\post_w600", "$\\ShaderFixes\\edcas.ini\\post_y603", "$\\ShaderFixes\\edcas.ini\\post_z603", "$\\ShaderFixes\\edcas.ini\\post_y600", "$\\ShaderFixes\\edcas.ini\\post_w603", "$\\ShaderFixes\\edcas.ini\\post_z600", "$\\ShaderFixes\\edcas.ini\\post_x601", "$\\ShaderFixes\\edcas.ini\\post_z601", "$\\ShaderFixes\\edcas.ini\\post_x600", "$\\ShaderFixes\\edcas.ini\\post_x603", "$\\ShaderFixes\\edcas.ini\\post_y601", "$\\ShaderFixes\\edcas.ini\\post_x607", "$\\ShaderFixes\\edcas.ini\\post_z609", "$\\ShaderFixes\\edcas.ini\\post_x610", "$\\ShaderFixes\\edcas.ini\\post_y610", "$\\ShaderFixes\\edcas.ini\\post_z610", "$\\ShaderFixes\\edcas.ini\\post_x609", "$\\ShaderFixes\\edcas.ini\\post_y609", "$\\ShaderFixes\\edcas.ini\\post_x611", "$\\ShaderFixes\\edcas.ini\\post_y611", "$\\ShaderFixes\\edcas.ini\\post_x604", "$\\ShaderFixes\\edcas.ini\\post_y604", "$\\ShaderFixes\\edcas.ini\\post_z604", "$\\ShaderFixes\\edcas.ini\\post_x605", "$\\ShaderFixes\\edcas.ini\\post_y605", "$\\ShaderFixes\\edcas.ini\\post_z605", "$\\ShaderFixes\\edcas.ini\\post_x606", "$\\ShaderFixes\\edcas.ini\\post_y606", "$\\ShaderFixes\\edcas.ini\\post_z606", "$\\ShaderFixes\\edcas.ini\\post_w609", "$\\ShaderFixes\\edcas.ini\\daltonize_type", "$\\ShaderFixes\\edcas.ini\\post_x608", "$\\ShaderFixes\\edcas.ini\\taa", "$\\ShaderFixes\\edcas.ini\\taa_gui", "$\\ShaderFixes\\edcas.ini\\info_panel", "x505", "X1"], "{text}");
         assert!(text.contains("x533 = 1.000\n"), "the fuel bar in the spectrum: {text}");
         assert!(text.contains("x505 = 0.35\n") && text.contains("y503 = 8.000\n"), "{text}");
 
@@ -1235,6 +1338,32 @@ mod tests {
     }
 
     #[test]
+    fn the_huds_accents_are_elites_unless_the_player_picks_or_folds_them() {
+        let mut settings = test_settings();
+        let g = &mut settings.game_graphics;
+        // HUD Colour off: every accent row 0, whatever the accent settings say.
+        g.hud_active_colour = "#ff0000".to_string();
+        assert_eq!(HudLook::of(g).accents, [0.0; 10]);
+        // On: accents kept (way 0); a picked colour as light, its largest part 1; the others Elite's.
+        g.hud_colour = true;
+        assert_eq!(HudLook::of(g).accents, [0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        g.hud_active_colour = String::new();
+        g.hud_warning_colour = "yellow".to_string();
+        g.hud_marked_colour = "#0000ff".to_string();
+        let accents = HudLook::of(g).accents;
+        assert!(accents[..4] == [0.0; 4] && accents[4] == 1.0 && accents[5] > 0.5 && accents[6] == 0.0 && accents[7..] == [0.0, 0.0, 1.0], "{accents:?}");
+        // Off: everything takes the parts' looks, as before, and no accent colour.
+        g.hud_keep_accents = false;
+        assert_eq!(HudLook::of(g).accents, [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        let rows = HudLook::of(g).assignments();
+        for (name, value) in ACCENT_ROWS.iter().zip(["1.000", "0.000", "0.000", "0.000", "0.000", "0.000", "0.000", "0.000", "0.000", "0.000"]) {
+            assert!(rows.contains(&(name, value.to_string())), "{name}: {rows:?}");
+        }
+        // A new settings file keeps the accents.
+        assert!(crate::settings::game_graphics::GameGraphicsSettings::default().hud_keep_accents);
+    }
+
+    #[test]
     fn the_huds_colours_follow_their_settings_and_stay_when_edcas_closes() {
         use crate::settings::game_graphics::GaugeLook;
         let game = game_folder("ground-tint-hud");
@@ -1246,7 +1375,7 @@ mod tests {
         let feed = Feed::new(&settings);
         let mut updater = Updater::default();
         tick(&feed, &mut updater);
-        for name in HUD_COLOUR_ROWS.iter().flatten().chain(GAUGE_ROWS.iter().flatten()).chain(HOLOGRAM_ROWS.iter().flatten()).chain(HUD_OWN_ROWS.iter().flatten()).chain(HUD_FADE_ROWS.iter().flatten()) {
+        for name in HUD_COLOUR_ROWS.iter().flatten().chain(GAUGE_ROWS.iter().flatten()).chain(HOLOGRAM_ROWS.iter().flatten()).chain(HUD_OWN_ROWS.iter().flatten()).chain(HUD_FADE_ROWS.iter().flatten()).chain(GAUGE_FADE_ROWS.iter().flatten()).chain(GAUGE_FADE_END_ROWS.iter().flatten()) {
             assert_eq!(value(&read(), name), 0.0, "{name}: {}", read());
         }
         // On with the settings, wherever the ship is: the fuel bar's spectrum, the hue's turn in
@@ -1255,7 +1384,7 @@ mod tests {
         let g = &mut settings.game_graphics;
         (g.hud_gauges.fuel.look, g.hud_colour, g.hud_hue_shift, g.hud_brightness) = (GaugeLook::Spectrum, true, 180, 150);
         g.hud_gauges.speed.look = GaugeLook::Spectrum;
-        g.hud_gauges.heat = crate::settings::game_graphics::GaugeSetting { look: GaugeLook::Colour, colour: "#ff8000".to_string() };
+        g.hud_gauges.heat = crate::settings::game_graphics::GaugeSetting::of(GaugeLook::Colour, "#ff8000");
         (g.hud_hologram, g.hud_hologram_colour) = (true, "#0080ff".to_string());
         (g.hud_target_hologram, g.hud_target_hologram_colour) = (true, "#ff0000".to_string());
         feed.set_settings(&settings);
@@ -1298,13 +1427,26 @@ mod tests {
         assert_eq!(now("x537"), 0.0, "the shields stay Elite's: {}", read());
         // The fuel bar is a gauge like the others: a colour of its own in place of the spectrum.
         assert_eq!((now("y533"), now("z533"), now("w533")), (0.0, 0.0, 0.0), "the fuel bar in the spectrum has no colour: {}", read());
-        settings.game_graphics.hud_gauges.fuel = crate::settings::game_graphics::GaugeSetting { look: GaugeLook::Colour, colour: "#00ff00".to_string() };
+        settings.game_graphics.hud_gauges.fuel = crate::settings::game_graphics::GaugeSetting::of(GaugeLook::Colour, "#00ff00");
         feed.set_settings(&settings);
         tick(&feed, &mut updater);
         assert_eq!((now("x533"), now("y533"), now("z533"), now("w533")), (0.0, 0.0, 1.0, 0.0), "the fuel bar's own colour: {}", read());
+        assert_eq!((now("x554"), now("w592")), (0.0, 0.0), "one colour alone does not fade: {}", read());
+        // A second colour: the gauge fades into it along itself, through the mix of the two half
+        // way (green and red as light: yellow), or through a third colour.
+        settings.game_graphics.hud_gauges.fuel.fade_to = "#ff0000".to_string();
+        feed.set_settings(&settings);
+        tick(&feed, &mut updater);
+        assert_eq!((now("x554"), now("y554"), now("z554"), now("w554")), (1.0, 1.0, 1.0, 0.0), "the fuel bar's fade, half way: {}", read());
+        assert_eq!((now("y592"), now("z592"), now("w592"), now("z533"), now("x555")), (1.0, 0.0, 0.0, 1.0, 0.0), "the fuel bar's fade, its end: {}", read());
+        settings.game_graphics.hud_gauges.fuel.fade_mid = "#0000ff".to_string();
+        feed.set_settings(&settings);
+        tick(&feed, &mut updater);
+        assert_eq!((now("x554"), now("y554"), now("z554"), now("w554"), now("y592")), (1.0, 0.0, 0.0, 1.0, 1.0), "the fuel bar's fade through blue: {}", read());
         settings.game_graphics.hud_gauges.fuel.look = GaugeLook::Spectrum;
         feed.set_settings(&settings);
         tick(&feed, &mut updater);
+        assert_eq!((now("x554"), now("w554"), now("y592")), (0.0, 0.0, 0.0), "the spectrum does not fade: {}", read());
         assert_eq!((now("y540"), now("w540")), (0.0, 1.0), "the hologram: {}", read());
         assert!((now("z540") - (128.0f32 / 255.0).powf(2.2)).abs() < 0.001, "the hologram's green as light: {}", read());
         assert_eq!((now("y541"), now("z541"), now("w541")), (1.0, 0.0, 0.0), "the target's hologram: {}", read());

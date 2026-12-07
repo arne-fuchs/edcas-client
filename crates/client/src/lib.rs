@@ -1,3 +1,4 @@
+pub mod activity;
 pub mod alert_service;
 pub mod alerts;
 pub mod api_client;
@@ -8,6 +9,7 @@ pub mod carrier_log;
 pub mod cartography;
 pub mod diagnostics;
 pub mod direct_upload;
+pub mod download;
 pub mod eddn;
 pub mod game_graphics;
 pub mod ground_detail;
@@ -32,4 +34,5 @@ pub mod theme;
 pub mod todo;
 pub mod tts;
 pub mod wake;
+pub mod updater;
 pub mod views;

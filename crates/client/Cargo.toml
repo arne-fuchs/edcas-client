@@ -1,6 +1,6 @@
 [package]
 name = "edcas-client"
-version = "0.43.318"
+version = "0.43.359"
 edition = "2021"
 rust-version = "1.95"
 readme = "../../README.md"
@@ -64,3 +64,4 @@ arboard    = "3"
 sha2       = "0.11"
 zip        = { version = "9", default-features = false, features = ["deflate"] }
 tts        = "0.26"
+ed25519-dalek = "3.0.0"

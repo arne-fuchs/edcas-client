@@ -29,6 +29,8 @@ enum SettingsSection {
     Icons,
     Stars,
     Planets,
+    /// What EDCAS downloaded and changed by itself ([`crate::activity`]).
+    Update,
     About,
 }
 
@@ -44,6 +46,7 @@ impl SettingsSection {
             SettingsSection::Icons,
             SettingsSection::Stars,
             SettingsSection::Planets,
+            SettingsSection::Update,
             SettingsSection::About,
         ]
     }
@@ -59,6 +62,7 @@ impl SettingsSection {
             SettingsSection::Icons => "Icons",
             SettingsSection::Stars => "Stars",
             SettingsSection::Planets => "Planets",
+            SettingsSection::Update => "Update",
             SettingsSection::About => "About",
         }
     }
@@ -185,13 +189,24 @@ pub(crate) const FADE_WAYS: [&str; 2] = ["Across", "Up"];
 /// A part's colour as typed: one colour, or two with `>` between them for a fade. `None` when
 /// a colour is not one.
 pub(crate) fn parse_fade(value: &str) -> Option<(String, String)> {
-    let (first, second) = value.split_once('>').map_or((value, ""), |(a, b)| (a, b));
-    let (first, second) = (first.trim(), second.trim());
-    crate::theme::parse_rgb(first)?;
-    if !second.is_empty() {
-        crate::theme::parse_rgb(second)?;
+    let (first, mid, last) = parse_fade3(value)?;
+    mid.is_empty().then_some((first, last))
+}
+
+/// A gauge's colour as typed: one colour, two with `>` between them for a fade, or three for a
+/// fade through the middle one: the first, the middle one (empty for none) and the last (empty
+/// for one colour). `None` when a colour is not one.
+pub(crate) fn parse_fade3(value: &str) -> Option<(String, String, String)> {
+    let mut colours: Vec<&str> = value.split('>').map(str::trim).collect();
+    // "red >" is red alone: the second colour is not typed yet.
+    if colours.len() == 2 && colours[1].is_empty() {
+        colours.pop();
     }
-    Some((first.to_string(), second.to_string()))
+    if colours.len() > 3 || colours.iter().any(|c| crate::theme::parse_rgb(c).is_none()) {
+        return None;
+    }
+    let of = |i: usize| colours.get(i).map_or_else(String::new, |c| c.to_string());
+    Some(if colours.len() == 3 { (of(0), of(1), of(2)) } else { (of(0), String::new(), of(1)) })
 }
 
 /// The looks a part of the HUD can have, as the settings show them.
@@ -208,6 +223,13 @@ fn part_look_name(look: PartLook) -> &'static str {
 /// The holograms with a colour of their own, the ship's and the target's: the switch's label and
 /// the label of its colour row.
 pub(crate) const HOLOGRAM_ROWS: [(&str, &str); 2] = [("Ship Hologram Colour", "  Ship Colour"), ("Target Hologram Colour", "  Target Colour")];
+
+/// The accents' rows under HUD Colour: the switch that keeps Elite's colours other than its orange,
+/// the marked's colour (Elite's yellow), the active's (Elite's cyan and blue), the warnings' (Elite's red).
+pub(crate) const ACCENT_LABELS: [&str; 4] = ["  Keep Elite's Accents", "  Marked Colour", "  Active Colour", "  Warning Colour"];
+
+/// What an accent colour shows while it is Elite's own.
+pub(crate) const ACCENT_ELITE: &str = "Elite";
 
 /// How the HUD's shader copies stand, shown under the HUD's rows while one of them is on and the
 /// shader mods are installed (without them the Shader Mods row says what to do).
@@ -256,6 +278,32 @@ fn info_panel_status(settings: &Settings) -> CellType {
     }
 }
 
+/// The temporal anti-aliasing's line under its switch: on, or why it stands back ([`crate::post_effects::taa_status`]).
+fn taa_status(settings: &Settings) -> CellType {
+    if !settings.game_graphics.post.temporal_aa {
+        let (text, warn) = crate::post_effects::taa_status(false, crate::post_effects::TaaGate::NotInstalled);
+        return CellType::Info(text, warn);
+    }
+    // The look at the dll (megabytes) holds for some seconds: this runs with every frame drawn.
+    static GATE: std::sync::Mutex<Option<(std::path::PathBuf, std::time::Instant, crate::post_effects::TaaGate)>> = std::sync::Mutex::new(None);
+    let gate = match crate::ground_tint::game_dir(settings) {
+        Some(dir) => {
+            let mut cache = GATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            match &*cache {
+                Some((d, at, gate)) if *d == dir && at.elapsed() < std::time::Duration::from_secs(5) => *gate,
+                _ => {
+                    let gate = shader_mods::taa_gate(&dir);
+                    *cache = Some((dir, std::time::Instant::now(), gate));
+                    gate
+                }
+            }
+        }
+        None => crate::post_effects::TaaGate::NotInstalled,
+    };
+    let (text, warn) = crate::post_effects::taa_status(true, gate);
+    CellType::Info(text, warn)
+}
+
 /// What the planet clouds do, shown under their settings.
 fn planet_clouds_status(settings: &Settings, now: &str) -> CellType {
     if !settings.game_graphics.planet_clouds {
@@ -263,6 +311,17 @@ fn planet_clouds_status(settings: &Settings, now: &str) -> CellType {
     }
     if now.is_empty() {
         return CellType::Info("✓ The sky follows the planet you are at, while EDCAS runs".to_string(), false);
+    }
+    CellType::Info(format!("✓ {now}"), false)
+}
+
+/// What the black hole effects do, shown under their switch: why a hole has no disc, or what the lens waits for.
+fn black_holes_status(settings: &Settings, now: &str) -> CellType {
+    if !settings.game_graphics.black_holes {
+        return CellType::Info("Off — 3DMigoto shows the game's own black holes".to_string(), false);
+    }
+    if now.is_empty() {
+        return CellType::Info("✓ In a system with a black hole, once the game or edcas.de knows its scan: the lens to scale, a disc only where a companion star feeds one, Sagittarius A*'s faint flow".to_string(), false);
     }
     CellType::Info(format!("✓ {now}"), false)
 }
@@ -351,6 +410,8 @@ pub struct SettingsView {
     graphics_status: Option<(String, bool)>,
     /// What the clouds of the planet the commander is at come to, kept by the app.
     pub cloud_status: String,
+    /// What the black hole effects do where the commander is (`GroundTint::black_hole_status`).
+    pub black_hole_status: String,
     /// The shader mods job that is running (install, update, remove), what it is doing now,
     /// and how the last one ended: (message, is_warning).
     shader_rx: Option<mpsc::Receiver<shader_mods::Event>>,
@@ -389,6 +450,7 @@ impl SettingsView {
             bulk_upload_progress: None,
             graphics_status: None,
             cloud_status: String::new(),
+            black_hole_status: String::new(),
             shader_rx: None,
             shader_step: String::new(),
             shader_result: None,
@@ -520,7 +582,6 @@ impl SettingsView {
                                 return ViewEvent::TestVoice;
                             }
                             CellType::Button("[ Install ]" | "[ Update ]") => self.start_shader_job(settings, shader_mods::Job::Install),
-                            CellType::Button("[ Finish Game Shaders ]") => self.start_shader_job(settings, shader_mods::Job::FinishGameShaders),
                             CellType::Button("[ Repair ]") => self.start_shader_job(settings, shader_mods::Job::Repair),
                             CellType::Button("[ Remove ]") => self.start_shader_job(settings, shader_mods::Job::Remove),
                             CellType::Button("[ Save Diagnostics ]") => return ViewEvent::SaveDiagnostics,
@@ -643,8 +704,14 @@ impl SettingsView {
         keys
     }
 
+    /// Shows the Update page.
+    pub fn open_update(&mut self) {
+        self.section = SettingsSection::Update;
+        self.sidebar_focus = SettingsSection::all().iter().position(|s| *s == SettingsSection::Update).unwrap_or(0);
+    }
+
     fn build_grid(&self, settings: &Settings) -> Vec<GridRow> {
-        if self.section == SettingsSection::About {
+        if matches!(self.section, SettingsSection::About | SettingsSection::Update) {
             return Vec::new();
         }
         if self.is_icon_section() {
@@ -692,6 +759,14 @@ impl SettingsView {
                         CellType::Label("Send to edcas API".to_string()),
                         CellType::BoolValue(settings.edcas_api_enabled),
                     ],
+                },
+                GridRow {
+                    cells: vec![CellType::Info(
+                        "Uploads game data from your journal (systems, bodies, stations, markets, finds); \
+                         never chat, friends, wing or crew names, your commander name or FID."
+                            .to_string(),
+                        false,
+                    )],
                 },
                 GridRow {
                     cells: vec![
@@ -803,6 +878,7 @@ impl SettingsView {
                     percent("  Star Light Strength (%)", g.star_light_strength()),
                     switch("  Witch Space Rainbow", g.star_light_rainbow),
                     switch("Black Hole Lens and Disc", g.black_holes),
+                    GridRow { cells: vec![black_holes_status(settings, &self.black_hole_status)] },
                     GridRow { cells: vec![CellType::Header("Cockpit")] },
                     switch("Canopy Frost", g.planet_canopy_frost),
                     percent("  Canopy Frost Strength (%)", g.planet_canopy_frost_strength),
@@ -822,11 +898,18 @@ impl SettingsView {
                 rows.extend([
                     GridRow { cells: vec![CellType::Label("  Hue Shift (°)".to_string()), CellType::StringValue(g.hud_hue_shift.to_string())] },
                     percent("  HUD Brightness (%)", g.hud_brightness),
+                    switch(ACCENT_LABELS[0], g.hud_keep_accents),
                 ]);
+                if g.hud_keep_accents {
+                    for (label, colour) in [(ACCENT_LABELS[1], &g.hud_marked_colour), (ACCENT_LABELS[2], &g.hud_active_colour), (ACCENT_LABELS[3], &g.hud_warning_colour)] {
+                        let shown = if colour.is_empty() { ACCENT_ELITE.to_string() } else { colour.clone() };
+                        rows.push(GridRow { cells: vec![CellType::Label(label.to_string()), CellType::StringValue(shown)] });
+                    }
+                }
                 for ((label, colour_label, _), (_, gauge)) in GAUGE_ROWS.iter().zip(g.hud_gauges.list()) {
                     rows.push(GridRow { cells: vec![CellType::Label(label.to_string()), CellType::StringValue(gauge_look_name(gauge.look).to_string())] });
                     if gauge.look == GaugeLook::Colour {
-                        rows.push(GridRow { cells: vec![CellType::Label(colour_label.to_string()), CellType::StringValue(gauge.colour.clone())] });
+                        rows.push(GridRow { cells: vec![CellType::Label(colour_label.to_string()), CellType::StringValue(gauge.shown())] });
                     }
                 }
                 for (label, colour_label, on, colour) in [(HOLOGRAM_ROWS[0].0, HOLOGRAM_ROWS[0].1, g.hud_hologram, &g.hud_hologram_colour), (HOLOGRAM_ROWS[1].0, HOLOGRAM_ROWS[1].1, g.hud_target_hologram, &g.hud_target_hologram_colour)] {
@@ -860,6 +943,8 @@ impl SettingsView {
                     rows.push(GridRow { cells: vec![CellType::Header(group)] });
                     if group == crate::post_effects::AA {
                         rows.push(switch(crate::post_effects::DOWNSCALE_LABEL, g.post.supersampling_downscale));
+                        rows.push(switch(crate::post_effects::TAA_LABEL, g.post.temporal_aa));
+                        rows.push(GridRow { cells: vec![taa_status(settings)] });
                     }
                     for (effect, (_, setting)) in crate::post_effects::EFFECTS.iter().zip(list).filter(|(e, _)| e.group == group) {
                         rows.push(switch(effect.label, setting.on));
@@ -945,6 +1030,7 @@ impl SettingsView {
                     GridRow { cells: vec![CellType::Header("Discoveries")] },
                     toggle("Non-Human Signal", a.non_human_signal),
                     toggle("Guardian Signal", a.guardian_signal),
+                    toggle("Bio Signals", a.bio_signals),
                     toggle("High Bio Signals", a.high_bio_signals),
                     GridRow {
                         cells: vec![
@@ -1206,12 +1292,12 @@ impl SettingsView {
                                     None => self.feedback = Some("Expected: Elite, Spectrum or Colour".to_string()),
                                 }
                             } else {
-                                match crate::theme::parse_rgb(&value) {
-                                    Some(_) => {
-                                        gauge.colour = value.trim().to_string();
-                                        info!("Updated {}: {}", label.trim(), value.trim());
+                                match parse_fade3(&value) {
+                                    Some((colour, mid, to)) => {
+                                        (gauge.colour, gauge.fade_mid, gauge.fade_to) = (colour, mid, to);
+                                        info!("Updated {}: {}", label.trim(), gauge.shown());
                                     }
-                                    None => self.feedback = Some("Use #rrggbb, r,g,b or a colour name".to_string()),
+                                    None => self.feedback = Some("Use #rrggbb, r,g,b or a colour name; two or three with > between them fade along the gauge".to_string()),
                                 }
                             }
                         }
@@ -1283,6 +1369,23 @@ impl SettingsView {
                                     None => self.feedback = Some("Use #rrggbb, r,g,b or a colour name; two with > between them fade".to_string()),
                                 }
                             }
+                        }
+                    }
+                    Some(label) if ACCENT_LABELS[1..].contains(&label) => {
+                        let elite = value.trim().is_empty() || value.trim().eq_ignore_ascii_case(ACCENT_ELITE);
+                        if elite || crate::theme::parse_rgb(&value).is_some() {
+                            let g = &mut settings.game_graphics;
+                            let colour = if label == ACCENT_LABELS[1] {
+                                &mut g.hud_marked_colour
+                            } else if label == ACCENT_LABELS[2] {
+                                &mut g.hud_active_colour
+                            } else {
+                                &mut g.hud_warning_colour
+                            };
+                            *colour = if elite { String::new() } else { value.trim().to_string() };
+                            info!("Updated {}: {}", label.trim(), if elite { ACCENT_ELITE } else { value.trim() });
+                        } else {
+                            self.feedback = Some("Use #rrggbb, r,g,b, a colour name or Elite".to_string());
                         }
                     }
                     Some(label) if HOLOGRAM_ROWS.iter().any(|(_, colour)| *colour == label) => match crate::theme::parse_rgb(&value) {
@@ -1403,7 +1506,7 @@ impl SettingsView {
                         (&["[ Remove ]"], format!("✓ Installed (EDCAS {}) — the ground tint and the star light are ready", shader_mods::VERSION))
                     }
                     Status::Installed { ground_tint: true, star_light } if !want.star_light => (
-                        &["[ Finish Game Shaders ]", "[ Remove ]"],
+                        &["[ Remove ]"],
                         format!(
                             "✓ Installed (EDCAS {}) — the ground tint is ready; star light: {star_light} of {} game shaders copied. Star Light Colour is off, so the game is not asked for the rest",
                             shader_mods::VERSION,
@@ -1411,20 +1514,20 @@ impl SettingsView {
                         ),
                     ),
                     Status::Installed { ground_tint: true, star_light } => (
-                        &["[ Finish Game Shaders ]", "[ Remove ]"],
+                        &["[ Remove ]"],
                         format!(
-                            "✓ Installed (EDCAS {}) — the ground tint is ready; star light: {star_light} of {} game shaders copied, the rest come as the game runs (space, then a planet with an atmosphere)",
+                            "✓ Installed (EDCAS {}) — the ground tint is ready; star light: {star_light} of {} game shaders copied, the rest come as the game runs (space, then a planet with an atmosphere); EDCAS copies them when the game closes",
                             shader_mods::VERSION,
                             shader_mods::StarLightShaders::TOTAL
                         ),
                     ),
                     Status::Installed { ground_tint: false, .. } if !want.ground => (
-                        &["[ Finish Game Shaders ]", "[ Remove ]"],
+                        &["[ Remove ]"],
                         "✓ Clouds, fog and frost are installed. Ground Tint, Ground Detail and the dust are off, so the game is not asked for its ground shaders".to_string(),
                     ),
                     Status::Installed { ground_tint: false, .. } => (
-                        &["[ Finish Game Shaders ]", "[ Remove ]"],
-                        "✓ Clouds, fog and frost are installed. Ground tint: land on a planet once, then press Finish Game Shaders".to_string(),
+                        &["[ Remove ]"],
+                        "✓ Clouds, fog and frost are installed. Ground tint: land on a planet once; EDCAS makes its ground shaders when the game closes, and they count from the next game start".to_string(),
                     ),
                     Status::UpdateAvailable { installed } => (
                         &["[ Update ]", "[ Remove ]"],
@@ -1488,7 +1591,7 @@ impl SettingsView {
                 rows.push(GridRow { cells });
                 rows.push(info(text, false));
                 if old_runtime {
-                    rows.push(info("A newer 3DMigoto build is ready: it keeps the compiled shaders, so the game no longer compiles them at every start (30 to 50 s). Press Update (close the game first on Windows).".to_string(), false));
+                    rows.push(info("A newer 3DMigoto build is ready: it keeps the compiled shaders, so the game no longer compiles them at every start (30 to 50 s), it reads every line of EDHM's settings (EDHM's cockpit lighting needs it), and it can run the Temporal Anti-Aliasing (beta). Press Update (close the game first on Windows).".to_string(), false));
                 }
                 if !damage.is_empty() {
                     rows.push(info("⚠ Another installer changed the game folder (most often EDHM's, or what EDHM left behind: uninstalling EDHM keeps its d3d11.dll). Press Repair (close the game first on Windows); EDCAS also repairs it by itself when the game closes.".to_string(), true));
@@ -1718,6 +1821,11 @@ impl SettingsView {
                     g.hud_colour = !g.hud_colour;
                     info!("Toggled HUD colour: {}", g.hud_colour);
                 }
+                Some(label) if label == ACCENT_LABELS[0] => {
+                    let g = &mut settings.game_graphics;
+                    g.hud_keep_accents = !g.hud_keep_accents;
+                    info!("Toggled keeping Elite's HUD accents: {}", g.hud_keep_accents);
+                }
                 Some("Ship Hologram Colour") => {
                     let g = &mut settings.game_graphics;
                     g.hud_hologram = !g.hud_hologram;
@@ -1732,6 +1840,11 @@ impl SettingsView {
                     let p = &mut settings.game_graphics.post;
                     p.supersampling_downscale = !p.supersampling_downscale;
                     info!("Toggled supersampling downscale: {}", p.supersampling_downscale);
+                }
+                Some(crate::post_effects::TAA_LABEL) => {
+                    let p = &mut settings.game_graphics.post;
+                    p.temporal_aa = !p.temporal_aa;
+                    info!("Toggled temporal anti-aliasing (beta): {}", p.temporal_aa);
                 }
                 Some(label) if crate::post_effects::EFFECTS.iter().any(|e| e.label == label) => {
                     let effect = crate::post_effects::EFFECTS.iter().find(|e| e.label == label).map(|e| e.name).unwrap_or_default();
@@ -1821,6 +1934,7 @@ impl SettingsView {
                     Some("Low Health") => a.low_health = !a.low_health,
                     Some("Non-Human Signal") => a.non_human_signal = !a.non_human_signal,
                     Some("Guardian Signal") => a.guardian_signal = !a.guardian_signal,
+                    Some("Bio Signals") => a.bio_signals = !a.bio_signals,
                     Some("High Bio Signals") => a.high_bio_signals = !a.high_bio_signals,
                     Some("High Geo Signals") => a.high_geo_signals = !a.high_geo_signals,
                     Some("Undiscovered Valuable Body") => a.valuable_body = !a.valuable_body,

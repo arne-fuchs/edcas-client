@@ -147,20 +147,82 @@ pub fn temperature(t_scale: f64, r: f64) -> f64 {
 /// without one.
 pub fn at(near: Option<&BodyScan>, lists: &[&[BodyScan]]) -> Disc {
     let bodies: Vec<&BodyScan> = lists.iter().flat_map(|l| l.iter()).collect();
-    let here = near.map_or(0.0, |b| b.distance_from_arrival_ls);
-    let lens = match near.filter(|b| bends_light(b)) {
-        Some(b) => b,
-        None => match bodies.iter().copied().filter(|b| bends_light(b)).min_by(|a, b| {
-            (a.distance_from_arrival_ls - here).abs().total_cmp(&(b.distance_from_arrival_ls - here).abs())
-        }) {
-            Some(b) => b,
-            None => return Disc::NONE,
-        },
-    };
-    if !is_black_hole(lens) {
-        return Disc::NONE;
+    match lens_body(near, lists) {
+        Some(lens) if is_black_hole(lens) => Disc { hole: true, ..of_hole(lens, &bodies) },
+        _ => Disc::NONE,
     }
-    Disc { hole: true, ..of_hole(lens, &bodies) }
+}
+
+/// The body Elite bends the light round: `near` when it is a black hole or neutron star, else the system's one
+/// closest to it by the distance from the arrival point. `None` while no such body is known: the journal's
+/// auto-scan covers the arrival star (not Sagittarius A*: the game writes no scan of it), the rest come with the
+/// FSS or from the server.
+pub fn lens_body<'a>(near: Option<&'a BodyScan>, lists: &[&'a [BodyScan]]) -> Option<&'a BodyScan> {
+    if let Some(b) = near.filter(|b| bends_light(b)) {
+        return Some(b);
+    }
+    let here = near.map_or(0.0, |b| b.distance_from_arrival_ls);
+    lists.iter().flat_map(|l| l.iter()).filter(|b| bends_light(b)).min_by(|a, b| {
+        (a.distance_from_arrival_ls - here).abs().total_cmp(&(b.distance_from_arrival_ls - here).abs())
+    })
+}
+
+/// How EDCAS's copy of Elite's star shader (`shader_mods::STAR_VS`) stands, which the lens and the disc wait for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LensCopy {
+    /// No game folder with EDCAS's shader mods in it.
+    NotInstalled,
+    /// Neither the copy nor an export of the shader: the game makes it only at a black hole, and exports it only
+    /// from a start with the export on.
+    Missing,
+    /// The game exported the shader: the copy is made when the game closes.
+    Exported,
+    /// The copy is there; whether this game makes the sky shader EDCAS replaces (`shader_mods::SKY_LENS_PS`) is not
+    /// known yet: the export stays on at a black hole until a game session there shows it.
+    Unconfirmed,
+    /// The copy is there, but a game session at a black hole with the export on made no `shader_mods::SKY_LENS_PS`:
+    /// `edcas.ini`'s override never runs, the game's own black hole stays.
+    SkyNotMade,
+    Ready,
+}
+
+/// What the black hole effects do where the commander is, for the settings window and the diagnostics (a lone
+/// hole without a disc, or a lens waiting for the star shader's copy, looks the same as a fault from the game).
+/// Empty while they are off or no black hole or neutron star of the system is known.
+pub fn status(on: bool, near: Option<&BodyScan>, lists: &[&[BodyScan]], copy: LensCopy) -> String {
+    let Some(lens) = lens_body(near, lists).filter(|_| on) else { return String::new() };
+    let name = &lens.body_name;
+    if !is_black_hole(lens) {
+        return format!("{name} is a neutron star: the game's own lens there (EDCAS's lens is for black holes only)");
+    }
+    match copy {
+        LensCopy::NotInstalled => return format!("{name} is a black hole, but EDCAS's shader mods are not installed in the game folder"),
+        LensCopy::Missing => {
+            return format!(
+                "{name} is a black hole. EDCAS's lens and disc wait for a copy of the game's star shader, which the game makes only at a black hole: restart the game while in this system (it exports its shaders for that start, with some stutter), then once more"
+            )
+        }
+        LensCopy::Exported => return format!("{name} is a black hole. The game's star shader is exported: EDCAS makes its copy when the game closes, and the lens and disc come on at the next start"),
+        LensCopy::SkyNotMade => {
+            return format!(
+                "{name} is a black hole, but this game did not make the sky shader EDCAS replaces ({}) while it ran at a black hole with the shader export on: EDCAS's lens and disc cannot show, the game's own black hole stays. Please send the diagnostics (Settings, Save Diagnostics)",
+                crate::shader_mods::SKY_LENS_PS.join(" or ")
+            )
+        }
+        LensCopy::Ready | LensCopy::Unconfirmed => {}
+    }
+    let bodies: Vec<&BodyScan> = lists.iter().flat_map(|l| l.iter()).collect();
+    let disc = match of_hole(lens, &bodies).kind {
+        Kind::Companion => "an accretion disc fed by its companion star",
+        Kind::Supermassive => "its accretion flow, as faint as the real one's (it takes in almost nothing): next to invisible",
+        Kind::None => "no disc, as no star of its pair fills its Roche lobe: a lone black hole is dark",
+    };
+    let check = if copy == LensCopy::Unconfirmed {
+        ". Not yet confirmed that this game makes the sky shader EDCAS replaces: the shader export is on in a black hole's system until a game start there shows it (some stutter)"
+    } else {
+        ""
+    };
+    format!("{name}: EDCAS's lens, to scale (small from afar, it grows as you close in); {disc}{check}")
 }
 
 /// The disc of `hole`, among the system's `bodies`.
@@ -333,5 +395,58 @@ mod tests {
         let on = Disc { hole: true, kind: Kind::Companion, t_scale: 1e8, outer: 9e4, normal: [0.0, 1.0, 0.0] }.assignments();
         assert_eq!(on.len(), 8 + 3 * TABLE_ROWS);
         assert_eq!(on.last().unwrap().0, format!("z{}", TABLE_ROW + TABLE_ROWS as u32 - 1).as_str());
+    }
+
+    #[test]
+    fn the_status_says_why_a_hole_shows_no_disc_or_no_lens() {
+        // Report of 2026-12-02 (client 0.43.318): Scaulo MI-S e4-261, its arrival star a black hole of 8,631 m (2.9
+        // solar masses), the system's other stars two Y dwarfs thousands of ls out. Every step worked (x553 = 1,
+        // the star copy made from the player's own export) and x551 = 0: a lone hole has no disc, and nothing told
+        // the player so.
+        let hole = BodyScan { body_name: "Scaulo MI-S e4-261".into(), parents: vec![], ..body(0, "H", 2.92, 8631.0, -1, 0.0) };
+        let dwarf = BodyScan { body_name: "Scaulo MI-S e4-261 3".into(), distance_from_arrival_ls: 3800.0, ..body(6, "Y", 0.05, 4.4e7, -1, 0.0) };
+        let lists = [hole.clone(), dwarf];
+        let at_hole = |copy| status(true, None, &[&lists], copy);
+        let ready = at_hole(LensCopy::Ready);
+        assert!(ready.starts_with("Scaulo MI-S e4-261: EDCAS's lens, to scale") && ready.contains("no disc"), "{ready}");
+        assert!(at_hole(LensCopy::Missing).contains("restart the game while in this system"));
+        assert!(at_hole(LensCopy::Exported).contains("when the game closes"));
+        assert!(at_hole(LensCopy::NotInstalled).contains("not installed"));
+        // the game never made the sky shader edcas.ini replaces: said, with what to do
+        let not_made = at_hole(LensCopy::SkyNotMade);
+        assert!(not_made.contains("did not make the sky shader") && not_made.contains("aa79b1b7c92b01ac") && not_made.contains("Save Diagnostics"), "{not_made}");
+        let unconfirmed = at_hole(LensCopy::Unconfirmed);
+        assert!(unconfirmed.starts_with(&ready) && unconfirmed.contains("Not yet confirmed"), "{unconfirmed}");
+        // off, or no black hole known: nothing to say
+        assert_eq!(status(false, None, &[&lists], LensCopy::Ready), "");
+        assert_eq!(status(true, None, &[&lists[1..]], LensCopy::Ready), "");
+        // a neutron star is the game's own lens
+        let ns = BodyScan { body_name: "Plooe Thoi EP-R d4-9 A".into(), star_type: "N".into(), ..BodyScan::default() };
+        assert!(status(true, Some(&ns), &[std::slice::from_ref(&ns)], LensCopy::Ready).contains("neutron star"));
+        // a fed hole names its disc
+        let fed_hole = BodyScan { body_name: "fed".into(), ..body(1, "H", 7.0, 20_000.0, 0, 0.5e9) };
+        let pair = [fed_hole.clone(), body(2, "K", 1.0, 1.1e9, 0, 3.5e9)];
+        assert!(status(true, Some(&fed_hole), &[&pair], LensCopy::Ready).contains("accretion disc fed by its companion"));
+    }
+
+    #[test]
+    fn sagittarius_a_star_known_only_from_the_server_gets_its_flow() {
+        // The game writes no Scan of Sagittarius A* on arrival (FSDJump, then nothing: journal 2022-11-11 on the
+        // owner's machine, where every other arrival has its AutoScan). The server's body has no orbit (no mass) and
+        // no distance (app::body_from_api): the disc still comes, kind 3, at 4.3 million solar masses.
+        let sgr = BodyScan { body_id: 1, body_name: "Sagittarius A*".into(), star_type: "SupermassiveBlackHole".into(), radius: 1.0813403e10, scan_type: "API".into(), ..BodyScan::default() };
+        let source2 = BodyScan { body_id: 2, body_name: "Source 2".into(), star_type: "B".into(), scan_type: "API".into(), ..BodyScan::default() };
+        let api = [sgr.clone(), source2];
+        let journal: [BodyScan; 0] = [];
+        let d = at(None, &[&journal, &api]);
+        assert!(d.hole && d.kind == Kind::Supermassive, "{d:?}");
+        assert!((d.t_scale - t_scale(4.3e6, SGR_A) as f32).abs() < 1.0);
+        let rows = d.assignments();
+        assert!(rows.contains(&("x551", "1".to_string())) && rows.contains(&("w551", "3".to_string())), "{rows:?}");
+        let said = status(true, None, &[&journal, &api], LensCopy::Ready);
+        assert!(said.starts_with("Sagittarius A*: EDCAS's lens") && said.contains("next to invisible"), "{said}");
+        // without the server's bodies nothing is known of it: no lens, no disc, nothing said
+        assert_eq!(at(None, &[&journal]), Disc::NONE);
+        assert_eq!(status(true, None, &[&journal], LensCopy::Ready), "");
     }
 }

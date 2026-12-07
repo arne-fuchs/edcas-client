@@ -1,0 +1,225 @@
+// EDCAS's temporal anti-aliasing (client 0.43.344, beta, off by default; README.md "Temporal anti-aliasing"): the marking pass before the filter.
+// Taken over from the anti-aliasing trial's edcas_aa_trial_move.hlsl (ed-captures/aa-trial/addon23, addon24 since 0.43.345); the notes below
+// name the trial step each part came with. Needs EDCAS's 3DMigoto build of 2026-12-07 or later (the camera's
+// shift, rows 690 to 699); edcas.ini runs it only while the client's switch ($taa) is on.
+// 2026-12-07 (client 0.43.345): a block that fits the frame before unmoved better than moved by the camera's turn is
+// flagged (y 65) and compared unmoved. Docked on a rotating station's pad the camera turns with the station (the
+// owner at Legions Point: about 0.001 rad a frame, 1 to 2 pixels), and everything in view turns with it: carried
+// along by the turn every block was marked strongly and shown shifted, and the whole picture shook. See
+// README.md "Temporal anti-aliasing", the docked-station entry.
+// 0.43.347: that test is made against the kept picture (unshifted) instead of the frame before as drawn: in a plain
+// camera pan a quarter of the blocks were flagged by the frames' different shifts and blurred (README.md, the
+// motion entry of 2026-12-07; trial 34, ed-captures/aa-trial/addon34).
+// 0.43.349: in the near zone (under w690 metres, the cockpit rule) this pass now decides per block whether the scene
+// rides with the camera (y 66) or moved by its turn (y 64), the same kept-picture test, and marks nothing there; the
+// filter follows that instead of its per-pixel guess (trial 36, ed-captures/aa-trial/addon36).
+// TRIAL 23 (2026-12-07): no strong mark where the block equals the frame 8 back (see "Trial 23"
+// below; a still carrier's thin lines flickered). TRIAL 22: the marking pass. A block whose pixels differ from the frame
+// 8 back (drawn with this frame's shift, see "Trial 22" below) is marked weakly (z 0.5): the filter does not
+// widen its hold there or next to it. Trial 21 compared with the frame before, which a still line thinner than
+// a pixel never fits. No search for the way (since trial 21). One with 8 or more changed 2 x 2 patches
+// is marked strongly (z 1): the filter shows the frame as it is there, next to it, and in weak blocks up to
+// two blocks away. What follows describes trial 17 where it speaks of the way.
+// Trial 17 (2026-12-04): how things moved on their own, found from the pictures. Elite hands out no picture of
+// how things move; the filter knows the camera's turn and way only, so whatever slides while the camera rests
+// (a door's leaf, a lift's door, a ship rolling past) was read back from where it is now, where a frame ago
+// something else of it was: its paint was dragged out along its way (the owner's captures of two doors and a
+// lift, 2026-12-04; the depth is the same before and after, so no depth test saw it).
+// Here the picture is taken in blocks of 8 x 8 pixels. A block whose pixels still fit the frame before at the
+// place the camera's move gives is left alone (nearly all of a frame: this pass then costs 32 reads a block).
+// For one that does not, the frame before is searched for the place its pixels came from, up to 24 pixels
+// away, and the way is written into the block's middle pixel (the target is the scene's size, only those
+// pixels are written): x and y the way in pixels plus 32, z 1. The filter reads the kept picture from there.
+Texture2D<float4> Now : register(t110);
+// Trial 34: the kept picture (the filter's result of the frame before, unshifted), for the riding-with-the-camera test.
+Texture2D<float4> History : register(t111);
+Texture2D<float4> Depth : register(t112);
+Texture2D<float4> Prev : register(t113);
+Texture2D<float4> Old : register(t118);
+Texture1D<float4> IniParams : register(t120);
+
+float3 press(float3 c) { c = max(c, 0); return c / (1 + max(c.r, max(c.g, c.b))); }
+
+static int2 size;
+
+float fit(int2 c, int2 d)
+{
+	float sum = 0;
+	for (int y = -3; y <= 3; y += 2) {
+		for (int x = -3; x <= 3; x += 2) {
+			int2 a = c + int2(x, y);
+			float3 n = press(Now.Load(int3(a, 0)).rgb);
+			float3 p = press(Prev.Load(int3(clamp(a + d, 0, size - 1), 0)).rgb);
+			sum += dot(abs(n - p), 1);
+		}
+	}
+	return sum / 16;
+}
+
+// Trial 34 (motion round, 2026-12-07): how well the block, read where it lies without this frame's shift, fits the
+// kept picture at the place moved by `way` (pixels, between pixels too). The frames as drawn are each shifted
+// otherwise by the dll, so between two of them the true way is the camera's move plus the change of the shift (up to
+// 0.8 of a pixel); the kept picture and the unshifted read carry no shift, so only the camera's move is left.
+float3 bilin(Texture2D<float4> t, float2 px)
+{
+	float2 f = px - 0.5;
+	int2 i = int2(floor(f));
+	float2 k = f - i;
+	int2 a = clamp(i, 0, size - 1), b = clamp(i + 1, 0, size - 1);
+	return lerp(lerp(press(t.Load(int3(a.x, a.y, 0)).rgb), press(t.Load(int3(b.x, a.y, 0)).rgb), k.x),
+	            lerp(press(t.Load(int3(a.x, b.y, 0)).rgb), press(t.Load(int3(b.x, b.y, 0)).rgb), k.x), k.y);
+}
+
+float keptFit(int2 c, float2 shift, float2 way)
+{
+	float sum = 0;
+	for (int y = -4; y < 4; y++) {
+		for (int x = -4; x < 4; x++) {
+			float2 a = c + int2(x, y) + 0.5;
+			sum += dot(abs(bilin(Now, a + shift) - bilin(History, a + way)), 1);
+		}
+	}
+	return sum / 64;
+}
+
+void main(float4 at : SV_Position, out float4 o0 : SV_Target0)
+{
+	int2 ip = int2(at.xy);
+	if ((ip.x & 7) != 4 || (ip.y & 7) != 4)
+		discard;
+	o0 = float4(64, 64, 0, 1);
+	float flag = 64;
+	uint w, h, pw, ph;
+	Now.GetDimensions(w, h);
+	Prev.GetDimensions(pw, ph);
+	size = int2(w, h);
+	float4 sw = IniParams.Load(int2(690, 0));
+	if (pw != w || ph != h || ip.x < 8 || ip.y < 8 || ip.x > int(w) - 9 || ip.y > int(h) - 9)
+		return;
+	// where the block was by the camera's move (as the filter: rows 695 to 698 with the depth)
+	float2 uv = at.xy / float2(w, h);
+	int2 base = 0;
+	float2 way = 0;
+	uint dw, dh;
+	Depth.GetDimensions(dw, dh);
+	float z = dw > 0 ? Depth.Load(int3(uv * float2(dw, dh), 0)).r : 0;
+	float metres = z > 0 ? IniParams.Load(int2(699, 0)).x / z : 1e9;
+	// the ship round the camera has its own rule in the filter (trial 36: this pass still tells it whether the block
+	// rides with the camera, below, and marks nothing there)
+	bool near = metres < sw.w;
+	if (sw.z > 1.5 && IniParams.Load(int2(694, 0)).w > 0.5 && dw > 0) {
+		float4 c = float4(uv.x * 2 - 1, 1 - uv.y * 2, z, 1);
+		float4 was = float4(dot(IniParams.Load(int2(695, 0)), c), dot(IniParams.Load(int2(696, 0)), c),
+		                    dot(IniParams.Load(int2(697, 0)), c), dot(IniParams.Load(int2(698, 0)), c));
+		if (was.w <= 0)
+			return;
+		float2 uvWas = float2(was.x / was.w * 0.5 + 0.5, 0.5 - was.y / was.w * 0.5);
+		way = uvWas * float2(w, h) - at.xy;
+		base = int2(round(way));
+	}
+	// Trial 22: the weak mark (z 0.5; the filter does not widen its hold there). Against the frame before, a
+	// still line thinner than a pixel reads as changed (the two frames are shifted differently) and so the
+	// lines at a corridor's end blinked again (trial 21). The camera's shifts repeat every 8 frames: the
+	// frame 8 back was drawn with this frame's shift, a still block is the same in both to the last line,
+	// and a leaf creeping a tenth of a pixel a frame is nearly a pixel off.
+	uint ow, oh;
+	Old.GetDimensions(ow, oh);
+	float older = 0;
+	for (int yo = -3; yo <= 3; yo += 2)
+		for (int xo = -3; xo <= 3; xo += 2)
+			older += dot(abs(press(Now.Load(int3(ip + int2(xo, yo), 0)).rgb) - press(Old.Load(int3(ip + int2(xo, yo), 0)).rgb)), 1);
+	float still = fit(ip, base);
+	// The scene riding with the camera (a rotating station's inside, seen from its pad): the block fits the frame
+	// before where it is better than where the camera's turn puts it. Then it is compared there, and the filter
+	// is told (y 65) to read the kept picture there. Stars and the far side seen through the station's slot move
+	// by the turn and keep the moved place.
+	if (any(base != 0)) {
+		float stay = fit(ip, 0);
+		// Trial 34: decided against the kept picture, unshifted. The frame before as drawn fitted unmoved as well as
+		// moved on many blocks of a plain lens pan (the shift's change is as large as a slow pan's step): 27 % of
+		// the test hangar's blocks were flagged, read their kept picture a pixel off, and the thin ceiling grid was
+		// blurred away (error to the still picture 4.0 of 255 at a pixel a frame). Before the first kept picture
+		// the old test stands.
+		uint hw, hh;
+		History.GetDimensions(hw, hh);
+		float4 moved = IniParams.Load(int2(691, 0));
+		float2 shift = moved.z > 0 ? moved.xy * float2(w, h) / moved.zw : 0;
+		bool ride = hw == w && hh == h ? keptFit(ip, shift, 0) < keptFit(ip, shift, way) : stay < still;
+		// Trial 36 (motion round 2, 2026-12-07): the near zone too. In a ship parked in a hangar (captures 30301 to
+		// 30303) 56 % of the picture is nearer than w690 (30 m), the hangar included. The filter's own guess there
+		// (both places, per pixel, by how far each kept colour lies outside this frame's 3 x 3) flips from pixel to
+		// pixel; the block's fit to the kept picture does not. y 66: near and riding, y 64: near and moved; no marks.
+		if (near) {
+			if (hw == w && hh == h)
+				o0 = float4(64, keptFit(ip, shift, 0) < keptFit(ip, shift, way) ? 66 : 64, 0, 1);
+			return;
+		}
+		if (ride) {
+			still = stay;
+			base = 0;
+			flag = 65;
+			o0 = float4(64, flag, 0, 1);
+		}
+	}
+	if (near)
+		return;
+	if (ow != w || oh != h || older / 16 >= 0.02)
+		o0 = float4(64, flag, 0.5, 1);
+	// what the frames' different shifts do to a still block stays under this
+	if (still < 0.02)
+		return;
+	// A still block can fit badly too: a line thinner than a pixel is hit by one frame's shift and missed by
+	// the next, and a place a little along the line then fits better by chance (the first tries: ways found
+	// along the lamp strips and grilles of a hangar in which nothing moved, and the kept picture trembled
+	// there). So the block is searched only if it holds patches that changed: a pixel has changed when its
+	// colour lies outside what the 3 x 3 of the frame before showed round its place (a still edge stays
+	// inside that under any shift), and a missed line changes pixels one wide, a slide of two pixels or more
+	// whole patches: 2 x 2 pixels that all changed are counted, and four such are asked for.
+	float3 was[100];
+	for (int yw = 0; yw < 10; yw++)
+		for (int xw = 0; xw < 10; xw++)
+			was[yw * 10 + xw] = press(Prev.Load(int3(clamp(ip + base + int2(xw - 5, yw - 5), 0, size - 1), 0)).rgb);
+	float moved[64];
+	for (int yc = 0; yc < 8; yc++) {
+		for (int xc = 0; xc < 8; xc++) {
+			float3 n = press(Now.Load(int3(ip + int2(xc - 4, yc - 4), 0)).rgb);
+			float3 lo = 1, hi = 0;
+			for (int yn = 0; yn < 3; yn++) {
+				for (int xn = 0; xn < 3; xn++) {
+					float3 c = was[(yc + yn) * 10 + xc + xn];
+					lo = min(lo, c);
+					hi = max(hi, c);
+				}
+			}
+			float3 off = max(n - hi, lo - n);
+			moved[yc * 8 + xc] = max(off.r, max(off.g, off.b)) > 0.02 ? 1 : 0;
+		}
+	}
+	float patches = 0;
+	for (int yp = 0; yp < 7; yp++)
+		for (int xp = 0; xp < 7; xp++)
+			patches += moved[yp * 8 + xp] * moved[yp * 8 + xp + 1] * moved[yp * 8 + xp + 8] * moved[yp * 8 + xp + 9];
+	// Trial 23: a block that is the same as the frame 8 back (drawn with this frame's shift) to the last bit is
+	// not marked strongly. The owner's fleet carrier at rest flickered (captures ed_frame23547, 24312, 27878):
+	// thin dark lines on its deck, hit by one frame's shift and missed by the next, changed whole 2 x 2 patches
+	// against the frame before; 166 to 266 blocks a frame were marked strongly and shown as drawn, the others
+	// filtered, and the marked blocks were others in each frame. Against the frame 8 back those blocks are
+	// equal (mean of the pixels' largest channel difference 0 at the median and the 90th percentile). A door
+	// leaf in motion is not: under 0.001 for 0.5 % of door1's strong blocks. Looser tests let the door's slow
+	// middle part through (4 changed patches against the frame 8 back, or the 16-point test above: door1 frame
+	// 48, old edges left as stripes). With the camera moving the frame 8 back is another view: marked as before.
+	if (patches < 7.5)
+		return;
+	if (ow == w && oh == h) {
+		float same = 0;
+		for (int yd = -4; yd < 4; yd++)
+			for (int xd = -4; xd < 4; xd++) {
+				float3 e = abs(press(Now.Load(int3(ip + int2(xd, yd), 0)).rgb) - press(Old.Load(int3(ip + int2(xd, yd), 0)).rgb));
+				same += max(e.r, max(e.g, e.b));
+			}
+		if (same / 64 < 0.001)
+			return;
+	}
+	// trial 19: no search for the way; the block is marked as moving and the filter shows the frame as it is
+	o0 = float4(64, flag, 1, 1);
+}

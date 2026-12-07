@@ -82,6 +82,17 @@ const SHUTDOWN_ACTIONS: [&str; 3] = ["Exit", "Nothing", "Continue"];
 const GAME_COLOUR_NOTE: &str = "Only the colour counts here: how bright it is drawn stays the game's.";
 const GAME_FADE_NOTE: &str = "Only the colours count here: how bright they are drawn stays the game's. A fade runs across the screen, not across each panel.";
 /// Gauge colours offered as swatches next to a HUD gauge's colour field.
+const GAUGE_FADE_NOTE: &str = "Only the colours count here: how bright they are drawn stays the game's. A fade runs along the gauge: From is at the end where Spectrum has its red (the power distributor's bottom, the fuel bar's empty end), To at the other.";
+
+/// The colours a [`SettingsView::fade_cell`] fades into: the last one, and where the fade can
+/// have three (`three`), the one it passes half way.
+#[derive(Clone, Copy)]
+struct Fade {
+    mid: Option<colour_picker::Rgb>,
+    to: Option<colour_picker::Rgb>,
+    three: bool,
+}
+
 const GAUGE_PRESETS: [(&str, &str); 8] = [
     ("red", "#ff3030"),
     ("orange", "#ff8000"),
@@ -113,11 +124,11 @@ fn topic_hint(ui: &mut Ui, topic: &str) {
              10 km, none from 25 km up), at night and until the sun is about 20° up, filling the lowest \
              ground in view up to Fog Depth (on a high ridge you can be above it). At night it is as dark \
              as the night: switch on the ship's lights or the suit torch to see it.",
-        "HUD" => "HUD: the colour turns a ship's panels, its head-up lines and the radar (its disc, rings and contacts), each as its row under HUD Colour says: left Elite's, turned by the hue shift, or in one colour of its own (which paints over the second colour Elite marks things with), or in two that fade into each other across the screen (pick Fade in the colour's picker; the game loads the shaders for a fade at its next start); a contact Elite marks \
-             red (a hostile ship) stays red, the two holograms keep Elite's colours under it, and so do the SRV's and the suit's HUD. The game has two shaders for the panels, \
+        "HUD" => "HUD: the colour turns a ship's panels, its head-up lines and the radar (its disc, rings and contacts), each as its row under HUD Colour says: left Elite's, turned by the hue shift, or in one colour of its own, or in two that fade into each other across the screen (pick Fade in the colour's picker; the game loads the shaders for a fade at its next start); only Elite's orange takes the look: what Elite marks in other colours (yellow for a marked row, cyan and blue for what is active, bookmarks, the shields and allied, red for a hostile ship and warnings, green, white) keeps them while Keep Elite's Accents is on (pick a Marked, Active or Warning Colour to give those your own; off, everything takes the look as before); \
+             a contact Elite marks red (a hostile ship) stays red, the two holograms keep Elite's colours under it, and so do the SRV's and the suit's HUD. The game has two shaders for the panels, \
              with and without the cockpit's shadows, and hands EDCAS each the first time it draws with it: until it has used both, the panels keep Elite's colours where it takes the other. \
              Ship Hologram Colour gives your own ship's hologram, right of the radar, one colour, and Target \
-             Hologram Colour the target's, left of it. A gauge or a hologram with a look of its own keeps it where Elite would change the colour, as \
+             Hologram Colour the target's, left of it. A gauge with the look Colour takes one colour, or two or three that fade into each other along the gauge (the power distributor green at the bottom, orange, red at the top: pick 3 Colours in the colour's picker, or type green > orange > red). A gauge or a hologram with a look of its own keeps it where Elite would change the colour, as \
              a warning say. Everything here is off until you switch it on, and with another HUD mod (EDHM) in the \
              game folder EDCAS leaves the HUD to it.",
         "Graphics Overrides" => "Elite Dangerous reads GraphicsConfigurationOverride.xml when it starts: its values replace the \
@@ -158,6 +169,7 @@ impl SettingsView {
                 strip.cell(|ui| {
                     let caption = match self.section {
                         SettingsSection::About => "help · build",
+                        SettingsSection::Update => "downloads · changes to the game folder",
                         SettingsSection::Icons => "symbol · colour · shown",
                         SettingsSection::Stars | SettingsSection::Planets => "colour · shown",
                         SettingsSection::GameGraphics => "opt in · pick your value",
@@ -234,6 +246,7 @@ impl SettingsView {
         let body_h = (ui.available_height() - progress_h).max(40.0);
         ui.allocate_ui(vec2(ui.available_width(), body_h), |ui| match self.section {
             SettingsSection::About => about_ui(ui),
+            SettingsSection::Update => update_ui(ui, settings, ev),
             SettingsSection::Icons | SettingsSection::Stars | SettingsSection::Planets => self.icons_ui(ui, settings, ev),
             _ => self.fields_ui(ui, settings, ev),
         });
@@ -582,7 +595,7 @@ impl SettingsView {
                             keep(ev, self.commit_value(idx, col, looks[i].to_string(), settings));
                         }
                     }
-                    resp.response.on_hover_text("Elite: as the game draws it. Spectrum: the colours of the rainbow along the gauge. Colour: one colour of your own. Each pixel stays as bright as Elite drew it.");
+                    resp.response.on_hover_text("Elite: as the game draws it. Spectrum: the colours of the rainbow along the gauge. Colour: one colour of your own, or two or three that fade into each other along the gauge (pick Fade or 3 Colours in the colour's picker). Each pixel stays as bright as Elite drew it.");
                 }
                 _ if label == super::INFO_PANEL_ROWS[0] => {
                     let looks = super::INFO_PANEL_LOOKS;
@@ -599,7 +612,7 @@ impl SettingsView {
                     // One colour, or two that fade into each other over the panel.
                     let (first, second) = super::parse_fade(&value).unwrap_or_default();
                     let stored = crate::theme::parse_rgb(&first).unwrap_or((255, 255, 255));
-                    self.fade_cell(ui, idx, col, &value, stored, crate::theme::parse_rgb(&second), 190.0, "#rrggbb, or two with > to fade", "The panel is painted in exactly this colour; names and values a little brighter", settings, ev);
+                    self.fade_cell(ui, idx, col, &value, stored, Fade { mid: None, to: crate::theme::parse_rgb(&second), three: false }, 190.0, "#rrggbb, or two with > to fade", "The panel is painted in exactly this colour; names and values a little brighter", settings, ev);
                     ui.add_space(10.0);
                     self.swatches(ui, idx, &first, &GAUGE_PRESETS, settings, ev);
                 }
@@ -631,13 +644,13 @@ impl SettingsView {
                             keep(ev, self.commit_value(idx, col, looks[i].to_string(), settings));
                         }
                     }
-                    resp.response.on_hover_text("Elite: as the game draws it. Turned: its colours turned by the hue shift, so what Elite draws in two colours stays two. Colour: one colour of your own for all of it. Each pixel stays as bright as Elite drew it, times the HUD brightness.");
+                    resp.response.on_hover_text("Elite: as the game draws it. Turned: its colours turned by the hue shift, so what Elite draws in two colours stays two. Colour: one colour of your own for Elite's orange (Keep Elite's Accents leaves its other colours alone). Each pixel stays as bright as Elite drew it, times the HUD brightness.");
                 }
                 _ if super::HUD_PART_ROWS.iter().any(|(_, colour, _)| *colour == label) => {
                     // One colour, or two that fade into each other across the picture.
                     let (first, second) = super::parse_fade(&value).unwrap_or_default();
                     let stored = crate::theme::parse_rgb(&first).unwrap_or((255, 255, 255));
-                    self.fade_cell(ui, idx, col, &value, stored, crate::theme::parse_rgb(&second), 190.0, "#rrggbb, or two with > to fade", GAME_FADE_NOTE, settings, ev);
+                    self.fade_cell(ui, idx, col, &value, stored, Fade { mid: None, to: crate::theme::parse_rgb(&second), three: false }, 190.0, "#rrggbb, or two with > to fade", GAME_FADE_NOTE, settings, ev);
                     ui.add_space(10.0);
                     self.swatches(ui, idx, &first, &GAUGE_PRESETS, settings, ev);
                 }
@@ -652,7 +665,29 @@ impl SettingsView {
                     }
                     resp.response.on_hover_text("Across: the first colour at the screen's left edge, the second at its right one. Up: the first at the bottom, the second at the top. Swap the two colours for the other direction.");
                 }
-                _ if super::HOLOGRAM_ROWS.iter().any(|(_, colour)| *colour == label) || super::GAUGE_ROWS.iter().any(|(_, colour, _)| *colour == label) => {
+                _ if super::GAUGE_ROWS.iter().any(|(_, colour, _)| *colour == label) => {
+                    // One colour, or two or three that fade into each other along the gauge.
+                    let (first, mid, last) = super::parse_fade3(&value).unwrap_or_default();
+                    let stored = crate::theme::parse_rgb(&first).unwrap_or((255, 255, 255));
+                    let fade = Fade { mid: crate::theme::parse_rgb(&mid), to: crate::theme::parse_rgb(&last), three: true };
+                    self.fade_cell(ui, idx, col, &value, stored, fade, 250.0, "#rrggbb, or two or three with > to fade", GAUGE_FADE_NOTE, settings, ev);
+                    ui.add_space(10.0);
+                    self.swatches(ui, idx, &first, &GAUGE_PRESETS, settings, ev);
+                }
+                _ if super::ACCENT_LABELS[1..].contains(&label) => {
+                    // Elite's own until a colour is picked: the picker starts from Elite's yellow, cyan or red.
+                    let elite = [(255, 220, 0), (0, 180, 255), (255, 40, 30)][super::ACCENT_LABELS[1..].iter().position(|l| *l == label).unwrap_or(0)];
+                    let stored = crate::theme::parse_rgb(&value).unwrap_or(elite);
+                    self.colour_cell(ui, idx, col, &value, stored, 110.0, "#rrggbb, r,g,b or Elite", false, GAME_COLOUR_NOTE, settings, ev);
+                    ui.add_space(10.0);
+                    let reset = ui.add_enabled(value != super::ACCENT_ELITE, egui::Button::new(super::ACCENT_ELITE).small());
+                    if reset.on_hover_text("Back to Elite's own colour").clicked() {
+                        keep(ev, self.commit_value(idx, col, super::ACCENT_ELITE.to_string(), settings));
+                    }
+                    ui.add_space(6.0);
+                    self.swatches(ui, idx, &value, &GAUGE_PRESETS, settings, ev);
+                }
+                _ if super::HOLOGRAM_ROWS.iter().any(|(_, colour)| *colour == label) => {
                     let stored = crate::theme::parse_rgb(&value).unwrap_or((255, 255, 255));
                     self.colour_cell(ui, idx, col, &value, stored, 110.0, "#rrggbb or r,g,b", false, GAME_COLOUR_NOTE, settings, ev);
                     ui.add_space(10.0);
@@ -778,7 +813,6 @@ impl SettingsView {
                     "[ Restore Original File ]" => "Puts the game's override file back as it was before EDCAS changed it, and stops managing it (space)",
                     "[ Install ]" => "Downloads 3DMigoto from the edcas server and installs it with EDCAS's shaders into the game folder (space)",
                     "[ Update ]" => "Installs the shaders of this EDCAS version over the installed ones (close the game first on Windows) (space)",
-                    "[ Finish Game Shaders ]" => "Makes the ground tint and star light shaders from the ones the game exported; restart the game after (space)",
                     "[ Repair ]" => "Puts EDCAS's d3d11.dll and its d3dx.ini lines back after another 3DMigoto install (EDHM's, or what EDHM left behind) replaced them; no download (close the game first on Windows) (space)",
                     "[ Remove ]" => "Removes EDCAS's shaders and puts the original d3d11.dll back if another mod still uses it; the rest of 3DMigoto stays (close the game first on Windows) (space)",
                     "[ Save Diagnostics ]" => "Writes one zip into EDCAS's log folder to send with a bug report: EDCAS's log, the game folder's d3dx.ini and 3DMigoto's log, the ShaderFixes file list with hashes, Status.json, Elite's graphics option files and these settings (no passwords or keys, no journal files) (space)",
@@ -786,7 +820,7 @@ impl SettingsView {
                     "[ Copy ]" => "Copies the Steam launch option to the clipboard (space)",
                     _ => "Opens the newest journal file in your default app (space)",
                 };
-                let shader_job = matches!(text, "[ Install ]" | "[ Update ]" | "[ Finish Game Shaders ]" | "[ Repair ]" | "[ Remove ]");
+                let shader_job = matches!(text, "[ Install ]" | "[ Update ]" | "[ Repair ]" | "[ Remove ]");
                 let diagnostics = text == "[ Save Diagnostics ]";
                 let busy = (text == "[ Upload All Journal Logs ]" && self.bulk_upload_rx.is_some())
                     || (shader_job && self.shader_rx.is_some())
@@ -903,15 +937,22 @@ impl SettingsView {
     /// As [`Self::colour_cell`] for a colour that can fade into a second one (`to`): the value
     /// is one colour, or `first > second`.
     #[allow(clippy::too_many_arguments)]
-    fn fade_cell(&mut self, ui: &mut Ui, row: usize, col: usize, value: &str, stored: colour_picker::Rgb, to: Option<colour_picker::Rgb>, width: f32, hint: &str, note: &str, settings: &mut Settings, ev: &mut ViewEvent) {
+    fn fade_cell(&mut self, ui: &mut Ui, row: usize, col: usize, value: &str, stored: colour_picker::Rgb, fade: Fade, width: f32, hint: &str, note: &str, settings: &mut Settings, ev: &mut ViewEvent) {
         let id = Id::unique(("settings-colour", self.sidebar_focus, row, col));
-        let (resp, picked) = colour_picker::fade_button(ui, id, stored, to, note);
+        let (resp, picked) = if fade.three { colour_picker::fade3_button(ui, id, stored, fade.mid, fade.to, note) } else { colour_picker::fade_button(ui, id, stored, fade.to, note) };
         if resp.clicked() {
             keep(ev, self.finish_open_edit(settings));
             self.feedback = None;
             self.select_cell(row, col);
         }
-        let text = |p: colour_picker::Picked| p.to.map_or_else(|| colour_picker::hex(p.rgb), |to| format!("{} > {}", colour_picker::hex(p.rgb), colour_picker::hex(to)));
+        let text = |p: colour_picker::Picked| {
+            let hex = colour_picker::hex;
+            match (p.mid, p.to) {
+                (Some(mid), Some(to)) => format!("{} > {} > {}", hex(p.rgb), hex(mid), hex(to)),
+                (None, Some(to)) => format!("{} > {}", hex(p.rgb), hex(to)),
+                (_, None) => hex(p.rgb),
+            }
+        };
         let shown = picked.map_or_else(|| value.to_owned(), text);
         if let Some(p) = picked.filter(|p| p.done) {
             keep(ev, self.commit_value(row, col, text(p), settings));
@@ -1241,6 +1282,113 @@ fn icon_color(spec: &str) -> Color32 {
     theme::hud_color(c)
 }
 
+/// The Update page: what EDCAS looks up and updates by itself, each with its switch, the client's own
+/// update, and below that everything EDCAS downloaded or changed, the newest first.
+fn update_ui(ui: &mut Ui, settings: &mut Settings, ev: &mut ViewEvent) {
+    use crate::activity::State;
+    use crate::updater::Check;
+    let entries = crate::activity::entries();
+    egui::ScrollArea::vertical().id_salt("settings-activity").auto_shrink([false, false]).show(ui, |ui| {
+        ui.set_max_width(ui.available_width().min(900.0));
+        ui.add_space(4.0);
+        widgets::section(ui, "EDCAS", None);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(format!("This EDCAS is build {}.", crate::build_info::BUILD)).color(TEXT).font(theme::body(15.0)));
+            // The same control as in the status bar; its own page is already open.
+            let _ = crate::gui::update::control(ui, &settings.api_url, theme::body_semi(15.0));
+        });
+        if let crate::updater::Phase::Package { command, .. } = crate::updater::phase() {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Close EDCAS and run:").color(TEXT).font(theme::body(15.0)));
+                ui.label(RichText::new(&command).color(accent_hi()).font(egui::FontId::monospace(14.0)));
+                if ui.button("Copy").clicked() {
+                    ui.ctx().copy_text(command.clone());
+                }
+            });
+        }
+        ui.add_space(4.0);
+        let mut changed = false;
+        changed |= update_switch(
+            ui,
+            &mut settings.updates.check,
+            "Check for updates automatically",
+            "At every start and every 6 hours EDCAS asks the server in Settings > edcas API for its newest build. \
+             Off: only when you press Check now. A new build is never installed without your click.",
+        );
+        ui.horizontal_wrapped(|ui| {
+            let check = crate::updater::check();
+            if widgets::hud_button_enabled(ui, "Check now", check != Check::Running).clicked() {
+                *ev = ViewEvent::CheckForUpdates;
+            }
+            let (text, col) = match check {
+                Check::Never => ("Not checked since EDCAS started.".to_string(), TEXT_DIM),
+                Check::Running => ("Asking the server…".to_string(), TEXT_DIM),
+                Check::Failed(why) => (format!("The check failed: {why}"), theme::RED),
+                Check::Answered(at) => {
+                    let at = at.format("%H:%M");
+                    match (crate::updater::offer(), crate::updater::latest()) {
+                        (Some(new), _) => (format!("Checked at {at}: build {new} is available."), theme::RED),
+                        (None, Some(latest)) if latest.trim() == crate::build_info::BUILD.trim() => (format!("Checked at {at}: this is the newest build."), theme::GREEN),
+                        (None, Some(latest)) => (format!("Checked at {at}: the server has build {latest}, nothing newer than this one."), TEXT_DIM),
+                        (None, None) => (format!("Checked at {at}."), TEXT_DIM),
+                    }
+                }
+            };
+            ui.label(RichText::new(text).color(col).font(theme::body(14.0)));
+        });
+        ui.add_space(10.0);
+        widgets::section(ui, "SHADER MODS", None);
+        changed |= update_switch(
+            ui,
+            &mut settings.updates.shader_mods,
+            "Update the shader mods in the game folder automatically",
+            "When an older EDCAS installed the shader mods, this one brings them to its own version by itself, at its start \
+             and when the game closes. Off: the game folder keeps the installed version until you press Update in \
+             Settings > Game Graphics.",
+        );
+        if changed {
+            *ev = ViewEvent::SettingsChanged;
+        }
+        ui.add_space(10.0);
+        widgets::section(ui, "ACTIVITY", None);
+        ui.label(
+            RichText::new(
+                "What EDCAS downloads and what it changes in the game folder, with and without a button press: \
+                 its own update, the 3DMigoto files, the shader mods, the copies of the game's shaders.",
+            )
+            .color(TEXT_DIM)
+            .font(theme::body(14.0)),
+        );
+        ui.add_space(10.0);
+        if entries.is_empty() {
+            ui.label(RichText::new("Nothing yet.").color(TEXT).font(theme::body(15.0)));
+        }
+        for e in &entries {
+            let (col, label) = match e.state {
+                State::Running => (CYAN, "RUNNING"),
+                State::Done => (theme::GREEN, "DONE"),
+                State::Failed => (theme::RED, "FAILED"),
+            };
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(e.started.format("%Y-%m-%d %H:%M").to_string()).color(TEXT_DIM).font(theme::body(14.0)));
+                widgets::badge(ui, label, col);
+                ui.label(RichText::new(&e.title).color(accent_hi()).font(theme::body_semi(15.0)));
+            });
+            let text = match e.progress {
+                Some(p) => format!("{} {:.0} %", e.text, p * 100.0),
+                None => e.text.clone(),
+            };
+            for line in text.lines() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_space(14.0);
+                    ui.label(RichText::new(line).color(TEXT).font(theme::body(15.0)));
+                });
+            }
+            ui.add_space(8.0);
+        }
+    });
+}
+
 /// The About page: the logo, then the shared help text with its headings as sections and
 /// its key/description lines as a two-column grid.
 fn about_ui(ui: &mut Ui) {
@@ -1319,4 +1467,20 @@ fn logo_texture(ctx: &egui::Context) -> Option<egui::TextureHandle> {
     let tex = ctx.load_texture("settings-about-logo", img, egui::TextureOptions::LINEAR);
     ctx.data_mut(|d| d.insert_temp(id, tex.clone()));
     Some(tex)
+}
+
+/// A switch of the Update page with what it does under it. Returns whether it was flipped.
+fn update_switch(ui: &mut Ui, on: &mut bool, label: &str, about: &str) -> bool {
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        let r = switch(ui, *on, false).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let text = ui.add(egui::Label::new(RichText::new(label).color(TEXT).font(theme::body_semi(15.0))).sense(egui::Sense::click()));
+        if r.clicked() || text.clicked() {
+            *on = !*on;
+            changed = true;
+        }
+    });
+    ui.label(RichText::new(about).color(TEXT_DIM).font(theme::body(14.0)));
+    ui.add_space(4.0);
+    changed
 }

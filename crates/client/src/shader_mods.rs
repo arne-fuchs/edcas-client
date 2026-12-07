@@ -41,7 +41,6 @@ use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 use tracing::{info, warn};
@@ -56,7 +55,8 @@ pub const STEAM_LAUNCH_OPTION: &str = r#"WINEDLLOVERRIDES="d3d11,d3dcompiler_47=
 
 const ZIP_NAME: &str = "edcas-client-3dmigoto-x64.zip";
 const SUMS_NAME: &str = "SHA256SUMS";
-const DEFAULT_BASE_URL: &str = "https://edcas.de";
+/// The Ed25519 signature of [`SUMS_NAME`], made by the deploy job with the update key.
+const SIG_NAME: &str = "SHA256SUMS.sig";
 
 /// The game folder holds this when it is Elite's.
 const GAME_EXE: &str = "EliteDangerous64.exe";
@@ -152,9 +152,11 @@ pub const HUD_PANEL_SHADERS: [&str; 2] = [HUD_SHADER, "5f6c54ac955ba85a"];
 
 /// More versions of the panel shader, copied where the game has exported them and not waited
 /// for: the paste with blocks of the panel shifted by `cb2[10].w` and a tint `cb2[10].xyz` by
-/// `v1.w` (a panel that glitches; not seen drawing yet), in two versions. `HUD_PANEL_EXTRA` in
+/// `v1.w` (a panel that glitches; not seen drawing yet), in two versions; and the paste without the
+/// shadow maps with a ghost trail of 2 samples instead of 8 (`e32e69ee30c36af6`), which drew every
+/// panel of the RX 5700 XT test game on 2026-12-07 (a lower graphics setting). `HUD_PANEL_EXTRA` in
 /// `hud.py`.
-pub const HUD_PANEL_EXTRA: [&str; 2] = ["77622058d555360f", "d563d13a3cb00855"];
+pub const HUD_PANEL_EXTRA: [&str; 3] = ["77622058d555360f", "d563d13a3cb00855", "e32e69ee30c36af6"];
 
 /// Whether `hash` is one of the panel shaders ([`HUD_PANEL_SHADERS`], [`HUD_PANEL_EXTRA`]).
 fn is_panel_shader(hash: &str) -> bool {
@@ -261,32 +263,55 @@ pub const EDCAS_INI: &str = include_str!("../shader_mods/edcas.ini");
 pub const GROUND_DETAIL: &str = include_str!("../shader_mods/edcas_ground_detail.asm");
 
 /// Elite's star vertex shader, which draws every star twice and bends them round a black hole in a way
-/// of its own (README-ELITE.md, "Black holes"). The game makes it only in a system with a black hole.
-pub const STAR_VS: &str = "6add85f7c9adc0b0";
+/// of its own (README-ELITE.md, "Black holes"), in its two forms: for one lensing body (the owner's game and another
+/// player's) and for three (`cb1[74]` to `cb1[76]`, a reporter's game at a black hole with one hole and no other
+/// lens, README.md "Black holes", 2026-12-07; what makes the game pick one or the other is not known). The game makes
+/// them only in a system with a black hole. In the order of [`STAR_FORMS`].
+pub const STAR_VS: [&str; 2] = ["6add85f7c9adc0b0", "2800a1f8462cc4ed"];
+/// Elite's skybox pixel shader that bends the sky round a black hole, which `[ShaderOverrideEdcasBlackHole]` replaces
+/// (README-ELITE.md, "Black holes"), in its two forms like [`STAR_VS`]: one lensing body (`cb2[18]`, `cb2[21]`) and
+/// three (`cb2[18]` to `cb2[20]`, `cb2[21]` to `cb2[23]`, the first the same rows; `[ShaderOverrideEdcasBlackHole3]`).
+/// Made, like [`STAR_VS`], only in a system with a black hole; the diagnostics say whether the player's game ever
+/// exported it.
+pub const SKY_LENS_PS: [&str; 2] = ["aa79b1b7c92b01ac", "9a46ec18c031f1de"];
 /// The star lens spliced into [`STAR_VS`] (`scripts/ed-shader/star_lens.py` from `edcas_star_lens.hlsl`):
 /// the first line says how many temporaries it takes, `{r0}` ... are its scratch registers, `{d}` the image's
-/// direction and whether it is drawn, `{m}` the magnification. A copy like the others.
+/// direction and whether it is drawn, `{m}` the magnification, `r1.w` the star's magnitude. A copy like the others.
 pub const STAR_LENS: &str = include_str!("../shader_mods/edcas_star_lens.asm");
-/// Where the lens goes in [`STAR_VS`]: Elite has the star's direction in `r0`, its flags in `r1.xy` and the
-/// star's magnitude in `r1.w`, and turns `r0` into the camera's frame here.
-const STAR_LENS_ANCHOR: &str = "dp3 r2.x, cb1[64].xyzx, r0.xyzx";
+
+/// Where the lens goes in one form of [`STAR_VS`] and Elite's registers there (its twin is `star_lens.py`'s
+/// `FORMS`): the anchor, where Elite has the star's direction in `r0.xyz` and turns it into the camera's frame; the
+/// registers that put the star on Elite's own path for a star no lens bends (its mirror image's fade and its lens
+/// strengths, which size the star's sprite, cleared; the flag that this instance is drawn); and the star's magnitude.
+struct StarForm {
+    anchor: &'static str,
+    clear: &'static [&'static str],
+    drawn: &'static str,
+    magnitude: &'static str,
+}
+
+const STAR_FORMS: [StarForm; 2] = [
+    StarForm { anchor: "dp3 r2.x, cb1[64].xyzx, r0.xyzx", clear: &["r1.x", "r0.w"], drawn: "r1.y", magnitude: "r1.w" },
+    StarForm { anchor: "dp3 r4.x, cb1[64].xyzx, r0.xyzx", clear: &["r0.w", "r3.x", "r5.x", "r7.x"], drawn: "r2.y", magnitude: "r1.x" },
+];
 /// The IniParams' declaration the lens's switch (`x553`) needs in [`STAR_VS`].
 const STAR_LENS_T120: &str = "dcl_resource_texture1d (float,float,float,float) t120";
 /// What marks EDCAS's copy of [`STAR_VS`].
 const STAR_LENS_MARK: &str = "// EDCAS star lens";
 
-/// Elite's star vertex shader with the stars' images of a black hole's lens (`star_lens.py --patch`, its twin):
-/// the image's direction in place of Elite's (hidden behind the camera when not drawn), Elite's own flags for its
-/// mirror image cleared, and the magnification added to the star's magnitude (-2.5 log10, so that Elite's
-/// photometry fades a demagnified image as a fainter star).
+/// Elite's star vertex shader, either form, with the stars' images of a black hole's lens (`star_lens.py --patch`,
+/// its twin): the image's direction in place of Elite's (hidden behind the camera when not drawn), Elite's own
+/// flags for its mirror image and its lens strengths cleared, and the magnification added to the star's magnitude
+/// (-2.5 log10, so that Elite's photometry fades a demagnified image as a fainter star).
 pub fn star_lens(asm: &str) -> Result<String, String> {
     if asm.contains(STAR_LENS_MARK) {
         return Err("already has the star lens".into());
     }
     let mut lines: Vec<String> = asm.lines().map(str::to_string).collect();
     let temps: Vec<usize> = lines.iter().enumerate().filter(|(_, l)| l.trim().starts_with("dcl_temps ")).map(|(i, _)| i).collect();
-    let anchor: Vec<usize> = lines.iter().enumerate().filter(|(_, l)| l.trim() == STAR_LENS_ANCHOR).map(|(i, _)| i).collect();
-    let ([t], [a]) = (temps.as_slice(), anchor.as_slice()) else {
+    let anchors: Vec<(usize, &StarForm)> =
+        STAR_FORMS.iter().flat_map(|f| lines.iter().enumerate().filter(move |(_, l)| l.trim() == f.anchor).map(move |(i, _)| (i, f))).collect();
+    let ([t], [(a, form)]) = (temps.as_slice(), anchors.as_slice()) else {
         return Err("not the star vertex shader EDCAS knows (dcl_temps or the anchor)".into());
     };
     let n: u32 = lines[*t].trim()["dcl_temps ".len()..].trim().parse().map_err(|_| "bad dcl_temps".to_string())?;
@@ -303,7 +328,8 @@ pub fn star_lens(asm: &str) -> Result<String, String> {
         format!("if_nz {h}.x"),
     ];
     for line in block {
-        let mut l = line.replace("{d}", &d).replace("{m}", &m);
+        // the magnitude first, while the block's own registers are still {r0} ... (r1.w is not in r11.w then)
+        let mut l = line.replace("r1.w", form.magnitude).replace("{d}", &d).replace("{m}", &m);
         for i in (0..k).rev() {
             l = l.replace(&format!("{{r{i}}}"), &format!("r{}", n + i));
         }
@@ -313,13 +339,10 @@ pub fn star_lens(asm: &str) -> Result<String, String> {
         "// EDCAS star lens: the image in place of Elite's, hidden behind the camera when not drawn".to_string(),
         format!("mad {h}.xyz, -cb1[279].xyzx, l(10.000000, 10.000000, 10.000000, 0.000000), cb1[275].xyzx"),
         format!("movc r0.xyz, {d}.wwww, {d}.xyzx, {h}.xyzx"),
-        "mov r1.x, l(0)".to_string(),
-        format!("mov r1.y, {d}.w"),
-        "mov r0.w, l(0)".to_string(),
-        format!("log {h}.w, {m}.x"),
-        format!("mad r1.w, {h}.w, l(-0.752575), r1.w"),
-        "endif".to_string(),
+        format!("mov {}, {d}.w", form.drawn),
     ]);
+    out.extend(form.clear.iter().map(|r| format!("mov {r}, l(0)")));
+    out.extend([format!("log {h}.w, {m}.x"), format!("mad {0}, {h}.w, l(-0.752575), {0}", form.magnitude), "endif".to_string()]);
     let a = *a;
     lines.splice(a..a, out);
     lines[*t] = format!("dcl_temps {}", n + k + 2);
@@ -342,73 +365,171 @@ pub enum StarLens {
     Failed(String),
 }
 
-/// Writes the star lens's copy of [`STAR_VS`] from its export: anew whenever the export is there.
+/// Writes the star lens's copy of each form of [`STAR_VS`] from its export: anew whenever the export is there.
+/// Done when one form has its copy (the game draws a hole with one of them).
 fn make_star_lens(dir: &Path) -> StarLens {
-    let out = dir.join(FIXES).join(format!("{STAR_VS}-vs.txt"));
-    let export = dir.join("ShaderCache").join(format!("{STAR_VS}-vs.txt"));
-    if !export.is_file() {
-        return if out.is_file() { StarLens::Done } else { StarLens::NoExport };
+    let mut result = StarLens::NoExport;
+    for hash in STAR_VS {
+        let out = dir.join(FIXES).join(format!("{hash}-vs.txt"));
+        let export = dir.join("ShaderCache").join(format!("{hash}-vs.txt"));
+        let this = if !export.is_file() {
+            if out.is_file() { StarLens::Done } else { StarLens::NoExport }
+        } else {
+            match fs::read_to_string(&export).map_err(|e| io_error("read", &export, &e)).and_then(|asm| star_lens(&asm)) {
+                Ok(text) => match fs::write(&out, text) {
+                    Ok(()) => StarLens::Done,
+                    Err(e) => StarLens::Failed(io_error("write", &out, &e)),
+                },
+                Err(e) => StarLens::Failed(format!("{hash}-vs.txt: {e}")),
+            }
+        };
+        result = match (result, this) {
+            (StarLens::Failed(e), _) | (_, StarLens::Failed(e)) => StarLens::Failed(e),
+            (StarLens::Done, _) | (_, StarLens::Done) => StarLens::Done,
+            _ => StarLens::NoExport,
+        };
     }
-    match fs::read_to_string(&export).map_err(|e| io_error("read", &export, &e)).and_then(|asm| star_lens(&asm)) {
-        Ok(text) => match fs::write(&out, text) {
-            Ok(()) => StarLens::Done,
-            Err(e) => StarLens::Failed(io_error("write", &out, &e)),
-        },
-        Err(e) => StarLens::Failed(format!("{STAR_VS}-vs.txt: {e}")),
-    }
+    result
 }
 
-/// Whether EDCAS's copy of [`STAR_VS`], the star lens, is in `ShaderFixes`.
+/// Whether EDCAS's copy of a form of [`STAR_VS`], the star lens, is in `ShaderFixes`.
 pub fn star_lens_installed(dir: &Path) -> bool {
-    fs::read_to_string(dir.join(FIXES).join(format!("{STAR_VS}-vs.txt"))).is_ok_and(|t| t.contains(STAR_LENS_MARK))
+    STAR_VS.iter().any(|hash| fs::read_to_string(dir.join(FIXES).join(format!("{hash}-vs.txt"))).is_ok_and(|t| t.contains(STAR_LENS_MARK)))
 }
 
 /// The game folders whose commander is in a system with a black hole (the params writer's last word,
-/// [`black_hole_lens`]): one per folder, so that tests of their own folders do not meet.
-static BLACK_HOLE_DIRS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+/// [`black_hole_lens`]), with the time the writer first saw the hole: one per folder, so that tests of their own
+/// folders do not meet.
+static BLACK_HOLE_DIRS: std::sync::Mutex<Vec<(PathBuf, std::time::SystemTime)>> = std::sync::Mutex::new(Vec::new());
 
-fn in_black_hole_system(dir: &Path) -> bool {
-    BLACK_HOLE_DIRS.lock().unwrap_or_else(|p| p.into_inner()).iter().any(|d| d == dir)
+fn black_hole_since(dir: &Path) -> Option<std::time::SystemTime> {
+    BLACK_HOLE_DIRS.lock().unwrap_or_else(|p| p.into_inner()).iter().find(|(d, _)| d == dir).map(|(_, t)| *t)
 }
 
-/// Whether the game must export its shaders for the star lens's copy: the commander is in a system with a black
-/// hole (the only place the game makes [`STAR_VS`]) and the copy is not there yet. Off again once it is.
+fn in_black_hole_system(dir: &Path) -> bool {
+    black_hole_since(dir).is_some()
+}
+
+/// Whether the game must export its shaders at a black hole: the commander is in a system with one (the only place
+/// the game makes [`STAR_VS`] and [`SKY_LENS_PS`]) and either the star lens's copy is not there yet or the game has
+/// not yet shown whether it makes the sky shader `edcas.ini` replaces ([`sky_lens`]). Off again once both are known.
 fn star_lens_wanted(dir: &Path) -> bool {
-    in_black_hole_system(dir) && !star_lens_installed(dir)
+    in_black_hole_system(dir) && (!star_lens_installed(dir) || sky_lens(dir) == SkyLens::Unknown)
+}
+
+/// What the game showed of [`SKY_LENS_PS`] (`ShaderFixes/edcas_sky_lens.txt`, kept as the export may be deleted).
+pub const SKY_LENS_FILE: &str = "edcas_sky_lens.txt";
+
+/// Whether this game makes the sky shader EDCAS's lens replaces. A report of 2026-12-02 (client 0.43.318) had a
+/// game session that arrived at a black hole with 3DMigoto's log on and created neither [`SKY_LENS_PS`] nor
+/// [`STAR_VS`] (README.md "Black holes", 2026-12-07): without it `[ShaderOverrideEdcasBlackHole]` never runs, and
+/// nothing told the player.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SkyLens {
+    /// No game session at a black hole with the export on has shown it yet.
+    Unknown,
+    Made,
+    /// A game session exported shaders after the commander reached a black hole, and this one was not among them.
+    NotMade,
+}
+
+/// The form of [`SKY_LENS_PS`] the game exported, if any.
+fn sky_lens_exported(dir: &Path) -> Option<&'static str> {
+    SKY_LENS_PS.into_iter().find(|hash| dir.join("ShaderCache").join(format!("{hash}-ps.txt")).is_file())
+}
+
+pub fn sky_lens(dir: &Path) -> SkyLens {
+    if sky_lens_exported(dir).is_some() {
+        return SkyLens::Made;
+    }
+    match fs::read_to_string(dir.join(FIXES).join(SKY_LENS_FILE)) {
+        Ok(t) if t.starts_with("made") => SkyLens::Made,
+        Ok(t) if t.starts_with("not made") => SkyLens::NotMade,
+        _ => SkyLens::Unknown,
+    }
+}
+
+/// At the game's close, in a system with a black hole: [`SKY_LENS_PS`]'s export is there, or the game exported other
+/// shaders after the commander reached the hole and not this one (it is made as soon as the hole's sky is drawn).
+/// Neither: no word yet. Written to [`SKY_LENS_FILE`].
+fn judge_sky_lens(dir: &Path) {
+    let Some(since) = black_hole_since(dir) else { return };
+    let cache = dir.join("ShaderCache");
+    let made = sky_lens_exported(dir);
+    let verdict = if made.is_some() {
+        "made"
+    } else {
+        // A file system's clock is coarser than SystemTime::now(): two seconds of slack.
+        let since = since - std::time::Duration::from_secs(2);
+        let exported_since = fs::read_dir(&cache).into_iter().flatten().flatten().any(|e| e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t >= since));
+        if !exported_since {
+            return;
+        }
+        "not made"
+    };
+    let path = dir.join(FIXES).join(SKY_LENS_FILE);
+    if fs::read_to_string(&path).is_ok_and(|t| t.starts_with(&format!("{verdict}:"))) {
+        return;
+    }
+    let hashes = made.map_or_else(|| SKY_LENS_PS.join(" or "), str::to_string);
+    let text = format!("{verdict}: {hashes}, the game's sky shader at a black hole that edcas.ini replaces ({})\n", chrono::Utc::now().format("%Y-%m-%d %H:%M UTC"));
+    match fs::write(&path, text) {
+        Ok(()) if verdict == "made" => info!("Shader mods: the game made its black hole sky shader {hashes}: EDCAS's lens can replace it"),
+        Ok(()) => warn!("Shader mods: the game exported shaders at a black hole but not its sky shader {hashes}: EDCAS's lens can not show on this game"),
+        Err(e) => warn!("Shader mods: could not write {}: {e}", path.display()),
+    }
 }
 
 /// The switch of EDCAS's lens (`x553`) for the params writer: `hole` (the body Elite bends the light round is a
 /// black hole) and the star lens's copy in `ShaderFixes`. Without the copy Elite's own star shader would place the
 /// stars for Elite's small dark disc, inside the larger physical shadow: so the sky's lens waits for it. Entering
-/// or leaving such a system sets the game's shader export for the copy (`d3dx.ini` is read at the game's start: it
-/// counts from the next start there; the copy is made when the game closes, [`maintain`]).
+/// or leaving such a system sets the game's shader export for the copy and the sky shader's check
+/// ([`star_lens_wanted`]; `d3dx.ini` is read at the game's start: it counts from the next start there; the copy is
+/// made and the check judged when the game closes, [`maintain`]).
 pub fn black_hole_lens(dir: &Path, hole: bool, want: Wanted) -> bool {
     let changed = {
         let mut dirs = BLACK_HOLE_DIRS.lock().unwrap_or_else(|p| p.into_inner());
-        let was = dirs.iter().any(|d| d == dir);
+        let was = dirs.iter().any(|(d, _)| d == dir);
         if hole && !was {
-            dirs.push(dir.to_path_buf());
+            dirs.push((dir.to_path_buf(), std::time::SystemTime::now()));
         } else if !hole && was {
-            dirs.retain(|d| d != dir);
+            dirs.retain(|(d, _)| d != dir);
         }
         was != hole
     };
-    if changed && !star_lens_installed(dir) {
+    if changed && (!star_lens_installed(dir) || sky_lens(dir) == SkyLens::Unknown) {
         if let Ok(_guard) = JOB_LOCK.try_lock() {
             let on = export_needed(dir, want);
             match set_export(dir, on) {
-                Ok(true) => info!("Shader mods: the game's shader export is {} from its next start (a black hole's star lens)", if on { "on" } else { "off" }),
+                Ok(true) => info!("Shader mods: the game's shader export is {} from its next start (a black hole's shaders)", if on { "on" } else { "off" }),
                 Ok(false) => {}
-                Err(e) => warn!("Shader mods: could not set the game's shader export for the star lens: {e}"),
+                Err(e) => warn!("Shader mods: could not set the game's shader export for a black hole's shaders: {e}"),
             }
         }
     }
     hole && star_lens_installed(dir)
 }
 
-/// Whether an export of [`STAR_VS`] waits to become the star lens's copy.
+/// How the star lens's copy and the sky shader's check stand in `dir` (a game folder with the shader mods), for the
+/// black hole status line.
+pub fn lens_copy(dir: &Path) -> crate::black_hole::LensCopy {
+    use crate::black_hole::LensCopy;
+    if star_lens_installed(dir) {
+        match sky_lens(dir) {
+            SkyLens::Made => LensCopy::Ready,
+            SkyLens::Unknown => LensCopy::Unconfirmed,
+            SkyLens::NotMade => LensCopy::SkyNotMade,
+        }
+    } else if star_lens_pending(dir) {
+        LensCopy::Exported
+    } else {
+        LensCopy::Missing
+    }
+}
+
+/// Whether an export of a form of [`STAR_VS`] waits to become the star lens's copy.
 fn star_lens_pending(dir: &Path) -> bool {
-    !dir.join(FIXES).join(format!("{STAR_VS}-vs.txt")).is_file() && dir.join("ShaderCache").join(format!("{STAR_VS}-vs.txt")).is_file()
+    STAR_VS.iter().any(|hash| !dir.join(FIXES).join(format!("{hash}-vs.txt")).is_file() && dir.join("ShaderCache").join(format!("{hash}-vs.txt")).is_file())
 }
 
 /// Scratch registers the detail block uses, by their names in the template, in register order
@@ -429,7 +550,7 @@ const OLD_TEXTURES: [&str; 4] = ["edcas_ground_detail.dds", "edcas_ground_relief
 
 /// Every shader `edcas.ini` runs or they include, as `SKY_SHADERS` in `install.py` (a test
 /// checks they are the same list).
-pub const SKY_SHADERS: [(&str, &str); 50] = [
+pub const SKY_SHADERS: [(&str, &str); 53] = [
     ("edcas_noise.hlsl", include_str!("../shader_mods/edcas_noise.hlsl")),
     ("edcas_clouds.hlsl", include_str!("../shader_mods/edcas_clouds.hlsl")),
     ("edcas_clouds_final.hlsl", include_str!("../shader_mods/edcas_clouds_final.hlsl")),
@@ -480,6 +601,9 @@ pub const SKY_SHADERS: [(&str, &str); 50] = [
     ("edcas_post_starlight.hlsl", include_str!("../shader_mods/edcas_post_starlight.hlsl")),
     ("edcas_post_flaregrid.hlsl", include_str!("../shader_mods/edcas_post_flaregrid.hlsl")),
     ("edcas_post_flaresum.hlsl", include_str!("../shader_mods/edcas_post_flaresum.hlsl")),
+    ("edcas_taa.hlsl", include_str!("../shader_mods/edcas_taa.hlsl")),
+    ("edcas_taa_move.hlsl", include_str!("../shader_mods/edcas_taa_move.hlsl")),
+    ("edcas_taa_sharp.hlsl", include_str!("../shader_mods/edcas_taa_sharp.hlsl")),
 ];
 
 /// SMAA's lookup textures for the post effects' anti-aliasing (`scripts/ed-shader/smaa_textures.py`, from SMAA's
@@ -488,6 +612,99 @@ pub const SMAA_TEXTURES: [(&str, &[u8]); 2] = [
     ("edcas_smaa_area.dds", include_bytes!("../shader_mods/edcas_smaa_area.dds")),
     ("edcas_smaa_search.dds", include_bytes!("../shader_mods/edcas_smaa_search.dds")),
 ];
+
+/// The compiled form of every shader `edcas.ini` runs, as EDCAS's 3DMigoto keeps it itself (`cache_custom_shaders`
+/// in [`setup_ini`]; made by `scripts/ed-shader/shadercache.py`): written beside the shaders, so the game start
+/// after an install or update compiles nothing. The cloud pass alone took 87 s there (the owner, 2026-12-02).
+/// 3DMigoto loads one only when its key is that of the text beside it ([`cache_key`]), so a wrong one costs a
+/// compile and nothing else; a test holds each to the embedded text.
+pub const SHADER_CACHES: [(&str, &[u8]); 41] = [
+    ("edcas_black_hole.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_black_hole.ps_5_0.8000.cache")),
+    ("edcas_canopy_contact.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_canopy_contact.ps_5_0.8000.cache")),
+    ("edcas_canopy_frost.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_canopy_frost.ps_5_0.8000.cache")),
+    ("edcas_canopy_ice.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_canopy_ice.ps_5_0.8000.cache")),
+    ("edcas_cloud_shade.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_cloud_shade.ps_5_0.8000.cache")),
+    ("edcas_clouds_composite.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_clouds_composite.ps_5_0.8000.cache")),
+    ("edcas_clouds_final.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_clouds_final.ps_5_0.8000.cache")),
+    ("edcas_cockpit_light.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_cockpit_light.ps_5_0.8000.cache")),
+    ("edcas_copy.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_copy.ps_5_0.8000.cache")),
+    ("edcas_debug_overlay.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_debug_overlay.ps_5_0.8000.cache")),
+    ("edcas_downscale.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_downscale.ps_5_0.8000.cache")),
+    ("edcas_fullscreen_uv_vs.vs_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_fullscreen_uv_vs.vs_5_0.8000.cache")),
+    ("edcas_fullscreen_vs.vs_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_fullscreen_vs.vs_5_0.8000.cache")),
+    ("edcas_ground_grid.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_ground_grid.ps_5_0.8000.cache")),
+    ("edcas_ground_ref.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_ground_ref.ps_5_0.8000.cache")),
+    ("edcas_info_panel.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_info_panel.ps_5_0.8000.cache")),
+    ("edcas_post_blur.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_post_blur.ps_5_0.8000.cache")),
+    ("edcas_post_blur_v.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_post_blur_v.ps_5_0.8000.cache")),
+    ("edcas_post_clarity_down.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_post_clarity_down.ps_5_0.8000.cache")),
+    ("edcas_post_clarity_h.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_post_clarity_h.ps_5_0.8000.cache")),
+    ("edcas_post_clarity_v.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_post_clarity_v.ps_5_0.8000.cache")),
+    ("edcas_post_colour.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_post_colour.ps_5_0.8000.cache")),
+    ("edcas_post_deband.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_post_deband.ps_5_0.8000.cache")),
+    ("edcas_post_dirtblur_h.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_post_dirtblur_h.ps_5_0.8000.cache")),
+    ("edcas_post_dirtblur_v.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_post_dirtblur_v.ps_5_0.8000.cache")),
+    ("edcas_post_dirtlight.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_post_dirtlight.ps_5_0.8000.cache")),
+    ("edcas_post_flaregrid.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_post_flaregrid.ps_5_0.8000.cache")),
+    ("edcas_post_flaresum.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_post_flaresum.ps_5_0.8000.cache")),
+    ("edcas_post_lens.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_post_lens.ps_5_0.8000.cache")),
+    ("edcas_post_lenslight.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_post_lenslight.ps_5_0.8000.cache")),
+    ("edcas_post_sharpen.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_post_sharpen.ps_5_0.8000.cache")),
+    ("edcas_post_smaa_blend.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_post_smaa_blend.ps_5_0.8000.cache")),
+    ("edcas_post_smaa_edges.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_post_smaa_edges.ps_5_0.8000.cache")),
+    ("edcas_post_smaa_weights.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_post_smaa_weights.ps_5_0.8000.cache")),
+    ("edcas_post_starlight.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_post_starlight.ps_5_0.8000.cache")),
+    ("edcas_sky_vs.vs_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_sky_vs.vs_5_0.8000.cache")),
+    ("edcas_star_mask.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_star_mask.ps_5_0.8000.cache")),
+    ("edcas_sun_ref.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_sun_ref.ps_5_0.8000.cache")),
+    ("edcas_taa.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_taa.ps_5_0.8000.cache")),
+    ("edcas_taa_move.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_taa_move.ps_5_0.8000.cache")),
+    ("edcas_taa_sharp.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_taa_sharp.ps_5_0.8000.cache")),
+];
+
+/// The key EDCAS's 3DMigoto gives the compile of `name` (`CustomShaderCacheKey` in `ShaderCache.cpp` of
+/// `params-file.patch`): FNV-1a over the shader model, the compile flags and, for the shader and every file it
+/// includes at any depth, the length, the bytes and the names it includes. `None` when a file is not in `files`.
+pub fn cache_key(name: &str, model: &str, flags: u32, files: &[(&str, &str)]) -> Option<u64> {
+    fn hash(h: &mut u64, data: &[u8]) {
+        for b in data {
+            *h = (*h ^ *b as u64).wrapping_mul(0x100000001b3);
+        }
+    }
+    fn source(h: &mut u64, name: &str, files: &[(&str, &str)], seen: &mut Vec<String>) -> Option<()> {
+        if seen.iter().any(|s| s.eq_ignore_ascii_case(name)) {
+            return Some(());
+        }
+        seen.push(name.to_string());
+        let text = files.iter().find(|(n, _)| n.eq_ignore_ascii_case(name))?.1;
+        hash(h, &(text.len() as u64).to_le_bytes());
+        hash(h, text.as_bytes());
+        for line in text.split('\n') {
+            let Some(rest) = line.trim_start_matches([' ', '\t']).strip_prefix('#') else { continue };
+            let Some(rest) = rest.trim_start_matches([' ', '\t']).strip_prefix("include") else { continue };
+            let rest = rest.trim_start_matches([' ', '\t']);
+            let close = match rest.chars().next() {
+                Some('"') => '"',
+                Some('<') => '>',
+                _ => continue,
+            };
+            let Some(end) = rest[1..].find([close, '\r']) else { continue };
+            let included = &rest[1..1 + end];
+            if included.is_empty() || !rest[1 + end..].starts_with(close) {
+                continue;
+            }
+            hash(h, included.as_bytes());
+            source(h, included, files, seen)?;
+        }
+        Some(())
+    }
+    let mut h = 0xcbf29ce484222325u64;
+    hash(&mut h, model.as_bytes());
+    hash(&mut h, &[0]);
+    hash(&mut h, &flags.to_le_bytes());
+    source(&mut h, name, files, &mut Vec::new())?;
+    Some(h.max(1))
+}
 
 // ------------------------------------------------------------------ status
 
@@ -869,6 +1086,17 @@ pub struct Gauge {
     pale: bool,
 }
 
+/// A gauge's own colour can fade into a second one along the gauge, straight or through a
+/// third half way (the power distributor green at the bottom, orange, red at the top). The
+/// rows of the gauges' fades, in the order of [`GAUGES`]: `x` the switch (0 one colour, 1 a
+/// fade), `y z w` the colour half way along the gauge. The colour at the gauge's far end (where
+/// its spectrum is violet) is `y z w` of the row [`GAUGE_FADE_END_AFTER`] on; the near end's is
+/// the gauge's own colour. The client writes the middle of a fade of two colours as their mix.
+pub const GAUGE_FADE_ROWS: [u32; 6] = [554, 555, 556, 557, 558, 559];
+/// From a gauge's fade row to the row of the fade's last colour (592 to 597).
+/// `GAUGE_FADE_END_AFTER` in `hud.py`.
+pub const GAUGE_FADE_END_AFTER: u32 = 38;
+
 /// The gauges, as `GAUGES` in `hud.py`: the fuel (the main tank's bar and the reservoir's thin
 /// one above it; red at the empty end), the heat (the arc left of the radar, with its number's
 /// percent sign; red at the hot end, the top), the speed (the arc right of the radar with its
@@ -940,8 +1168,9 @@ fn rect_test(rect: &[f64; 4], t: &str, u: &str) -> Vec<String> {
 /// The lines that colour one gauge in `x`.xyz; `a` to `d` are scratch, `u` holds (u, v, -u, -v),
 /// `panel` is the panel's texture. Port of `hud.gauge_block` in `scripts/ed-shader`.
 #[allow(clippy::too_many_arguments)]
-fn gauge_block(gauge: &Gauge, x: &str, a: &str, b: &str, c: &str, d: &str, u: &str, panel: &str) -> Vec<String> {
-    let mut lines = vec![format!("// {}: row {}, x how far to the spectrum, y z w its own colour times how far to that", gauge.name, gauge.row)];
+fn gauge_block(gauge: &Gauge, fade: u32, x: &str, a: &str, b: &str, c: &str, d: &str, u: &str, panel: &str) -> Vec<String> {
+    let end = fade + GAUGE_FADE_END_AFTER;
+    let mut lines = vec![format!("// {}: row {}, x how far to the spectrum, y z w its own colour times how far to that; x{fade} 1 fades that colour along the gauge through y{fade} z{fade} w{fade} into y{end} z{end} w{end}", gauge.name, gauge.row)];
     for (i, rect) in gauge.inside.iter().enumerate() {
         lines.extend(rect_test(rect, if i > 0 { d } else { c }, u));
         if i > 0 {
@@ -968,12 +1197,30 @@ fn gauge_block(gauge: &Gauge, x: &str, a: &str, b: &str, c: &str, d: &str, u: &s
         // the spectrum: three ramps of the colour circle
         format!("    dp2 {b}.z, v4.xyxx, l({:.6}, {:.6}, 0.000000, 0.000000)", axis.0, axis.1),
         format!("    add_sat {b}.z, {b}.z, l({:.6})", axis.2),
+        format!("    mov {b}.w, {b}.z"),
         format!("    mul {b}.z, {b}.z, l({HUE_SPAN:.6})"),
         format!("    add {c}.xyz, {b}.zzzz, l(-3.000000, -2.000000, -4.000000, 0.000000)"),
         format!("    mad_sat {c}.xyz, |{c}.xyzx|, l(1.000000, -1.000000, -1.000000, 0.000000), l(-1.000000, 2.000000, 2.000000, 0.000000)"),
         // the look times how far: the spectrum's share and the own colour's
         format!("    mad {c}.xyz, {c}.xyzx, {a}.xxxx, {a}.yzwy"),
         format!("    min {b}.y, {b}.y, l(1.000000)"),
+        // the fade: the own colour to the middle one over the first half, on to the last over the second
+        format!("    {}", hud_load(fade, &format!("{d}.xyzw"))),
+        format!("    lt {c}.w, l(0.500000), {d}.x"),
+        format!("    if_nz {c}.w"),
+        format!("      add_sat {c}.w, {b}.w, {b}.w"),
+        format!("      add {d}.yzw, {d}.yyzw, -{a}.yyzw"),
+        format!("      mad {c}.xyz, {d}.yzwy, {c}.wwww, {a}.yzwy"),
+        format!("      {}", hud_load(end, &format!("{d}.xyzw"))),
+        format!("      mad_sat {c}.w, {b}.w, l(2.000000), l(-1.000000)"),
+        format!("      add {d}.yzw, {d}.yyzw, -{c}.xxyz"),
+        format!("      mad {c}.xyz, {d}.yzwy, {c}.wwww, {c}.xyzx"),
+        // the mix as bright as its ends: its largest part back at full
+        format!("      max {c}.w, {c}.x, {c}.y"),
+        format!("      max {c}.w, {c}.w, {c}.z"),
+        format!("      max {c}.w, {c}.w, l(0.000100)"),
+        format!("      div {c}.xyz, {c}.xyzx, {c}.wwww"),
+        "    endif".to_string(),
     ]);
     if gauge.pale {
         lines.extend([
@@ -1013,8 +1260,8 @@ fn gauges_block(x: &str, a: &str, b: &str, c: &str, d: &str, u: &str, panel: &st
         format!("  mov {u}.xy, v4.xyxx"),
         format!("  mov {u}.zw, -v4.xxxy"),
     ];
-    for gauge in &GAUGES {
-        lines.extend(gauge_block(gauge, x, a, b, c, d, u, panel).into_iter().map(|line| format!("  {line}")));
+    for (gauge, fade) in GAUGES.iter().zip(GAUGE_FADE_ROWS) {
+        lines.extend(gauge_block(gauge, fade, x, a, b, c, d, u, panel).into_iter().map(|line| format!("  {line}")));
     }
     lines.push("endif".to_string());
     lines
@@ -1158,7 +1405,7 @@ impl HudPlaces {
 
     /// The scratch registers a copy may use, from the first one the shader does not.
     fn scratch(&self) -> Vec<String> {
-        (0..6).map(|i| format!("r{}", self.temps + i)).collect()
+        (0..10).map(|i| format!("r{}", self.temps + i)).collect()
     }
 
     /// The shader with `block` in place of its output line, `more` registers more and IniParams
@@ -1245,12 +1492,15 @@ pub fn hud_with(asm: &str, row: u32, own: u32, fade: bool, keep_red: bool) -> Re
     let panel = panel_texture(&places.lines);
     let r = places.scratch();
     let (x, a, b, c, d, u) = (&r[0], &r[1], &r[2], &r[3], &r[4], &r[5]);
-    let mut block = vec![format!("mov {x}.xyz, {}.{}", places.reg, places.swizzle)];
+    let used = if panel.is_some() || keep_red { 6 } else if fade { 4 } else { 3 };
+    let (e, g, h, k) = (&r[used], &r[used + 1], &r[used + 2], &r[used + 3]);
+    let mut block = vec![format!("mov {x}.xyz, {}.{}", places.reg, places.swizzle), format!("mov {e}.xyz, {x}.xyzx")];
     if keep_red {
         block.push(format!("mov {d}.xyz, {x}.xyzx"));
     }
     block.extend(hud_colour_block(row, x, a, b));
     block.extend(hologram_block(own, x, a, b, "part", pos.as_deref().map(|pos| (c.as_str(), pos))));
+    block.extend(accent_block(x, e, a, b, g, h, k));
     if let Some(panel) = &panel {
         block.extend(gauges_block(x, a, b, c, d, u, panel));
     }
@@ -1258,7 +1508,136 @@ pub fn hud_with(asm: &str, row: u32, own: u32, fade: bool, keep_red: bool) -> Re
         block.extend(keep_red_lines(x, d, u));
     }
     block.push(format!("mul o0.xyz, {x}.xyzx, cb1[90].yyyy"));
-    Ok(places.patched(block, if panel.is_some() || keep_red { 6 } else if fade { 4 } else { 3 }))
+    Ok(places.patched(block, used as u32 + 4))
+}
+
+/// The accent rows (2026-12-07): Elite marks things in other colours than its orange (cyan and blue
+/// for what is active, bookmarks, the shield rings and allied, red for hostile and warnings, yellow
+/// for a marked row, green, white), and a part's own colour or turn used to fold them all into one.
+/// The copies sort each pixel by Elite's colour (its hue in linear light and its saturation); only
+/// the orange family takes the part's look, every other colour keeps Elite's or takes one of three
+/// accent colours. The first row: `x` the way (0 accents kept, 1 everything takes the part's look as
+/// before, 2 the families painted), `y z w` the active's colour (Elite's cyan and blue); the second:
+/// `y z w` the warnings' colour (Elite's red); the third: `y z w` the marked's colour (Elite's
+/// yellow). 0 0 0 = Elite's. `ACCENT_ROWS` in `hud.py`.
+pub const ACCENT_ROWS: [u32; 3] = [598, 599, 613];
+
+/// The families' hue ramps, in sixths of the colour circle: the orange family from 4.5 to 6.5
+/// degrees up (Elite's hostile red under it) and from 36 to 48 down (yellow beyond), the highlights
+/// from 135 to 160 up and 260 to 285 down, the warnings under the orange's lower ramp and from 320
+/// to 335 up, the marked from the orange's upper ramp up and 80 to 100 down; a colourless pixel
+/// (saturation ramp 0.15 to 0.35) keeps Elite's. `ACCENT_ORANGE`, `ACCENT_BLUE`, `ACCENT_RED`,
+/// `ACCENT_YELLOW`, `ACCENT_GREY` in `hud.py`.
+const ACCENT_ORANGE: [f64; 4] = [4.5 / 60.0, 6.5 / 60.0, 36.0 / 60.0, 48.0 / 60.0];
+const ACCENT_BLUE: [f64; 4] = [135.0 / 60.0, 160.0 / 60.0, 260.0 / 60.0, 285.0 / 60.0];
+const ACCENT_RED: [f64; 2] = [320.0 / 60.0, 335.0 / 60.0];
+const ACCENT_YELLOW: [f64; 2] = [80.0 / 60.0, 100.0 / 60.0];
+const ACCENT_GREY: [f64; 2] = [0.15, 0.35];
+
+/// `mad_sat` factors of a ramp from 0 at `lo` to 1 at `hi` (down when `lo` > `hi`). `ramp` in `hud.py`.
+fn ramp(lo: f64, hi: f64) -> (f64, f64) {
+    let k = 1.0 / (hi - lo);
+    (k, -lo * k)
+}
+
+/// The lines that give the part's look (now in `x`.xyz) to Elite's orange family only and keep
+/// Elite's colour (`e`.xyz) in every other one, or the accent colours of [`ACCENT_ROWS`]; `a`, `b`,
+/// `g`, `h`, `k` and `e`.w are scratch. Port of `hud.accent_block` in `scripts/ed-shader`.
+fn accent_block(x: &str, e: &str, a: &str, b: &str, g: &str, h: &str, k: &str) -> Vec<String> {
+    let [one, two, three] = ACCENT_ROWS;
+    let (o, bl, rd, gr) = (ACCENT_ORANGE, ACCENT_BLUE, ACCENT_RED, ACCENT_GREY);
+    let (s_k, s_c) = ramp(gr[0], gr[1]);
+    let (m1, m2, m3, b1) = (ramp(o[0], o[1]), ramp(o[3], o[2]), ramp(bl[0], bl[1]), ramp(bl[3], bl[2]));
+    let (r1, r2) = (ramp(o[1], o[0]), ramp(rd[0], rd[1]));
+    let (y1, y2) = (ramp(o[2], o[3]), ramp(ACCENT_YELLOW[1], ACCENT_YELLOW[0]));
+    let mut lines = vec![
+        format!("{HUD_MARKER} accents: only Elite's orange takes the part's look, its other colours keep Elite's (x{one} 1 = all take it, 2 = paint the families), y{one} z{one} w{one} the active's colour (Elite's cyan and blue), y{two} z{two} w{two} the warnings' (Elite's red), y{three} z{three} w{three} the marked's (Elite's yellow), 0 0 0 = Elite's"),
+        hud_load(one, &format!("{a}.xyzw")),
+        hud_load(two, &format!("{b}.xyzw")),
+        hud_load(three, &format!("{k}.xyzw")),
+        format!("add {g}.xyz, {x}.xyzx, -{e}.xyzx"),
+        format!("dp3 {g}.x, |{g}.xyzx|, l(1.000000, 1.000000, 1.000000, 0.000000)"),
+        format!("max {g}.y, {a}.y, {a}.z"),
+        format!("max {g}.y, {g}.y, {a}.w"),
+        format!("max {g}.z, {b}.y, {b}.z"),
+        format!("max {g}.z, {g}.z, {b}.w"),
+        format!("max {g}.z, {g}.z, {k}.y"),
+        format!("max {g}.z, {g}.z, {k}.z"),
+        format!("max {g}.z, {g}.z, {k}.w"),
+        format!("add {g}.x, {g}.x, {g}.y"),
+        format!("add {g}.x, {g}.x, {g}.z"),
+        format!("lt {g}.x, l(0.000000), {g}.x"),
+        format!("lt {g}.y, {a}.x, l(0.500000)"),
+        format!("and {g}.x, {g}.x, {g}.y"),
+        format!("lt {g}.y, l(1.500000), {a}.x"),
+        format!("or {g}.x, {g}.x, {g}.y"),
+        format!("if_nz {g}.x"),
+        format!("  max {g}.x, {e}.x, {e}.y"),
+        format!("  max {g}.x, {g}.x, {e}.z"),
+        format!("  min {g}.y, {e}.x, {e}.y"),
+        format!("  min {g}.y, {g}.y, {e}.z"),
+        format!("  add {g}.z, {g}.x, -{g}.y"),
+        format!("  max {g}.w, {g}.x, l(0.000001)"),
+        format!("  div {g}.w, {g}.z, {g}.w"),
+        format!("  max {g}.z, {g}.z, l(0.000001)"),
+        format!("  add {h}.xyz, {e}.yzxy, -{e}.zxyz"),
+        format!("  div {h}.xyz, {h}.xyzx, {g}.zzzz"),
+        format!("  add {h}.yz, {h}.xyzx, l(0.000000, 2.000000, 4.000000, 0.000000)"),
+        format!("  add {g}.y, {h}.x, l(6.000000)"),
+        format!("  lt {g}.z, {h}.x, l(0.000000)"),
+        format!("  movc {h}.x, {g}.z, {g}.y, {h}.x"),
+        format!("  ge {g}.y, {e}.x, {g}.x"),
+        format!("  ge {g}.z, {e}.y, {g}.x"),
+        format!("  movc {h}.y, {g}.z, {h}.y, {h}.z"),
+        format!("  movc {h}.x, {g}.y, {h}.x, {h}.y"),
+        format!("  mad_sat {g}.y, {g}.w, l({s_k:.6}), l({s_c:.6})"),
+        format!("  mad_sat {h}.yzw, {h}.xxxx, l(0.000000, {:.6}, {:.6}, {:.6}), l(0.000000, {:.6}, {:.6}, {:.6})", m1.0, m2.0, m3.0, m1.1, m2.1, m3.1),
+        format!("  mul {h}.y, {h}.y, {h}.z"),
+        format!("  mul {h}.y, {h}.y, {g}.y"),
+        format!("  mad_sat {h}.z, {h}.x, l({:.6}), l({:.6})", b1.0, b1.1),
+        format!("  mul {h}.z, {h}.z, {h}.w"),
+        format!("  mul {h}.z, {h}.z, {g}.y"),
+        format!("  mad_sat {h}.w, {h}.x, l({:.6}), l({:.6})", r1.0, r1.1),
+        format!("  mad_sat {g}.z, {h}.x, l({:.6}), l({:.6})", r2.0, r2.1),
+        format!("  max {h}.w, {h}.w, {g}.z"),
+        format!("  mul {h}.w, {h}.w, {g}.y"),
+        format!("  mad_sat {e}.w, {h}.x, l({:.6}), l({:.6})", y1.0, y1.1),
+        format!("  mad_sat {g}.z, {h}.x, l({:.6}), l({:.6})", y2.0, y2.1),
+        format!("  mul {e}.w, {e}.w, {g}.z"),
+        format!("  mul {e}.w, {e}.w, {g}.y"),
+        format!("  lt {g}.z, l(1.500000), {a}.x"),
+        format!("  if_nz {g}.z"),
+        format!("    mul {x}.xyz, {h}.yyyy, l(0.000000, 1.000000, 0.000000, 0.000000)"),
+        format!("    mad {x}.xyz, {h}.zzzz, l(0.000000, 0.300000, 1.000000, 0.000000), {x}.xyzx"),
+        format!("    mad {x}.xyz, {h}.wwww, l(1.000000, 0.000000, 0.000000, 0.000000), {x}.xyzx"),
+        format!("    mad {x}.xyz, {e}.wwww, l(1.000000, 1.000000, 0.000000, 0.000000), {x}.xyzx"),
+        format!("    add {g}.z, {h}.y, {h}.z"),
+        format!("    add {g}.z, {g}.z, {h}.w"),
+        format!("    add {g}.z, {g}.z, {e}.w"),
+        format!("    add {g}.z, {g}.y, -{g}.z"),
+        format!("    max {g}.z, {g}.z, l(0.000000)"),
+        format!("    mad {x}.xyz, {g}.zzzz, l(1.000000, 0.000000, 1.000000, 0.000000), {x}.xyzx"),
+        format!("    add {g}.z, -{g}.y, l(1.000000)"),
+        format!("    mad {x}.xyz, {g}.zzzz, l(0.500000, 0.500000, 0.500000, 0.000000), {x}.xyzx"),
+        format!("    mul {x}.xyz, {x}.xyzx, {g}.xxxx"),
+        "  else".to_string(),
+        format!("    add {g}.yzw, {x}.xxyz, -{e}.xxyz"),
+        format!("    mad {x}.xyz, {g}.yzwy, {h}.yyyy, {e}.xyzx"),
+    ];
+    for (row, share) in [(a, format!("{h}.zzzz")), (b, format!("{h}.wwww")), (k, format!("{e}.wwww"))] {
+        lines.extend([
+            format!("    max {g}.y, {row}.y, {row}.z"),
+            format!("    max {g}.y, {g}.y, {row}.w"),
+            format!("    lt {g}.y, l(0.000000), {g}.y"),
+            format!("    if_nz {g}.y"),
+            format!("      mul {g}.yzw, {row}.yyzw, {g}.xxxx"),
+            format!("      add {g}.yzw, {g}.yyzw, -{e}.xxyz"),
+            format!("      mad {x}.xyz, {g}.yzwy, {share}, {x}.xyzx"),
+            "    endif".to_string(),
+        ]);
+    }
+    lines.extend(["  endif".to_string(), "endif".to_string()]);
+    lines
 }
 
 /// The lines that put Elite's colour `d.xyz` back into `x.xyz` where it is Elite's hostile red (green
@@ -2002,6 +2381,7 @@ pub fn finish_game_shaders(dir: &Path, want: Wanted) -> Result<Patched, String> 
     let star_light = make_star_light(dir);
     let hud = make_hud(dir, want.hud);
     let star_lens = make_star_lens(dir);
+    judge_sky_lens(dir);
     let export = (want.ground && ground_tint == GroundTint::NeedsLanding) || (want.star_light && !star_light.done()) || hud == Hud::NeedsExport || star_lens_wanted(dir);
     set_export(dir, export)?;
     Ok(Patched { ground_tint, star_light, hud, star_lens })
@@ -2062,6 +2442,13 @@ pub fn sync_export(settings: &crate::settings::Settings) {
 
 /// Whether an export is waiting to become one of the star light's copies: what [`maintain`]
 /// finishes by itself when the game is closed.
+/// Whether the ground shaders' exports wait to become the tinted copies: all three exported (after a
+/// landing) and the copies not made yet. [`maintain`] makes them when the game closes; until client 0.43.319
+/// that took a press of a button ("Finish Game Shaders").
+fn ground_pending(dir: &Path) -> bool {
+    !ground_tint_done(dir) && GROUND_SHADERS.iter().all(|h| exported_path(dir, h).is_file())
+}
+
 fn star_light_pending(dir: &Path) -> bool {
     star_light_shaders().any(|(h, _)| !dir.join(FIXES).join(format!("{h}-ps.txt")).is_file() && exported_path(dir, h).is_file())
 }
@@ -2230,28 +2617,32 @@ pub struct Bundle {
     zip: Vec<u8>,
 }
 
-/// Downloads the 3DMigoto zip and its checksum list from `base_url` (the edcas server) and
-/// checks the one against the other.
-pub fn download(base_url: &str) -> Result<Bundle, String> {
-    let base = base_url.trim().trim_end_matches('/');
-    let base = if base.is_empty() { DEFAULT_BASE_URL } else { base };
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(180))
-        .user_agent(format!("edcas-client/{VERSION}"))
-        .build()
-        .map_err(|e| format!("can't start the download: {e}"))?;
-    let get = |name: &str| -> Result<Vec<u8>, String> {
-        let url = format!("{base}/download/{name}");
-        let resp = client.get(&url).send().map_err(|e| format!("can't download {url}: {e}"))?;
-        if !resp.status().is_success() {
-            return Err(format!("can't download {url}: the server answered {}", resp.status()));
+/// Downloads the 3DMigoto zip, the checksum list and the list's signature from `base_url`
+/// (the edcas server), and checks the list against EDCAS's update key and the zip against
+/// the list. The zip puts `d3d11.dll` into the game, so it needs the same proof as a
+/// client update: whoever can change files on the server cannot sign a list that fits.
+pub fn download(base_url: &str, mut progress: impl FnMut(&str)) -> Result<Bundle, String> {
+    let client = crate::download::client()?;
+    let sums = crate::download::fetch(&client, &crate::download::url(base_url, SUMS_NAME), |_| {})?;
+    let sig = crate::download::fetch(&client, &crate::download::url(base_url, SIG_NAME), |_| {})
+        .map_err(|e| format!("the server's file list has no signature, so nothing was installed ({e})"))?;
+    let sums = signed_sums(&sums, &sig, crate::updater::PUBLIC_KEY_HEX)?;
+    let zip = crate::download::fetch(&client, &crate::download::url(base_url, ZIP_NAME), |part| {
+        // Every tenth: each step is a line for the window and the activity list.
+        let percent = (part * 100.0).round() as u32;
+        if percent % 10 == 0 {
+            progress(&format!("Downloading the 3DMigoto files {percent} %"));
         }
-        resp.bytes().map(|b| b.to_vec()).map_err(|e| format!("can't download {url}: {e}"))
-    };
-    let sums = String::from_utf8_lossy(&get(SUMS_NAME)?).into_owned();
-    let zip = get(ZIP_NAME)?;
+    })?;
+    progress(&format!("Checking the 3DMigoto files ({})", crate::download::size(zip.len())));
     verify_checksum(&zip, &sums, ZIP_NAME)?;
     Ok(Bundle { zip })
+}
+
+/// The checksum list as text once its signature checks out against `key_hex`.
+fn signed_sums(sums: &[u8], sig: &[u8], key_hex: &str) -> Result<String, String> {
+    crate::updater::verify_signature(sums, sig, key_hex)?;
+    Ok(String::from_utf8_lossy(sums).into_owned())
 }
 
 /// Checks `data` against the line for `name` in a `sha256sum` list (`<hex>  <name>`).
@@ -2335,7 +2726,7 @@ pub fn update_shaders(dir: &Path, version: &str, want: Wanted, progress: &mut im
     for (name, text) in SKY_SHADERS.iter().chain([&(INI_FILE, EDCAS_INI)]) {
         write_file(&fixes.join(name), text.as_bytes())?;
     }
-    for (name, bytes) in SMAA_TEXTURES {
+    for (name, bytes) in SMAA_TEXTURES.iter().chain(&SHADER_CACHES) {
         write_file(&fixes.join(name), bytes)?;
     }
     let params = fixes.join(PARAMS_FILE);
@@ -2407,61 +2798,102 @@ fn set_auto_step(step: Option<String>) {
 /// What EDCAS does in the game folder by itself, on a thread, whenever the game is known to be
 /// closed (the client's start, a journal Shutdown): undoes what another installer did to the
 /// folder ([`repair`]) and brings the shaders to this client's version
-/// ([`update_shaders`]) when an older client installed them. Skipped while a job of the GUI
+/// ([`update_shaders`]) when an older client installed them, unless the player switched that off
+/// (Settings > Update; the button in Settings > Game Graphics then does it). Skipped while a job of the GUI
 /// runs. Everything goes to the log; Settings shows the version it finds.
 pub fn maintain(settings: &crate::settings::Settings) {
     let Some(dir) = crate::ground_tint::game_dir(settings) else { return };
     let want = Wanted::of(&settings.game_graphics);
+    let auto_update = settings.updates.shader_mods;
     thread::spawn(move || {
         let Ok(_guard) = JOB_LOCK.try_lock() else {
             info!("Shader mods: a job is running, the check of the game folder waits for the next game shutdown");
             return;
         };
         match repair(&dir) {
-            Ok(Some(what)) => warn!("Shader mods: {what}"),
+            Ok(Some(what)) => {
+                warn!("Shader mods: {what}");
+                crate::activity::note("Game folder repair", Ok(&what));
+            }
             Ok(None) => {}
-            Err(e) => warn!("Shader mods: another installer changed the game folder and EDCAS could not repair it yet: {e}"),
+            Err(e) => {
+                warn!("Shader mods: another installer changed the game folder and EDCAS could not repair it yet: {e}");
+                crate::activity::note("Game folder repair", Err(&format!("Another installer changed the game folder and EDCAS could not repair it yet: {e}")));
+            }
         }
         if !update_due(&dir) {
             if matches!(status(&dir, VERSION), Status::Installed { .. }) {
-                if star_light_pending(&dir) || hud_pending(&dir, want.hud) || star_lens_pending(&dir) {
+                if ground_pending(&dir) || star_light_pending(&dir) || hud_pending(&dir, want.hud) || star_lens_pending(&dir) {
+                    let activity = crate::activity::begin("Game shader copies");
+                    activity.step("Making EDCAS's copies of the shaders the game handed out");
                     match finish_game_shaders(&dir, want) {
-                        Ok(p) => info!(
-                            "Shader mods: shader copies made from the game's exports: star light {} of {}{}, HUD {:?}, star lens {:?}",
-                            p.star_light.made,
-                            StarLightShaders::TOTAL,
-                            failures(&p.star_light),
-                            p.hud,
-                            p.star_lens
-                        ),
-                        Err(e) => warn!("Shader mods: making the copies of the game's shaders failed: {e}"),
+                        Ok(p) => {
+                            info!(
+                                "Shader mods: shader copies made from the game's exports: ground {:?}, star light {} of {}{}, HUD {:?}, star lens {:?}",
+                                p.ground_tint,
+                                p.star_light.made,
+                                StarLightShaders::TOTAL,
+                                failures(&p.star_light),
+                                p.hud,
+                                p.star_lens
+                            );
+                            activity.done(&copies_message(&p, want));
+                        }
+                        Err(e) => {
+                            warn!("Shader mods: making the copies of the game's shaders failed: {e}");
+                            activity.failed(&e);
+                        }
                     }
                     crate::wake::wake();
                 } else {
                     // An install of before 0.43.117 left the export on until every copy was there.
                     let on = export_needed(&dir, want);
                     match set_export(&dir, on) {
-                        Ok(true) => info!("Shader mods: the game's shader export is {} from its next start ({want:?})", if on { "on" } else { "off" }),
+                        Ok(true) => {
+                            info!("Shader mods: the game's shader export is {} from its next start ({want:?})", if on { "on" } else { "off" });
+                            let text = if on {
+                                "d3dx.ini: the game hands out its shaders from its next start, for the copies EDCAS still has to make."
+                            } else {
+                                "d3dx.ini: the game no longer hands out its shaders; EDCAS has every copy it needs."
+                            };
+                            crate::activity::note("Game shader export", Ok(text));
+                        }
                         Ok(false) => {}
-                        Err(e) => warn!("Shader mods: could not set the game's shader export: {e}"),
+                        Err(e) => {
+                            warn!("Shader mods: could not set the game's shader export: {e}");
+                            crate::activity::note("Game shader export", Err(&e));
+                        }
                     }
                 }
             }
             return;
         }
         let installed = fs::read_to_string(dir.join(FIXES).join(VERSION_FILE)).unwrap_or_default().trim().to_string();
+        if !auto_update {
+            info!("Shader mods: {installed} installed, this client is {VERSION}: not updated by itself (Settings > Update), Settings > Game Graphics offers it");
+            return;
+        }
         info!("Shader mods: {installed} installed, this client is {VERSION}: updating the shaders by itself");
         set_auto_step(Some("Updating the shaders to this version".to_string()));
+        let activity = crate::activity::begin("Shader mods update");
+        activity.step(&format!("From {installed} to {VERSION}"));
         crate::wake::wake();
         let result = update_shaders(&dir, VERSION, want, &mut |step| {
             info!("Shader mods update: {step}");
+            activity.step(step);
             set_auto_step(Some(format!("Updating the shaders to this version: {step}")));
             crate::wake::wake();
         });
         set_auto_step(None);
         match result {
-            Ok(report) => info!("Shader mods: updated to {VERSION} by itself (ground tint: {:?}, star light: {:?}, HUD: {:?})", report.ground_tint, report.star_light, report.hud),
-            Err(e) => warn!("Shader mods: the update to {VERSION} failed, press Update in Settings > Game Graphics: {e}"),
+            Ok(report) => {
+                info!("Shader mods: updated to {VERSION} by itself (ground tint: {:?}, star light: {:?}, HUD: {:?})", report.ground_tint, report.star_light, report.hud);
+                activity.done(&format!("The shaders in the game folder are now those of EDCAS {VERSION} (before: {installed}). They count from the next game start."));
+            }
+            Err(e) => {
+                warn!("Shader mods: the update to {VERSION} failed, press Update in Settings > Game Graphics: {e}");
+                activity.failed(&format!("{e}\nPress Update in Settings > Game Graphics."));
+            }
         }
         crate::wake::wake();
     });
@@ -2609,9 +3041,59 @@ fn foreign_dll(dir: &Path) -> bool {
     migoto_dll(dir).is_some_and(|name| fs::read(dir.join(name)).is_ok_and(|b| !is_edcas_dll(&b) && !is_edloader_dll(&b)))
 }
 
-/// ED-UP's ini files (`edvr.ini` for VR, `edvr-flat.ini`), read in this order: the first
-/// `[advanced] real_dll` found names the d3d11 mod ED-UP loads behind itself.
+/// ED-UP's ini files in the game folder up to its 0.22 (`edvr.ini` for VR, `edvr-flat.ini`), read in this
+/// order: the first `[advanced] real_dll` found names the d3d11 mod ED-UP loads behind itself.
 const EDUP_INIS: [&str; 2] = ["edvr.ini", "edvr-flat.ini"];
+
+/// ED-UP's ini files since its 0.23.0 (2026-11-22): `%LOCALAPPDATA%\EDUP\<install>\edup.ini` and
+/// `edup-flat.ini`, one folder a game install; the game folder's old files stay but are no longer read by it
+/// ("once your own copy exists, editing them changes nothing", its release notes). A player's log of
+/// 2026-12-02: `real dll: d3d11_other.dll (from edup.ini, shared)`.
+const EDUP_LOCAL_INIS: [&str; 2] = ["edup.ini", "edup-flat.ini"];
+
+/// The journal folder of the settings, for [`edup_local_dirs`]: it lies in the same user folder as ED-UP's
+/// settings, also inside a Proton or Wine prefix, which nothing else here knows the place of.
+static JOURNAL_DIR: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+/// Tells this module where the journals are (the client's start, a changed setting).
+pub fn set_journal_dir(dir: &Path) {
+    *JOURNAL_DIR.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(dir.to_path_buf());
+}
+
+/// The `AppData\Local\EDUP` folders ED-UP's settings of the game in `dir` may lie in: the user folder the
+/// journals are in (`<user>\Saved Games\Frontier Developments\Elite Dangerous`, three folders up), Windows'
+/// own `%LOCALAPPDATA%`, and for a Steam game on Linux its Proton prefix (`steamapps/compatdata/359320`).
+fn edup_local_dirs(dir: &Path) -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    let journal = JOURNAL_DIR.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+    if let Some(user) = journal.as_deref().and_then(|j| j.ancestors().nth(3)) {
+        roots.push(user.join("AppData").join("Local").join("EDUP"));
+    }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        roots.push(PathBuf::from(local).join("EDUP"));
+    }
+    if let Some(steamapps) = dir.ancestors().find(|a| a.file_name().is_some_and(|n| n == "steamapps")) {
+        roots.push(steamapps.join("compatdata/359320/pfx/drive_c/users/steamuser/AppData/Local/EDUP"));
+    }
+    roots.dedup();
+    roots
+}
+
+/// The value of ED-UP's `real_dll` in an ini's text: under `[advanced]`, or as one line `advanced.real_dll = `
+/// (its log and menu name every setting that way).
+fn edup_real_dll(ini: &str) -> Option<String> {
+    get_option(ini, "advanced", "real_dll").or_else(|| {
+        ini.lines().find_map(|l| {
+            let (key, value) = l.split_once('=')?;
+            (key.trim().eq_ignore_ascii_case("advanced.real_dll")).then(|| value.split(';').next().unwrap_or_default().trim().to_string())
+        })
+    })
+}
+
+/// Whether `name` is a dll ED-UP can chain to in the game folder: a bare file name, not ED-UP's own slot.
+fn chainable(name: &str) -> bool {
+    !name.is_empty() && !name.contains(['/', '\\', ':']) && !name.eq_ignore_ascii_case("d3d11.dll")
+}
 
 /// Whether a `d3d11.dll` is ED-UP's (the Elite VR patch, github.com/characterecho-sean/
 /// ed-unofficial-patch): its version info's CompanyName, a wide string in the resources (a
@@ -2624,7 +3106,10 @@ fn is_edup_dll(bytes: &[u8]) -> bool {
 
 /// The file name of the `d3d11.dll` the game runs as its 3DMigoto: `d3d11.dll` itself, or, with
 /// ED-UP's in that slot, the dll its ini chains to (`[advanced] real_dll`, the way ED-UP runs
-/// beside EDHM or EDCAS). `None` when ED-UP is in the slot and chains to no dll in the game
+/// beside EDHM or EDCAS): from ED-UP's own settings folder first ([`EDUP_LOCAL_INIS`]; there only a dll that is
+/// in this game folder counts, since the folder's name says nothing here of which install it is of), then from
+/// the game folder's files of an older ED-UP. Until client 0.43.332 only the game folder's were read: with ED-UP
+/// 0.23.0 EDCAS found no chain, warned that no 3DMigoto runs and left its dll behind ED-UP without updates. `None` when ED-UP is in the slot and chains to no dll in the game
 /// folder: then no 3DMigoto runs, and EDCAS's must not take ED-UP's place (a VR player,
 /// GitHub issue 13: each repair moved ED-UP aside and the next start was flat).
 fn migoto_dll(dir: &Path) -> Option<String> {
@@ -2632,11 +3117,19 @@ fn migoto_dll(dir: &Path) -> Option<String> {
     if !fs::read(dir.join(SLOT)).is_ok_and(|b| is_edup_dll(&b)) {
         return Some(SLOT.into());
     }
-    let chained = EDUP_INIS.iter().find_map(|ini| read_ini(&dir.join(ini)).and_then(|ini| get_option(&ini, "advanced", "real_dll")))?;
+    let local = edup_local_dirs(dir).into_iter().flat_map(|root| fs::read_dir(root).into_iter().flatten().flatten().map(|e| e.path()).collect::<Vec<_>>()).find_map(|install| {
+        EDUP_LOCAL_INIS.iter().find_map(|ini| {
+            let name = edup_real_dll(&read_ini(&install.join(ini))?)?.trim_matches('"').to_string();
+            (chainable(&name) && dir.join(&name).is_file()).then_some(name)
+        })
+    });
+    if local.is_some() {
+        return local;
+    }
+    let chained = EDUP_INIS.iter().find_map(|ini| read_ini(&dir.join(ini)).and_then(|ini| edup_real_dll(&ini)))?;
     // A bare file name only: a path would lead out of the game folder, ED-UP itself would loop.
     let chained = chained.trim_matches('"').to_string();
-    let plain = !chained.is_empty() && !chained.contains(['/', '\\', ':']) && !chained.eq_ignore_ascii_case(SLOT);
-    plain.then_some(chained)
+    chainable(&chained).then_some(chained)
 }
 
 /// Why [`install`] and [`repair`] stop when ED-UP's `d3d11.dll` chains to no dll.
@@ -2722,12 +3215,25 @@ fn is_edcas_dll(bytes: &[u8]) -> bool {
     bytes.windows(MARK.len()).any(|w| w == MARK)
 }
 
-/// Whether the 3DMigoto the game loads is EDCAS's build from before it kept the compiled
-/// shaders (`cache_custom_shaders`, 2026-11-27): the game then compiles every custom shader
-/// at each start, 30 to 50 s for the cloud pass. An update the client runs by itself brings
-/// no new dll (that is a download), so Settings offers Update while this holds.
+/// Whether the 3DMigoto the game loads is an older build of EDCAS's: from before it kept the
+/// compiled shaders (`cache_custom_shaders`, 2026-11-27; the game then compiles every custom
+/// shader at each start, 30 to 50 s for the cloud pass), or from before it knew the bitwise
+/// operators of EDHM's 3DMigoto ([`knows_edhm_operators`], 2026-12-07), or from before it could shift the camera for
+/// the temporal anti-aliasing ([`can_shift_camera`], 2026-12-07). An update the client runs by itself brings no new
+/// dll (that is a download), so Settings offers Update while this holds.
 pub fn runtime_outdated(dir: &Path) -> bool {
-    migoto_dll(dir).and_then(|name| fs::read(dir.join(name)).ok()).is_some_and(|b| is_edcas_dll(&b) && !keeps_bytecode(&b))
+    migoto_dll(dir).and_then(|name| fs::read(dir.join(name)).ok()).is_some_and(|b| is_edcas_dll(&b) && !(keeps_bytecode(&b) && knows_edhm_operators(&b) && can_shift_camera(&b)))
+}
+
+/// Whether a `d3d11.dll` knows the operators `&`, `|`, `^`, `~`, `<<` and `>>` in its ini
+/// expressions, as XXMI does (the 3DMigoto fork EDHM installs since v22.02): EDCAS's build logs
+/// this text since 2026-12-07 (`params-file.patch`, CommandList.cpp). EDHM v22.04's `d3dx.ini`
+/// writes `if $srvpst6 == 6584 | $srvpst6 == 4310`; an older EDCAS dll dropped that `if`, ran its
+/// `Preset = SRVCockpitON` (`x106 = 1`) at every draw of the shader, and EDHM's lighting shader
+/// then left a ship's cockpit lamps at Elite's colour and brightness (a player's report).
+fn knows_edhm_operators(bytes: &[u8]) -> bool {
+    const MARK: &[u8] = b"EDCAS expression operators: & | ^ ~ << >>";
+    bytes.windows(MARK.len()).any(|w| w == MARK)
 }
 
 /// Whether a `d3d11.dll` reads `[Rendering] cache_custom_shaders` (the key's name, as the
@@ -2743,6 +3249,78 @@ fn keeps_bytecode(bytes: &[u8]) -> bool {
 pub fn live_textures(dir: &Path) -> bool {
     let mark: Vec<u8> = "live_file".encode_utf16().flat_map(u16::to_le_bytes).collect();
     migoto_dll(dir).and_then(|name| fs::read(dir.join(name)).ok()).is_some_and(|b| is_edcas_dll(&b) && b.windows(mark.len()).any(|w| w == mark.as_slice()))
+}
+
+/// The text EDCAS's 3DMigoto carries since it can shift the camera for the temporal anti-aliasing (2026-12-07,
+/// `params-file.patch`, HackerContext.cpp `edcas_taa_marker`; it logs it at the start).
+pub const TAA_DLL_MARK: &[u8] = b"EDCAS temporal anti-aliasing: camera jitter and filter moment";
+
+/// Whether a `d3d11.dll` can shift the camera for the temporal anti-aliasing ([`TAA_DLL_MARK`]).
+fn can_shift_camera(bytes: &[u8]) -> bool {
+    bytes.windows(TAA_DLL_MARK.len()).any(|w| w == TAA_DLL_MARK)
+}
+
+/// Whether EDCAS's temporal anti-aliasing may run in the game in `dir` ([`crate::post_effects::TaaGate`]): EDCAS's
+/// 3DMigoto that can shift the camera, without ED-UP's own temporal anti-aliasing, not in VR. The client writes its
+/// switch on only then; besides, the ini's passes wait for a moment only that DLL names (`y699`), so with an older or
+/// another DLL nothing would run even with the switch on. Reads the DLL (megabytes): callers keep the answer a while.
+pub fn taa_gate(dir: &Path) -> crate::post_effects::TaaGate {
+    use crate::post_effects::TaaGate;
+    if !crate::ground_tint::installed(dir) {
+        return TaaGate::NotInstalled;
+    }
+    let Some(bytes) = migoto_dll(dir).and_then(|name| fs::read(dir.join(name)).ok()) else {
+        return TaaGate::OtherDll;
+    };
+    if !is_edcas_dll(&bytes) {
+        return TaaGate::OtherDll;
+    }
+    if !can_shift_camera(&bytes) {
+        return TaaGate::OldDll;
+    }
+    if edup_temporal_aa(dir) {
+        return TaaGate::EdupTaa;
+    }
+    let journal = JOURNAL_DIR.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+    let options = journal.map(|j| crate::diagnostics::options_dirs(&j.to_string_lossy())).unwrap_or_default();
+    if options.iter().any(|d| read_ini(&d.join("Settings.xml")).is_some_and(|x| stereoscopic(&x))) {
+        return TaaGate::Vr;
+    }
+    TaaGate::Ready
+}
+
+/// Whether Elite's graphics options (`Options/Graphics/Settings.xml`) run it in VR: `<StereoscopicMode>` other than 0.
+fn stereoscopic(settings_xml: &str) -> bool {
+    settings_xml
+        .split("<StereoscopicMode>")
+        .nth(1)
+        .and_then(|rest| rest.split('<').next())
+        .is_some_and(|v| v.trim().parse::<i64>().map_or(false, |n| n != 0))
+}
+
+/// Whether ED-UP (in the `d3d11.dll` slot) has its own temporal anti-aliasing on: `fix.temporal_aa` (its menu names it
+/// so and writes it to `edup-flat.ini`, a player's log of 2026-12-02: `menu: fix.temporal_aa off -> on`; values seen:
+/// off, on, fsr, fsr4, dittosr), under `[fix]` or as one line `fix.temporal_aa = `, in any of ED-UP's ini files the
+/// chain is looked for in ([`migoto_dll`]). Any value but off counts: ED-UP then shifts the camera itself. A file
+/// without the key counts as off (ED-UP's log says "fix.temporal_aa is off" for a player who never set it).
+fn edup_temporal_aa(dir: &Path) -> bool {
+    if !fs::read(dir.join("d3d11.dll")).is_ok_and(|b| is_edup_dll(&b)) {
+        return false;
+    }
+    let local = edup_local_dirs(dir).into_iter().flat_map(|root| fs::read_dir(root).into_iter().flatten().flatten().map(|e| e.path()).collect::<Vec<_>>());
+    let files: Vec<PathBuf> = local.flat_map(|install| EDUP_LOCAL_INIS.map(|ini| install.join(ini))).chain(EDUP_INIS.map(|ini| dir.join(ini))).collect();
+    files.iter().filter_map(|f| read_ini(f)).any(|ini| edup_temporal_aa_in(&ini))
+}
+
+/// ED-UP's `fix.temporal_aa` in one ini's text is on.
+fn edup_temporal_aa_in(ini: &str) -> bool {
+    let value = get_option(ini, "fix", "temporal_aa").or_else(|| {
+        ini.lines().find_map(|l| {
+            let (key, value) = l.split_once('=')?;
+            key.trim().eq_ignore_ascii_case("fix.temporal_aa").then(|| value.split(';').next().unwrap_or_default().trim().to_string())
+        })
+    });
+    value.is_some_and(|v| !matches!(v.trim_matches('"').to_ascii_lowercase().as_str(), "" | "off" | "0" | "false" | "no" | "none"))
 }
 
 /// EDCAS's `d3d11.dll` kept beside the live one, so [`repair`] can put it back after
@@ -2857,7 +3435,7 @@ pub fn remove(dir: &Path) -> Result<String, String> {
     // EDCAS's copies of the HUD's shaders, not another mod's files of those names (EDHM's).
     doomed.extend(HudWanted::ALL.every().iter().map(|h| fixes.join(format!("{h}-ps.txt"))).filter(|path| fs::read_to_string(path).is_ok_and(|text| is_hud_copy(&text))));
     // EDCAS's copy of the star vertex shader (the star lens), not another mod's.
-    doomed.extend([fixes.join(format!("{STAR_VS}-vs.txt"))].into_iter().filter(|path| fs::read_to_string(path).is_ok_and(|text| text.contains(STAR_LENS_MARK))));
+    doomed.extend(STAR_VS.iter().map(|hash| fixes.join(format!("{hash}-vs.txt"))).filter(|path| fs::read_to_string(path).is_ok_and(|text| text.contains(STAR_LENS_MARK))));
     // Every embedded shader by name: the game-shader replacements are not named edcas*.hlsl.
     doomed.extend(SKY_SHADERS.iter().map(|(n, _)| fixes.join(n)));
     doomed.extend(SMAA_TEXTURES.iter().map(|(n, _)| fixes.join(n)));
@@ -2968,8 +3546,6 @@ fn other_mod_in_use(dir: &Path) -> bool {
 pub enum Job {
     /// Install or update: download, unpack, write, edit `d3dx.ini`.
     Install,
-    /// Only the ground tint: the exports are there after landing on a planet.
-    FinishGameShaders,
     /// Undo another installer's changes to the folder ([`repair`]), no download.
     Repair,
     Remove,
@@ -2994,10 +3570,24 @@ pub fn start(job: Job, dir: PathBuf, base_url: String, want: Wanted) -> mpsc::Re
         };
         info!("Shader mods: {job:?} starts in {} (server {base_url})", dir.display());
         let _guard = JOB_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let result = run(job, &dir, &base_url, want, |s| say(Event::Step(s.to_string())));
+        let activity = crate::activity::begin(match job {
+            Job::Install => "Shader mods install",
+            Job::Repair => "Game folder repair",
+            Job::Remove => "Shader mods removal",
+        });
+        let result = run(job, &dir, &base_url, want, |s| {
+            activity.step(s);
+            say(Event::Step(s.to_string()))
+        });
         match &result {
-            Ok(report) => info!("Shader mods ({job:?}) done: {}", report.replace('\n', " ")),
-            Err(e) => warn!("Shader mods ({job:?}) failed: {e}"),
+            Ok(report) => {
+                info!("Shader mods ({job:?}) done: {}", report.replace('\n', " "));
+                activity.done(report);
+            }
+            Err(e) => {
+                warn!("Shader mods ({job:?}) failed: {e}");
+                activity.failed(e);
+            }
         }
         say(Event::Done(result));
     });
@@ -3010,12 +3600,8 @@ fn run(job: Job, dir: &Path, base_url: &str, want: Wanted, mut progress: impl Fn
             check_game(dir)?;
             progress("Downloading the 3DMigoto files");
             info!("Shader mods install: downloading the 3DMigoto files from {base_url}");
-            let bundle = download(base_url)?;
+            let bundle = download(base_url, &mut progress)?;
             Ok(installed_message(&install(dir, &bundle, VERSION, want, progress)?, want))
-        }
-        Job::FinishGameShaders => {
-            check_game(dir)?;
-            Ok(installed_message(&finish_game_shaders(dir, want)?, want))
         }
         Job::Repair => {
             check_game(dir)?;
@@ -3028,16 +3614,32 @@ fn run(job: Job, dir: &Path, base_url: &str, want: Wanted, mut progress: impl Fn
 fn installed_message(patched: &Patched, want: Wanted) -> String {
     let ground = match &patched.ground_tint {
         GroundTint::NeedsLanding if !want.ground => "Installed. Clouds, fog and frost work now.\nThe ground tint, the ground detail and the dust are off, so the game is not asked for its ground shaders; \
-                                                     switch one on, land on a planet once, then press Finish Game Shaders here."
+                                                     switch one on and land on a planet once: EDCAS makes them when the game closes, and they count from the next game start."
             .into(),
         GroundTint::Done => "Installed. Start the game: clouds, fog, frost and the ground tint and detail are ready.".to_string(),
-        GroundTint::NeedsLanding => "Installed. Clouds, fog and frost work now.\nGround tint: start the game, land on a planet once, then press \
-                                     Finish Game Shaders here and restart the game."
+        GroundTint::NeedsLanding => "Installed. Clouds, fog and frost work now.\nGround tint: start the game and land on a planet once. EDCAS makes its \
+                                     ground shaders when the game closes; they count from the next game start."
             .into(),
         GroundTint::Failed(why) => format!("Installed, but the ground tint failed: {why}.\nClouds, fog and frost work."),
     };
     let hud = if want.hud == HudWanted::NOTHING { String::new() } else { format!("\n{}", hud_message(&patched.hud)) };
     format!("{ground}\n{}{hud}", star_light_message(&patched.star_light, want.star_light))
+}
+
+/// What [`maintain`] made of the game's exported shaders, for the activity list: one line per
+/// kind the player switched on.
+fn copies_message(p: &Patched, want: Wanted) -> String {
+    let ground = match &p.ground_tint {
+        GroundTint::Done => "Ground: ready.".to_string(),
+        GroundTint::NeedsLanding => "Ground: the game has not handed out its ground shaders yet; land on a planet once.".to_string(),
+        GroundTint::Failed(why) => format!("Ground: failed, {why}."),
+    };
+    let mut lines = vec![ground, star_light_message(&p.star_light, want.star_light)];
+    if want.hud != HudWanted::NOTHING {
+        lines.push(hud_message(&p.hud));
+    }
+    lines.push("They count from the next game start.".to_string());
+    lines.join("\n")
 }
 
 /// One line on the copies of the HUD's shaders, for a player who switched something of the HUD on.
@@ -3066,7 +3668,7 @@ pub fn star_light_message(star_light: &StarLightShaders, wanted: bool) -> String
     } else {
         format!(
             "Star light: {} of {total} game shaders copied; the game exports the rest as it runs (space, a planet with an atmosphere, rings, settlements), \
-             EDCAS copies them at its next start, or press Finish Game Shaders.",
+             EDCAS copies them when the game closes and at its own start; they count from the next game start.",
             star_light.made
         )
     };
@@ -3491,6 +4093,34 @@ ret\n";
         }
     }
 
+    /// Each compiled shader is of the embedded text: its key is the one 3DMigoto works out in the game folder.
+    /// A changed shader (or a file it includes) fails here until `scripts/ed-shader/shadercache.py` ran.
+    #[test]
+    fn the_embedded_caches_are_of_the_embedded_shaders() {
+        let ran: Vec<&str> = EDCAS_INI
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix("ps =").or_else(|| l.trim().strip_prefix("vs =")))
+            .map(|v| v.split(';').next().unwrap().trim())
+            .filter(|v| v.ends_with(".hlsl"))
+            .collect();
+        assert!(ran.len() > 30);
+        for shader in &ran {
+            let stem = shader.trim_end_matches(".hlsl");
+            let model = if stem.ends_with("_vs") { "vs_5_0" } else { "ps_5_0" };
+            let name = format!("{stem}.{model}.8000.cache");
+            let cache = SHADER_CACHES.iter().find(|(n, _)| *n == name).unwrap_or_else(|| panic!("no {name}: run scripts/ed-shader/shadercache.py")).1;
+            assert_eq!(&cache[..8], b"EDCASSC1");
+            let key = u64::from_le_bytes(cache[8..16].try_into().unwrap());
+            assert_eq!(Some(key), cache_key(shader, model, 0x8000, &SKY_SHADERS), "{name} is of another text: run scripts/ed-shader/shadercache.py");
+            assert_eq!(u32::from_le_bytes(cache[16..20].try_into().unwrap()) as usize, cache.len() - 20);
+            assert_eq!(&cache[20..24], b"DXBC");
+            assert_eq!(cached_shader(&name).as_deref(), Some(*shader));
+        }
+        for (name, _) in SHADER_CACHES {
+            assert!(ran.iter().any(|s| cached_shader(name).as_deref() == Some(*s)), "{name} is of no shader the ini runs");
+        }
+    }
+
     // ---- the star lens
 
     /// A stand-in for Elite's star vertex shader: its temporaries, the anchor and the lines round it.
@@ -3502,7 +4132,7 @@ ret\n";
         let k: u32 = STAR_LENS.lines().next().unwrap().split("temps ").nth(1).unwrap().split(';').next().unwrap().trim().parse().unwrap();
         assert!(text.contains(&format!("dcl_temps {}", 4 + k + 2)), "{text}");
         let mark = text.find(STAR_LENS_MARK).unwrap();
-        let anchor = text.find(STAR_LENS_ANCHOR).unwrap();
+        let anchor = text.find(STAR_FORMS[0].anchor).unwrap();
         assert!(mark < anchor);
         assert!(!text.contains('{'), "a placeholder is left");
         // Elite's own registers are not the block's scratch: it writes none of r0 to r3 (it reads r1.w, the star's
@@ -3525,15 +4155,49 @@ ret\n";
         assert!(star_lens("vs_5_0\ndcl_temps 4\nret\n").is_err());
     }
 
+    /// A stand-in for the star vertex shader's form for three lensing bodies (the reporter's 2800a1f8462cc4ed): the
+    /// magnitude in r1.x, the mirror image's fade in r0.w, the drawn flag in r2.y, the lens strengths in r3.x, r5.x
+    /// and r7.x, read after the anchor.
+    const STAR_VS3_SAMPLE: &str = "vs_5_0\ndcl_constantbuffer CB1[280], immediateIndexed\ndcl_temps 8\nadd r1.x, r1.x, v2.w\nmov r0.w, l(0)\nmov r2.y, l(1.000000)\ndp3 r4.x, cb1[64].xyzx, r0.xyzx\nadd r1.x, r3.x, r5.x\nadd r1.x, r7.x, r1.x\nmul o1.w, r0.w, r2.y\nret\n";
+
+    #[test]
+    fn star_lens_goes_into_the_form_for_three_lenses_with_its_registers() {
+        // The reporter's game made the star shader for three lensing bodies at a black hole (README.md "Black holes",
+        // 2026-12-07): its registers differ, and the lens must set those, not the one-lens form's.
+        let text = star_lens(STAR_VS3_SAMPLE).unwrap();
+        let k: u32 = STAR_LENS.lines().next().unwrap().split("temps ").nth(1).unwrap().split(';').next().unwrap().trim().parse().unwrap();
+        assert!(text.contains(&format!("dcl_temps {}", 8 + k + 2)), "{text}");
+        let mark = text.find(STAR_LENS_MARK).unwrap();
+        let anchor = text.find(STAR_FORMS[1].anchor).unwrap();
+        assert!(mark < anchor);
+        let block: Vec<&str> = text[mark..anchor].lines().collect();
+        let tail = &block[block.len() - 11..];
+        assert_eq!(tail[2], format!("movc r0.xyz, r{0}.wwww, r{0}.xyzx, r8.xyzx", 8 + k));
+        assert_eq!(tail[3], format!("mov r2.y, r{}.w", 8 + k), "the drawn flag");
+        assert_eq!(&tail[4..8], ["mov r0.w, l(0)", "mov r3.x, l(0)", "mov r5.x, l(0)", "mov r7.x, l(0)"], "fade and lens strengths");
+        assert_eq!(tail[9], "mad r1.x, r8.w, l(-0.752575), r1.x", "the magnitude");
+        assert_eq!(block[3], "if_nz r8.x");
+        // Elite's registers are not the block's scratch, and the one-lens form's magnitude is not touched.
+        for line in &block[4..block.len() - 11] {
+            let dest = line.split_whitespace().nth(1).unwrap_or("");
+            assert!(!(0..8).any(|r| dest.starts_with(&format!("r{r}."))), "{line}");
+        }
+        assert!(block.iter().any(|l| l.contains("r1.x")) && !block.iter().any(|l| l.contains("r1.w")), "reads the magnitude in r1.x");
+        // A shader with both anchors is neither.
+        assert!(star_lens(&STAR_VS3_SAMPLE.replace("ret\n", "dp3 r2.x, cb1[64].xyzx, r0.xyzx\nret\n")).is_err());
+    }
+
     #[test]
     fn star_lens_is_what_star_lens_py_makes() {
         let Some(dir) = scripts_dir() else { return };
         let tmp = std::env::temp_dir().join(format!("edcas-star-lens-{}", std::process::id()));
         fs::create_dir_all(&tmp).unwrap();
-        fs::write(tmp.join("in.txt"), STAR_VS_SAMPLE).unwrap();
-        let Ok(out) = std::process::Command::new("python3").arg(dir.join("star_lens.py")).arg("--patch").arg(tmp.join("in.txt")).arg(tmp.join("out.txt")).output() else { return };
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-        assert_eq!(star_lens(STAR_VS_SAMPLE).unwrap(), fs::read_to_string(tmp.join("out.txt")).unwrap());
+        for sample in [STAR_VS_SAMPLE, STAR_VS3_SAMPLE] {
+            fs::write(tmp.join("in.txt"), sample).unwrap();
+            let Ok(out) = std::process::Command::new("python3").arg(dir.join("star_lens.py")).arg("--patch").arg(tmp.join("in.txt")).arg(tmp.join("out.txt")).output() else { return };
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            assert_eq!(star_lens(sample).unwrap(), fs::read_to_string(tmp.join("out.txt")).unwrap());
+        }
         assert_eq!(STAR_LENS, fs::read_to_string(dir.join("edcas_star_lens.asm")).unwrap(), "cp scripts/ed-shader/edcas_star_lens.asm crates/client/shader_mods/");
         let _ = fs::remove_dir_all(&tmp);
     }
@@ -3614,6 +4278,30 @@ ret\n";
     }
 
     // ---- checksum
+
+    #[test]
+    fn the_3dmigoto_list_must_carry_edcas_signature() {
+        use ed25519_dalek::{Signer, SigningKey};
+        let key = SigningKey::from_bytes(&[7u8; 32]);
+        let key_hex: String = key.verifying_key().as_bytes().iter().map(|b| format!("{b:02x}")).collect();
+        let zip = b"the real zip";
+        let hash: String = Sha256::digest(zip).iter().map(|b| format!("{b:02x}")).collect();
+        let sums = format!("{hash}  {ZIP_NAME}\n");
+        let sig = key.sign(sums.as_bytes()).to_bytes();
+
+        let checked = signed_sums(sums.as_bytes(), &sig, &key_hex).unwrap();
+        verify_checksum(zip, &checked, ZIP_NAME).unwrap();
+
+        // Someone who swapped the zip and its line on the server cannot sign the new list.
+        let evil = b"a planted d3d11.dll";
+        let evil_hash: String = Sha256::digest(evil).iter().map(|b| format!("{b:02x}")).collect();
+        let swapped = format!("{evil_hash}  {ZIP_NAME}\n");
+        assert!(signed_sums(swapped.as_bytes(), &sig, &key_hex).is_err());
+        // Nor sign it with a key of their own.
+        let other = SigningKey::from_bytes(&[9u8; 32]);
+        assert!(signed_sums(swapped.as_bytes(), &other.sign(swapped.as_bytes()).to_bytes(), &key_hex).is_err());
+        assert!(signed_sums(sums.as_bytes(), b"", &key_hex).is_err());
+    }
 
     #[test]
     fn checksum_is_checked_against_the_list() {
@@ -3704,6 +4392,10 @@ ret\n";
     fn edloaders_dll_is_never_replaced() {
         let dir = game("edloader");
         install(&dir, &bundle(EDCAS_DLL), "1.0.0", Wanted::ALL, |_| {}).unwrap();
+        // the compiled shaders lie beside the texts, so the game's next start compiles none
+        for (name, bytes) in SHADER_CACHES {
+            assert_eq!(fs::read(dir.join(FIXES).join(name)).unwrap(), bytes, "{name}");
+        }
         // The player puts edloader in, as its manual says.
         fs::write(dir.join("d3d11.dll"), EDLOADER_DLL).unwrap();
         assert!(!damage(&dir).iter().any(|d| d.contains("d3d11.dll")), "{:?}", damage(&dir));
@@ -3722,6 +4414,41 @@ ret\n";
         let mut dll = b"MZ ed-up proxy CompanyName\0".to_vec();
         dll.extend("ED-UP (unofficial)".encode_utf16().flat_map(u16::to_le_bytes));
         dll
+    }
+
+    /// ED-UP 0.23.0 keeps its settings in `AppData\Local\EDUP\<install>` of the user folder the journals are in,
+    /// no longer in the game folder: the chain is read from there (a player's log, 2026-12-02).
+    #[test]
+    fn ed_ups_chain_is_read_from_its_own_settings_folder() {
+        let dir = game("ed-up-023");
+        fs::write(dir.join("d3d11.dll"), STOCK_DLL).unwrap();
+        install(&dir, &bundle(EDCAS_DLL), "1.0.0", Wanted::ALL, |_| {}).unwrap();
+        fs::rename(dir.join("d3d11.dll"), dir.join("d3d11_other.dll")).unwrap();
+        fs::write(dir.join("d3d11.dll"), edup_dll()).unwrap();
+        // no chain anywhere: no 3DMigoto runs, and ED-UP keeps its slot
+        assert_eq!(migoto_dll(&dir), None);
+        let user = dir.join("prefix/users/steamuser");
+        let journals = user.join("Saved Games/Frontier Developments/Elite Dangerous");
+        fs::create_dir_all(&journals).unwrap();
+        set_journal_dir(&journals);
+        let edup = user.join("AppData/Local/EDUP");
+        // another install's folder names a dll that is not in this game folder: not ours
+        fs::create_dir_all(edup.join("A1B2")).unwrap();
+        fs::write(edup.join("A1B2/edup.ini"), "[advanced]\r\nreal_dll = d3d11_edhm.dll\r\n").unwrap();
+        assert_eq!(migoto_dll(&dir), None);
+        fs::create_dir_all(edup.join("C3D4")).unwrap();
+        fs::write(edup.join("C3D4/edup.ini"), "[fix]\r\ntemporal_aa = fsr\r\n[advanced]\r\nreal_dll = d3d11_other.dll\r\n").unwrap();
+        assert_eq!(migoto_dll(&dir).as_deref(), Some("d3d11_other.dll"));
+        assert!(damage(&dir).is_empty(), "{:?}", damage(&dir));
+        assert!(dll_report(&dir).contains("d3d11_other.dll is EDCAS's build"), "{}", dll_report(&dir));
+        // the one-line form, and it counts before the game folder's old file
+        fs::write(edup.join("C3D4/edup.ini"), "advanced.real_dll = d3d11_other.dll ; chained\r\n").unwrap();
+        fs::write(dir.join("edvr.ini"), "[advanced]\r\nreal_dll = d3d11_gone.dll\r\n").unwrap();
+        assert_eq!(migoto_dll(&dir).as_deref(), Some("d3d11_other.dll"));
+        let newer = b"MZ patched 3dmigoto v2  params_file=%S  ";
+        install(&dir, &bundle(newer), "1.0.1", Wanted::ALL, |_| {}).unwrap();
+        assert_eq!(fs::read(dir.join("d3d11_other.dll")).unwrap(), newer);
+        assert_eq!(fs::read(dir.join("d3d11.dll")).unwrap(), edup_dll());
     }
 
     #[test]
@@ -4114,11 +4841,15 @@ ret\n";
         let patched = hud(HUD, HUD_ROW, HUD_OWN_ROW, false).unwrap();
         let lines: Vec<&str> = patched.split('\n').collect();
         let at = |needle: &str| lines.iter().position(|l| l.contains(needle)).unwrap_or_else(|| panic!("no '{needle}' in\n{patched}"));
-        assert!(lines.contains(&"dcl_temps 9") && lines.contains(&T120_DECL), "{patched}");
-        // After the empty-pixel test: the colour copied out of the output's register, the HUD's
-        // colour, the gauges, the output from the copy.
+        assert!(lines.contains(&"dcl_temps 13") && lines.contains(&T120_DECL), "{patched}");
+        // After the empty-pixel test: the colour copied out of the output's register (and kept as
+        // Elite's), the HUD's colour, the accents, the gauges, the output from the copy.
         let (copy, colour, gauges, out) = (at("mov r3.xyz, r0.xyzx"), at(&format!("{HUD_MARKER} colour")), at(&format!("{HUD_MARKER} gauges")), at("mul o0.xyz, r3.xyzx, cb1[90].yyyy"));
-        assert!(at("discard_nz") < copy && copy + 1 == colour && colour < gauges && gauges < out, "{patched}");
+        let accents = at(&format!("{HUD_MARKER} accents"));
+        assert!(at("discard_nz") < copy && lines[copy + 1] == "mov r9.xyz, r3.xyzx" && copy + 2 == colour && colour < accents && accents < gauges && gauges < out, "{patched}");
+        for (row, reg) in ACCENT_ROWS.iter().zip([4, 5, 12]) {
+            assert!(lines.contains(&format!("ld_indexable(texture1d)(float,float,float,float) r{reg}.xyzw, l({row}, 0, 0, 0), t120.xyzw").as_str()), "{patched}");
+        }
         assert!(lines.contains(&"ld_indexable(texture1d)(float,float,float,float) r4.xyzw, l(534, 0, 0, 0), t120.xyzw"), "{patched}");
         for gauge in &GAUGES {
             let load = format!("    ld_indexable(texture1d)(float,float,float,float) r4.xyzw, l({}, 0, 0, 0), t120.xyzw", gauge.row);
@@ -4131,13 +4862,13 @@ ret\n";
         let mut rest = lines.clone();
         rest.splice(copy..=out, ["mul o0.xyz, r0.xyzx, cb1[90].yyyy"]);
         rest.retain(|l| *l != T120_DECL);
-        assert_eq!(rest.join("\n"), HUD.replace("dcl_temps 3", "dcl_temps 9"));
+        assert_eq!(rest.join("\n"), HUD.replace("dcl_temps 3", "dcl_temps 13"));
 
         // A HUD shader without the panel texture takes the HUD's colour alone, from whichever
         // parts of the register the output reads.
         let patched = hud(HUD_LINES, HUD_ROW, HUD_OWN_ROW, false).unwrap();
         let lines: Vec<&str> = patched.split('\n').collect();
-        assert!(lines.contains(&"dcl_temps 5") && lines.contains(&T120_DECL) && lines.contains(&"mov r2.xyz, r0.xzwx") && lines.contains(&"mul o0.xyz, r2.xyzx, cb1[90].yyyy"), "{patched}");
+        assert!(lines.contains(&"dcl_temps 9") && lines.contains(&T120_DECL) && lines.contains(&"mov r2.xyz, r0.xzwx") && lines.contains(&"mul o0.xyz, r2.xyzx, cb1[90].yyyy"), "{patched}");
         assert!(patched.contains(&format!("{HUD_MARKER} colour")) && !patched.contains(&format!("{HUD_MARKER} gauges")) && !patched.contains("mul o0.xyz, r0."), "{patched}");
         // Patched once; another shader is refused.
         assert!(hud(&patched, HUD_ROW, HUD_OWN_ROW, false).unwrap_err().contains("already"));
@@ -4176,12 +4907,12 @@ ret\n";
             }
         }
         // The rows are apart from each other and from the HUD's colour row.
-        let mut rows: Vec<u32> = GAUGES.iter().map(|g| g.row).chain([HUD_ROW, HUD_OWN_ROW]).chain(HUD_COLOUR_ROWS).chain(HUD_OWN_ROWS).chain([HUD_OWN_ROW + HUD_FADE_AFTER]).chain(HUD_OWN_ROWS.map(|r| r + HUD_FADE_AFTER)).chain(HOLOGRAMS.iter().map(|h| h.row)).collect();
+        let mut rows: Vec<u32> = GAUGES.iter().map(|g| g.row).chain([HUD_ROW, HUD_OWN_ROW]).chain(HUD_COLOUR_ROWS).chain(HUD_OWN_ROWS).chain([HUD_OWN_ROW + HUD_FADE_AFTER]).chain(HUD_OWN_ROWS.map(|r| r + HUD_FADE_AFTER)).chain(HOLOGRAMS.iter().map(|h| h.row)).chain(GAUGE_FADE_ROWS).chain(GAUGE_FADE_ROWS.map(|r| r + GAUGE_FADE_END_AFTER)).collect();
         rows.sort_unstable();
         rows.dedup();
         // The radar's disc and its rings share a row: two of the colour's rows besides the panels',
         // and so for the own colours and their fades.
-        assert_eq!(rows.len(), GAUGES.len() + 3 * (1 + 2) + HOLOGRAMS.len());
+        assert_eq!(rows.len(), 3 * GAUGES.len() + 3 * (1 + 2) + HOLOGRAMS.len());
     }
 
     #[test]
@@ -4190,10 +4921,10 @@ ret\n";
         let plain = hud(HUD_LINES, HUD_COLOUR_ROWS[0], HUD_OWN_ROWS[0], false).unwrap();
         assert!(!plain.contains("position") && plain.contains("dcl_constantbuffer CB1[91], immediateIndexed") && !plain.contains("l(548, 0, 0, 0)"), "{plain}");
         // The fading one: the place in the register after the last input, cb1 up to the
-        // picture's size, one register more, and the fade's row read after the own colour's.
+        // picture's size, one register more (and the accents' four), and the fade's row read after the own colour's.
         let fading = hud(HUD_LINES, HUD_COLOUR_ROWS[0], HUD_OWN_ROWS[0], true).unwrap();
         assert!(fading.contains("dcl_input_ps linear v1.xy\ndcl_input_ps_siv linear noperspective v2.xy, position\n"), "{fading}");
-        assert!(fading.contains("dcl_constantbuffer CB1[333], immediateIndexed") && fading.contains("dcl_temps 6\n"), "{fading}");
+        assert!(fading.contains("dcl_constantbuffer CB1[333], immediateIndexed") && fading.contains("dcl_temps 10\n"), "{fading}");
         let (own, fade) = (fading.find("l(545, 0, 0, 0)").unwrap(), fading.find("l(548, 0, 0, 0)").unwrap());
         assert!(own < fade && fading.contains("mul r5.yz, v2.xxyx, cb1[332].zzwz"), "{fading}");
         // A panel shader keeps its six registers, and a larger cb1 its size.
@@ -4261,6 +4992,7 @@ ret\n";
             assert!(py.contains(&format!("\n    ('{}', '{}', {}),\n", h.name, h.shader, h.row)), "HOLOGRAMS in shader_mods.rs and hud.py differ ({})", h.name);
         }
         assert_eq!(py.matches("', 54").count(), HOLOGRAMS.len(), "HOLOGRAMS in hud.py has another number of holograms");
+        assert!(py.contains(&format!("\nACCENT_ROWS = ({}, {}, {})\n", ACCENT_ROWS[0], ACCENT_ROWS[1], ACCENT_ROWS[2])), "the accents' rows in shader_mods.rs and hud.py differ");
         assert!(py.contains(&format!("\nMARKER = '{HUD_MARKER}'")) && py.contains(&format!("OLD_MARKER = '{OLD_HUD_MARKER}'")), "the markers in shader_mods.rs and hud.py differ");
         // The made-up shaders, and the game's own when their dumps are at hand.
         let dumps = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ed-captures/shaders-cache-2026-11-09");
@@ -4270,6 +5002,7 @@ ret\n";
         }
         shaders.extend(HOLOGRAMS.iter().filter_map(|h| fs::read_to_string(dumps.join(format!("{}-ps.txt", h.shader))).ok().map(|asm| (h.row, 0, 0, false, false, asm))));
         assert!(py.contains(&format!("\nHUD_FADE_AFTER = {HUD_FADE_AFTER}\n")) && py.contains(&format!("\nSCREEN = {HUD_SCREEN}\n")), "the fade's row and the picture's size in shader_mods.rs and hud.py differ");
+        assert!(py.contains(&format!("\nGAUGE_FADE_ROWS = ({})\n", GAUGE_FADE_ROWS.map(|r| r.to_string()).join(", "))) && py.contains(&format!("\nGAUGE_FADE_END_AFTER = {GAUGE_FADE_END_AFTER}\n")), "the rows of the gauges' fades in shader_mods.rs and hud.py differ");
         // A row says the shader is a hologram's; 0 that it is one of the HUD's, with its colour's row.
         for (row, colour_row, own_row, fade, contact, asm) in shaders {
             let script = "import sys; sys.path.insert(0, sys.argv[1]); import hud; row = int(sys.argv[2]); asm = sys.stdin.read(); sys.stdout.write(hud.hologram(asm, row) if row else hud.hud(asm, None, int(sys.argv[3]), int(sys.argv[4]), sys.argv[5] == 'fade', sys.argv[6] == 'contact'))";
@@ -4368,7 +5101,7 @@ ret\n";
         assert_eq!(finish_game_shaders(&dir, target).unwrap().hud, Hud::Done);
         assert_eq!(fs::read_to_string(&target_copy).unwrap(), hologram(HUD_LINES, 541).unwrap());
         assert_eq!((HudWanted::SHIP_HOLOGRAM.shaders(), HudWanted::TARGET_HOLOGRAM.shaders()), (vec![HOLOGRAMS[0].shader], vec![HOLOGRAMS[1].shader]));
-        assert_eq!((HudWanted::ALL.shaders().len(), HudWanted::ALL.every().len()), (12, 14));
+        assert_eq!((HudWanted::ALL.shaders().len(), HudWanted::ALL.every().len()), (12, 15));
 
         // A copy of client 0.43.187 (the fuel bar alone) is EDCAS's own and is made anew.
         fs::write(&copy, format!("{OLD_HUD_MARKER}: x533\nps_5_0\nret\n")).unwrap();
@@ -4505,13 +5238,16 @@ ret\n";
         // Installed, ground tint to come: the exports aren't there.
         assert_eq!(status(&dir, "1.0.0"), Status::Installed { ground_tint: false, star_light: 0 });
         assert_eq!(finish_game_shaders(&dir, Wanted::ALL).unwrap().ground_tint, GroundTint::NeedsLanding);
+        assert!(!ground_pending(&dir), "nothing exported yet: nothing for the upkeep to make");
 
         // The player lands; the exports are there. The game ran in space before: the open-space
         // sun pass is exported too, the atmosphere's shaders not yet.
         export_ground_shaders(&dir);
+        assert!(ground_pending(&dir), "the upkeep at the game's close makes the ground shaders by itself (no button since 0.43.319)");
         fs::write(exported_path(&dir, SUN_SHADERS[0]), SUN).unwrap();
         let p = finish_game_shaders(&dir, Wanted::ALL).unwrap();
         assert_eq!(p.ground_tint, GroundTint::Done);
+        assert!(!ground_pending(&dir));
         assert_eq!(p.star_light, StarLightShaders { made: 1, failed: vec![] });
         for h in GROUND_SHADERS {
             assert_eq!(read(&dir, &format!("ShaderFixes/{h}-ps.txt")), PATCHED);
@@ -4675,10 +5411,133 @@ ret\n";
         assert!(!runtime_outdated(&dir), "another 3DMigoto is not ours to update");
         fs::write(dir.join("d3d11.dll"), EDCAS_DLL).unwrap();
         assert!(runtime_outdated(&dir));
-        let mut new = EDCAS_DLL.to_vec();
-        new.extend("cache_custom_shaders".encode_utf16().flat_map(u16::to_le_bytes));
+        let mut cached = EDCAS_DLL.to_vec();
+        cached.extend("cache_custom_shaders".encode_utf16().flat_map(u16::to_le_bytes));
+        fs::write(dir.join("d3d11.dll"), &cached).unwrap();
+        // The build of 2026-11-27 keeps the bytecode, but drops EDHM's "if ... | ..." lines.
+        assert!(runtime_outdated(&dir), "a dll without EDHM's operators is outdated");
+        let mut operators = cached;
+        operators.extend(b"EDCAS expression operators: & | ^ ~ << >> (as XXMI)");
+        fs::write(dir.join("d3d11.dll"), &operators).unwrap();
+        // The build of 2026-12-07 morning (0.43.340) reads EDHM's lines, but cannot shift the camera.
+        assert!(runtime_outdated(&dir), "a dll without the temporal anti-aliasing's shift is outdated");
+        let mut new = operators;
+        new.extend(TAA_DLL_MARK);
         fs::write(dir.join("d3d11.dll"), new).unwrap();
         assert!(!runtime_outdated(&dir));
+    }
+
+    /// EDCAS's dll of this version: the params file, the kept bytecode, EDHM's operators, the camera's shift.
+    fn taa_dll() -> Vec<u8> {
+        let mut dll = EDCAS_DLL.to_vec();
+        dll.extend("cache_custom_shaders".encode_utf16().flat_map(u16::to_le_bytes));
+        dll.extend(b"EDCAS expression operators: & | ^ ~ << >> (as XXMI)");
+        dll.extend(TAA_DLL_MARK);
+        dll
+    }
+
+    #[test]
+    fn the_temporal_anti_aliasing_runs_only_with_edcas_dll_that_shifts_the_camera() {
+        use crate::post_effects::TaaGate;
+        let dir = game("taa-gate");
+        assert_eq!(taa_gate(&dir), TaaGate::NotInstalled, "no mods in the folder");
+        fs::write(dir.join("d3d11.dll"), STOCK_DLL).unwrap();
+        install(&dir, &bundle(&taa_dll()), "1.0.0", Wanted::ALL, |_| {}).unwrap();
+        assert_eq!(taa_gate(&dir), TaaGate::Ready);
+        // An older EDCAS dll: without the shift a temporal filter only blurs.
+        fs::write(dir.join("d3d11.dll"), EDCAS_DLL).unwrap();
+        assert_eq!(taa_gate(&dir), TaaGate::OldDll);
+        // EDHM's installer put its own 3DMigoto back (no params file: the client's values never arrive).
+        fs::write(dir.join("d3d11.dll"), STOCK_DLL).unwrap();
+        assert_eq!(taa_gate(&dir), TaaGate::OtherDll);
+        fs::remove_file(dir.join("d3d11.dll")).unwrap();
+        assert_eq!(taa_gate(&dir), TaaGate::OtherDll, "no dll at all: nothing shifts");
+    }
+
+    #[test]
+    fn ed_ups_own_temporal_anti_aliasing_makes_edcas_stand_back() {
+        use crate::post_effects::TaaGate;
+        let dir = game("taa-edup");
+        fs::write(dir.join("d3d11.dll"), STOCK_DLL).unwrap();
+        install(&dir, &bundle(&taa_dll()), "1.0.0", Wanted::ALL, |_| {}).unwrap();
+        fs::rename(dir.join("d3d11.dll"), dir.join("d3d11_edcas.dll")).unwrap();
+        fs::write(dir.join("d3d11.dll"), edup_dll()).unwrap();
+        fs::write(dir.join("edvr-flat.ini"), "[fix]\r\ntemporal_aa = off\r\n[advanced]\r\nreal_dll = d3d11_edcas.dll\r\n").unwrap();
+        assert_eq!(taa_gate(&dir), TaaGate::Ready, "ED-UP chains to EDCAS's dll, its own filter off");
+        for on in ["fsr", "fsr4", "on", "dittosr", "taa"] {
+            fs::write(dir.join("edvr-flat.ini"), format!("[fix]\r\ntemporal_aa = {on}\r\n[advanced]\r\nreal_dll = d3d11_edcas.dll\r\n")).unwrap();
+            assert_eq!(taa_gate(&dir), TaaGate::EdupTaa, "{on}");
+        }
+        assert!(edup_temporal_aa_in("fix.temporal_aa = fsr ; from the menu\n"), "the one-line form");
+        assert!(!edup_temporal_aa_in("fix.temporal_aa = Off\n"));
+        assert!(!edup_temporal_aa_in("[general]\nmode = flat\n"), "no key: ED-UP's own default is off");
+        assert!(!edup_temporal_aa_in("[other]\ntemporal_aa = on\n"), "only ED-UP's [fix]");
+        // Without ED-UP in the slot its old files say nothing.
+        fs::remove_file(dir.join("d3d11.dll")).unwrap();
+        fs::rename(dir.join("d3d11_edcas.dll"), dir.join("d3d11.dll")).unwrap();
+        assert_eq!(taa_gate(&dir), TaaGate::Ready);
+    }
+
+    #[test]
+    fn elite_in_vr_is_read_from_its_graphics_options() {
+        // Elite's own Options/Graphics/Settings.xml (a player's diagnostics of 2026-12-02, flat).
+        let flat = "<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\r\n<GraphicsOptions>\r\n\t<Version>1</Version>\r\n\t<PresetName>Custom</PresetName>\r\n\t<StereoscopicMode>0</StereoscopicMode>\r\n\t<IPDAmount>0.001000</IPDAmount>\r\n</GraphicsOptions>\r\n";
+        assert!(!stereoscopic(flat));
+        assert!(stereoscopic(&flat.replace("<StereoscopicMode>0<", "<StereoscopicMode>3<")));
+        assert!(!stereoscopic("<GraphicsOptions></GraphicsOptions>"), "no key: flat");
+    }
+
+    #[test]
+    fn the_dll_patch_shifts_nothing_while_its_switch_is_off() {
+        // Read at run time: the client's source release ships no scripts/ (see scripts_dir).
+        let Some(dir) = scripts_dir() else { return };
+        let patch = fs::read_to_string(dir.join("3dmigoto/params-file.patch")).unwrap();
+        let patch = patch.as_str();
+        let mark = std::str::from_utf8(TAA_DLL_MARK).unwrap();
+        assert!(patch.contains(&format!("+static const char edcas_taa_marker[] = \"{mark} (IniParams x685, 690 to 699)\";")));
+        assert!(patch.contains("+\treturn G->iniParams.size() > 699 && G->iniParams[685].x > 0;"), "the switch is x685");
+        // Every way into the shift and the filter's moment asks the switch first.
+        for hook in [
+            "+\tif (EdcasTaaOn()) {\n+\t\tedcasTaaWasOn = true;",
+            "+\tbool on = EdcasTaaOn();\n+\tif (!on && !mJitterApplied)\n+\t\treturn;",
+            "+\t if (!EdcasTaaOn()) {\n+\t\t mJitterNumViewports = 0;",
+            "+\tbool on = EdcasTaaOn();\n+\tif (!on) {",
+        ] {
+            assert!(patch.contains(hook), "{hook}");
+        }
+        assert!(patch.contains("+\tbool want = on && j.x != 0"), "no shift with the switch off");
+        // The trial build's test bench stays out of the released dll.
+        for bench in ["EdcasRecord", "edcas_rec", "edcasAcc", "EDCAS filter:", "x688", "moment missed"] {
+            assert!(!patch.contains(bench), "{bench} is the trial build's");
+        }
+    }
+
+    #[test]
+    fn the_dll_patch_logs_the_text_the_client_looks_for() {
+        // Read at run time: the client's source release ships no scripts/ (see scripts_dir).
+        let Some(dir) = scripts_dir() else { return };
+        let patch = fs::read_to_string(dir.join("3dmigoto/params-file.patch")).unwrap();
+        let patch = patch.as_str();
+        assert!(patch.contains("+static const char edcas_bitwise_operators[] = \"EDCAS expression operators: & | ^ ~ << >> (as XXMI)\";"));
+        assert!(knows_edhm_operators(b"..EDCAS expression operators: & | ^ ~ << >> (as XXMI).."));
+    }
+
+    #[test]
+    fn every_hash_edhm_hooks_too_allows_the_duplicate() {
+        // The [ShaderOverride] hashes of EDHM's d3dx.ini (v22.02 and v22.04) that edcas.ini hooks
+        // as well. 3DMigoto runs both sections either way, but a pair without allow_duplicate_hash
+        // is logged as a mod conflict at every config load: a beep at the game's start and on
+        // EDHM's F11 (a player's report, 2026-12-07).
+        // eba3769e6d3f45e3 (the maps' tonemap) and 4a533b975e4998bf (a HUD shader) since the temporal
+        // anti-aliasing's sections (2026-12-07; EDHM's d3dx.ini of a player's diagnostics of 2026-12-02).
+        const EDHM_ALSO: [&str; 6] = ["100375782ec8164b", "20e0f44142f16cb3", "6cb8a82f6d4ba4b8", "c4f04894e3f6ae79", "eba3769e6d3f45e3", "4a533b975e4998bf"];
+        for hash in EDHM_ALSO {
+            let sections: Vec<&str> = EDCAS_INI.split("\n[").filter(|s| s.lines().any(|l| l.trim() == format!("hash = {hash}"))).collect();
+            assert!(!sections.is_empty(), "{hash} is no longer hooked: drop it here");
+            for section in sections {
+                assert!(section.lines().any(|l| l.trim() == "allow_duplicate_hash = overrule"), "[{}] lacks allow_duplicate_hash", section.lines().next().unwrap_or(""));
+            }
+        }
     }
 
     #[test]
@@ -4737,18 +5596,65 @@ ret\n";
         // Leaving the system before the export came: off again.
         assert!(!black_hole_lens(&dir, false, nothing));
         assert_eq!(export(&dir).as_deref(), Some("0"));
-        // Back there, the game exports the star shader; at the game's close the copy is made, the export goes off,
-        // and the lens is on.
+        // Back there, the game exports the star shader and the sky's; at the game's close the copy is made, the sky
+        // shader is known to be made, the export goes off, and the lens is on.
         assert!(!black_hole_lens(&dir, true, nothing));
+        assert_eq!(lens_copy(&dir), crate::black_hole::LensCopy::Missing);
         fs::create_dir_all(dir.join("ShaderCache")).unwrap();
-        fs::write(dir.join("ShaderCache").join(format!("{STAR_VS}-vs.txt")), STAR_VS_SAMPLE).unwrap();
+        fs::write(dir.join("ShaderCache").join(format!("{}-vs.txt", STAR_VS[0])), STAR_VS_SAMPLE).unwrap();
+        fs::write(dir.join("ShaderCache").join(format!("{}-ps.txt", SKY_LENS_PS[0])), "ps_5_0\n").unwrap();
         assert!(star_lens_pending(&dir));
+        assert_eq!(lens_copy(&dir), crate::black_hole::LensCopy::Exported);
         let p = finish_game_shaders(&dir, nothing).unwrap();
         assert_eq!(p.star_lens, StarLens::Done);
+        assert_eq!(lens_copy(&dir), crate::black_hole::LensCopy::Ready);
+        assert!(read(&dir, &format!("{FIXES}/{SKY_LENS_FILE}")).starts_with("made: "), "kept, should the export go");
+        fs::remove_file(dir.join("ShaderCache").join(format!("{}-ps.txt", SKY_LENS_PS[0]))).unwrap();
+        assert_eq!(sky_lens(&dir), SkyLens::Made);
         assert_eq!(export(&dir).as_deref(), Some("0"));
         assert!(black_hole_lens(&dir, true, nothing));
         assert!(!black_hole_lens(&dir, false, nothing), "not a black hole: Elite's own lens");
         assert!(!export_needed(&dir, nothing));
+        assert!(EDCAS_INI.contains(&format!("[ShaderOverrideEdcasBlackHole]\nhash = {}\n", SKY_LENS_PS[0])), "the diagnostics name the sky's hash edcas.ini replaces");
+        assert!(EDCAS_INI.contains(&format!("[ShaderOverrideEdcasBlackHole3]\nhash = {}\n", SKY_LENS_PS[1])), "and its form for three lenses");
+    }
+
+    #[test]
+    fn a_game_that_never_makes_the_black_hole_sky_shader_is_found_out() {
+        // Report of 2026-12-02: the star copy was there, the game arrived at a black hole with 3DMigoto's log on and
+        // created no aa79b1b7c92b01ac, so EDCAS's override never ran and nothing said so.
+        let export = |dir: &Path| get_option(&read(dir, "d3dx.ini").replace("\r\n", "\n"), "Rendering", "export_shaders");
+        let nothing = Wanted { ground: false, star_light: false, hud: HudWanted::NOTHING };
+        let dir = game("sky-lens-check");
+        install(&dir, &bundle(EDCAS_DLL), "1.0.0", nothing, |_| {}).unwrap();
+        fs::write(dir.join(FIXES).join(format!("{}-vs.txt", STAR_VS[0])), star_lens(STAR_VS_SAMPLE).unwrap()).unwrap();
+        assert!(star_lens_installed(&dir));
+        assert_eq!(sky_lens(&dir), SkyLens::Unknown);
+        // Away from a hole: no export for it.
+        assert!(!black_hole_lens(&dir, false, nothing));
+        assert_eq!(export(&dir).as_deref(), Some("0"));
+        // At a hole, the copy there: the lens is on, and the export too, until the game shows the sky shader.
+        assert!(black_hole_lens(&dir, true, nothing));
+        assert_eq!(export(&dir).as_deref(), Some("1"));
+        assert_eq!(lens_copy(&dir), crate::black_hole::LensCopy::Unconfirmed);
+        // A close with nothing exported since the hole (the game ran from before the export came on): no word.
+        finish_game_shaders(&dir, nothing).unwrap();
+        assert_eq!(sky_lens(&dir), SkyLens::Unknown);
+        assert_eq!(export(&dir).as_deref(), Some("1"));
+        // The next session exports at the hole, but not the sky shader: found out, and the export goes off.
+        fs::create_dir_all(dir.join("ShaderCache")).unwrap();
+        fs::write(dir.join("ShaderCache").join("8697e3cc4cc6991c-ps.txt"), "ps_5_0\n").unwrap();
+        finish_game_shaders(&dir, nothing).unwrap();
+        assert_eq!(sky_lens(&dir), SkyLens::NotMade);
+        assert_eq!(lens_copy(&dir), crate::black_hole::LensCopy::SkyNotMade);
+        assert_eq!(export(&dir).as_deref(), Some("0"));
+        assert!(!export_needed(&dir, nothing));
+        // Should the game make it after all (a game update), its export overrules the old word.
+        fs::write(dir.join("ShaderCache").join(format!("{}-ps.txt", SKY_LENS_PS[0])), "ps_5_0\n").unwrap();
+        assert_eq!(sky_lens(&dir), SkyLens::Made);
+        finish_game_shaders(&dir, nothing).unwrap();
+        assert!(read(&dir, &format!("{FIXES}/{SKY_LENS_FILE}")).starts_with("made: "));
+        assert!(!black_hole_lens(&dir, false, nothing));
     }
 
     #[test]

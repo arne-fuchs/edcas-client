@@ -129,6 +129,23 @@ pub struct GameGraphicsSettings {
     /// The HUD's brightness, in percent of Elite's.
     #[serde(default = "default_full_percent")]
     pub hud_brightness: u16,
+    /// Under HUD Colour, what Elite draws in other colours than its orange (yellow for a marked
+    /// row, cyan and blue for what is active, red for hostile and warnings, green, white) keeps
+    /// them (see [`crate::shader_mods::ACCENT_ROWS`]). On by default; off folds them into the
+    /// parts' looks, as before.
+    #[serde(default = "default_true")]
+    pub hud_keep_accents: bool,
+    /// The marked's colour (Elite's yellow: a marked row): a name, `#rrggbb` or `r,g,b`; empty is
+    /// Elite's.
+    #[serde(default)]
+    pub hud_marked_colour: String,
+    /// The active's colour (Elite's cyan and blue: switches on, bookmarks, shields, allied), as
+    /// the marked's.
+    #[serde(default)]
+    pub hud_active_colour: String,
+    /// The warnings' colour (Elite's red: hostile, warnings), as the marked's.
+    #[serde(default)]
+    pub hud_warning_colour: String,
     /// The gauges of the lower right panel in colours of their own (see
     /// [`crate::shader_mods::hud`]). All Elite's unless the player asks: a look of their own
     /// replaces the game's HUD panel shader.
@@ -328,11 +345,41 @@ pub enum GaugeLook {
 pub struct GaugeSetting {
     pub look: GaugeLook,
     pub colour: String,
+    /// The colour that one fades into along the gauge (from the end where the spectrum is red
+    /// to the one where it is violet), written as it is; empty for one colour.
+    pub fade_to: String,
+    /// A colour the fade passes half way; empty for a fade straight from the first into the
+    /// last. Counts only with `fade_to`.
+    pub fade_mid: String,
 }
 
 impl Default for GaugeSetting {
     fn default() -> Self {
-        GaugeSetting { look: GaugeLook::Elite, colour: "white".to_string() }
+        GaugeSetting::of(GaugeLook::Elite, "white")
+    }
+}
+
+impl GaugeSetting {
+    /// A gauge of one colour.
+    pub fn of(look: GaugeLook, colour: &str) -> Self {
+        GaugeSetting { look, colour: colour.to_string(), fade_to: String::new(), fade_mid: String::new() }
+    }
+
+    /// The colours of the gauge's fade after its first one: the middle one (if any) and the
+    /// last. `None` for one colour.
+    pub fn fade(&self) -> Option<(Option<(u8, u8, u8)>, (u8, u8, u8))> {
+        let to = crate::theme::parse_rgb(&self.fade_to)?;
+        (self.look == GaugeLook::Colour).then(|| (crate::theme::parse_rgb(&self.fade_mid), to))
+    }
+
+    /// The colour as the settings show it: the one colour, `first > last`, or
+    /// `first > middle > last`.
+    pub fn shown(&self) -> String {
+        match (self.fade_to.trim(), self.fade_mid.trim()) {
+            ("", _) => self.colour.clone(),
+            (to, "") => format!("{} > {to}", self.colour),
+            (to, mid) => format!("{} > {mid} > {to}", self.colour),
+        }
     }
 }
 
@@ -351,7 +398,7 @@ pub struct HudGauges {
 
 impl Default for HudGauges {
     fn default() -> Self {
-        let of = |colour: &str| GaugeSetting { look: GaugeLook::Elite, colour: colour.to_string() };
+        let of = |colour: &str| GaugeSetting::of(GaugeLook::Elite, colour);
         HudGauges { fuel: of("cyan"), heat: of("red"), speed: of("green"), shields: of("blue"), hull: of("white"), distributor: of("yellow") }
     }
 }
@@ -468,6 +515,10 @@ pub struct PostEffects {
     /// The supersampled picture brought down to the screen by a filter over each pixel's whole
     /// footprint instead of Elite's one bilinear read (see `edcas_downscale.hlsl`).
     pub supersampling_downscale: bool,
+    /// EDCAS's temporal anti-aliasing (beta, client 0.43.344): the camera shifted by a part of a pixel each frame and
+    /// the frames blended (see `edcas_taa.hlsl` and [`crate::post_effects::taa_gate`]). Off by default, also for a
+    /// settings file from before it (`serde(default)` on this struct).
+    pub temporal_aa: bool,
 }
 
 impl Default for PostEffects {
@@ -505,6 +556,7 @@ impl Default for PostEffects {
             gain: [1.0; 3],
             colour_blindness: ColourBlindness::default(),
             supersampling_downscale: false,
+            temporal_aa: false,
         }
     }
 }
@@ -698,6 +750,10 @@ impl Default for GameGraphicsSettings {
             hud_parts: HudParts::default(),
             hud_hue_shift: default_hud_hue_shift(),
             hud_brightness: default_full_percent(),
+            hud_keep_accents: true,
+            hud_marked_colour: String::new(),
+            hud_active_colour: String::new(),
+            hud_warning_colour: String::new(),
             hud_gauges: HudGauges::default(),
             hud_hologram: false,
             hud_hologram_colour: default_hud_hologram_colour(),
@@ -792,7 +848,7 @@ mod tests {
         again.adopt_defaults();
         assert_eq!(again.hud_gauges.fuel.look, GaugeLook::Elite);
         // A colour picked for it is kept like any gauge's.
-        g.hud_gauges.fuel = GaugeSetting { look: GaugeLook::Colour, colour: "#30d8e8".to_string() };
+        g.hud_gauges.fuel = GaugeSetting::of(GaugeLook::Colour, "#30d8e8");
         let again: GameGraphicsSettings = serde_json::from_value(serde_json::to_value(&g).unwrap()).unwrap();
         assert!(again.hud_gauges.fuel == g.hud_gauges.fuel);
     }

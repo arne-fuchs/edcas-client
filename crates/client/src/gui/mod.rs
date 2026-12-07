@@ -11,6 +11,7 @@ pub mod colour_picker;
 mod devscript;
 pub mod genus_art;
 mod keys;
+pub(crate) mod update;
 pub mod theme;
 pub mod widgets;
 
@@ -218,15 +219,23 @@ impl GuiApp {
         // Build info sits on the right; the hints get what's left and drop the ones that
         // don't fit, rather than running underneath it.
         let mut right = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(Layout::right_to_left(Align::Center)));
-        let latest = self.app.latest_build.lock().unwrap().clone();
-        let outdated = latest.as_deref().map(|l| l != crate::build_info::BUILD).unwrap_or(false);
-        if outdated {
-            right
-                .label(egui::RichText::new("UPDATE AVAILABLE").color(theme::RED).font(theme::head(8.5)))
-                .on_hover_text(format!("Build {} is available at edcas.de", latest.unwrap_or_default()));
+        // The client's own update: available, failed, or waiting for the restart.
+        let api_url = self.app.settings.api_url.clone();
+        if update::control(&mut right, &api_url, theme::head(8.5)) == update::Clicked::OpenUpdate {
+            self.app.open_update();
         }
         right.label(egui::RichText::new(format!("build {}", crate::build_info::BUILD)).color(TEXT_DIM).font(theme::body(13.0)));
         self.unsold_data(&mut right);
+        // What EDCAS downloads or changes right now; a click opens the list.
+        if let Some(e) = crate::activity::running() {
+            right.add_space(14.0);
+            let r = right
+                .add(egui::Label::new(egui::RichText::new(crate::activity::line(&e)).color(theme::CYAN).font(theme::body_semi(13.5))).truncate().sense(Sense::click()))
+                .on_hover_text("EDCAS is working on this now. Click for the list of everything it downloaded and changed.");
+            if r.clicked() {
+                self.app.open_update();
+            }
+        }
         let right_left = right.min_rect().left();
 
         let left_rect = Rect::from_min_max(inner.min, pos2(right_left - 16.0, inner.max.y));
@@ -323,7 +332,11 @@ impl GuiApp {
             .show(ctx, |ui| {
                 ui.set_width(360.0);
                 for (i, t) in self.app.active_toasts.iter().enumerate().rev() {
+                    let activity = t.alert.kind == crate::alerts::AlertKind::Activity;
                     let (col, label) = match t.alert.severity {
+                        // The end of something EDCAS downloaded or changed: it went well or it did not.
+                        Severity::Critical if activity => (theme::RED, "FAILED"),
+                        _ if activity => (theme::GREEN, "DONE"),
                         Severity::Info => (theme::CYAN, "INFO"),
                         Severity::Warning => (theme::YELLOW, "WARNING"),
                         Severity::Critical => (theme::RED, "ALERT"),

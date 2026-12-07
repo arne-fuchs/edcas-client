@@ -22,7 +22,7 @@ use super::influence_chart::{self, Series};
 use crate::event_shim::{KeyCode, KeyEvent};
 use crate::gui::theme::{self, accent, accent_dim, accent_hi, alpha, mix, BG, CYAN, GREEN, GREY, RED, TEXT, TEXT_DIM, YELLOW};
 use crate::gui::genus_art;
-use edcas_common::exobiology::{genus_name, possible_species, Possible, Species};
+use edcas_common::exobiology::{closest_species, genus_name, possible_species, sort_by_likelihood, BodyFacts, Possible, Species};
 use crate::gui::widgets::{self, txt};
 use edcas_common::exploration::FIRST_FOOTFALL;
 use edcas_common::format::credits as format_credits;
@@ -793,11 +793,18 @@ impl ExplorerView {
         let scanned: Vec<&GenusSignal> = self.saa_data.get(&body_id).map(|s| s.genuses.iter().collect()).unwrap_or_default();
         // No biological signal on a scanned body, or none after a complete FSS: nothing grows.
         let barren = bio == Some(0) || (bio.is_none() && self.fss_all_bodies_found);
-        let mut possible: Vec<Possible> = exobiology_facts(&self.tree, self.shown_position(), body)
+        let facts = exobiology_facts(&self.tree, self.shown_position(), body)
             .filter(|_| !barren)
-            .map(|facts| possible_species(&facts))
-            .unwrap_or_default();
-        possible.sort_by_key(|p| std::cmp::Reverse(value(p.species)));
+            .map(|facts| BodyFacts { bio_signals: bio, ..facts });
+        let mut possible: Vec<Possible> = facts.as_ref().map(possible_species).unwrap_or_default();
+        // The likeliest genus first, not the dearest: with one signal it's often Bacterium.
+        sort_by_likelihood(&mut possible, |p| std::cmp::Reverse(value(p.species)));
+        // Signals, yet no genus fits: something grows past the ranges of our finds; name the nearest.
+        let signalled = bio.is_some_and(|n| n > 0) && scanned.is_empty();
+        if possible.is_empty() && signalled {
+            possible = facts.as_ref().map(closest_species).unwrap_or_default();
+        }
+        let guessed = possible.iter().any(|p| p.outside_known_range);
 
         // Genera: found ones first, then the scan's, else the possible ones.
         let mut rows: Vec<(String, String)> = Vec::new();
@@ -821,16 +828,20 @@ impl ExplorerView {
             }
         }
         let unplaced: Vec<&&Find> = finds.iter().filter(|f| f.genus().is_none()).collect();
-        if rows.is_empty() && unplaced.is_empty() {
+        if rows.is_empty() && unplaced.is_empty() && !(signalled && finds.is_empty()) {
             return;
         }
 
         ui.add_space(8.0);
         widgets::section(ui, "Life", Some(rows.len() + unplaced.len()));
         if scanned.is_empty() && finds.is_empty() {
+            let signals = |n: i32| if n == 1 { "1 biological signal".to_string() } else { format!("{n} biological signals") };
             widgets::hint(ui, &match bio {
-                Some(n) => format!("{n} biological signals. Genera that atmosphere, temperature, gravity and stars allow; a surface scan names the ones here."),
-                None => "Genera that atmosphere, temperature, gravity and stars allow. Scan the system to know whether anything grows.".to_string(),
+                Some(n) if rows.is_empty() => format!("{}, but no genus our data knows grows on a body like this.", signals(n)),
+                Some(n) if guessed => format!("{}, but this body is past the gravity, temperature or pressure of every find in our data. Nearest genera:", signals(n)),
+                Some(1) => "1 biological signal: only one of these genera grows here. Likeliest first; % = how often surface scans found it on bodies like this.".to_string(),
+                Some(n) => format!("{n} biological signals: genera that can grow here, likeliest first; % = how often surface scans found it on bodies like this."),
+                None => "Genera that atmosphere, temperature, gravity and stars allow, likeliest first. Scan the system to know whether anything grows.".to_string(),
             });
         }
         let mut somewhere = false;
@@ -844,14 +855,20 @@ impl ExplorerView {
             let art = Rect::from_center_size(pos2(r.left() + 12.0, cy), vec2(24.0, 24.0));
             genus_art::paint(p, art, genus_art::Genus::from_symbol(genus), GREEN);
             let mut right = r.right();
+            let mut likely = None;
             if found.is_empty() && !species.is_empty() {
                 let top = species.iter().map(|s| value(s.species)).max().unwrap_or(0);
                 let low = species.iter().map(|s| value(s.species)).min().unwrap_or(0);
                 let worth = if low == top { format_credits(top) } else { format!("{} – {}", format_credits(low), format_credits(top)) };
                 right = txt(p, pos2(r.right(), cy), Align2::RIGHT_CENTER, &worth, theme::body_semi(14.5), accent_hi(), 0.0).left() - 8.0;
+                if let Some(pct) = species.iter().filter_map(|s| s.percent()).max() {
+                    right = txt(p, pos2(right, cy), Align2::RIGHT_CENTER, &format!("{pct} %"), theme::body(13.5), TEXT_DIM, 0.0).left() - 10.0;
+                    likely = Some(format!("Found on about {pct} % of surface-scanned bodies like this{}", if bio == Some(1) { " with one signal" } else { "" }));
+                }
             }
             elide(p, pos2(r.left() + 32.0, cy), Align2::LEFT_CENTER, name, theme::body_semi(15.5), GREEN, right - r.left() - 40.0);
             let mut hover: Vec<String> = genus_art::Genus::from_symbol(genus).map(|g| g.looks().to_string()).into_iter().collect();
+            hover.extend(likely);
             if !found.is_empty() {
                 // Scanned: what was found, not what might be.
                 for f in found {
@@ -867,7 +884,7 @@ impl ExplorerView {
                         job.append("  ·  ", 0.0, fmt(theme::body(14.0), TEXT_DIM));
                     }
                     let short = s.species.name.strip_prefix(name.as_str()).map(str::trim).filter(|n| !n.is_empty()).unwrap_or(&s.species.name);
-                    let col = if s.depends_on_location { TEXT_DIM } else { TEXT };
+                    let col = if s.depends_on_location || s.outside_known_range { TEXT_DIM } else { TEXT };
                     job.append(short, 0.0, fmt(theme::body_semi(14.0), col));
                     job.append(&format!(" {}", format_credits(value(s.species))), 0.0, fmt(theme::body(13.0), TEXT_DIM));
                     if s.depends_on_location {

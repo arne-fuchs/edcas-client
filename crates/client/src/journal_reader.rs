@@ -486,6 +486,8 @@ pub struct StatusData {
     pub oxygen: Option<f32>,
     pub temperature_k: Option<f32>,
     pub gravity: Option<f32>,
+    /// What the game's screen shows (`GuiFocus`): 6 galaxy map, 7 system map, 8 orrery, 0 none of its panels.
+    pub gui_focus: u8,
     /// Incremented every time this snapshot was produced by an actual fresh read of
     /// Status.json (i.e. its mtime changed), as opposed to being carried over unchanged
     /// into a `JournalData` broadcast triggered by some other file's change. Lets
@@ -615,6 +617,10 @@ pub struct JournalData {
     /// BodyID from the most recent SupercruiseExit where BodyType != "Station".
     /// Cleared after consumption by the next Docked event or system jump.
     pending_host_body_id: Option<i32>,
+    /// The planet the journal puts the commander at in normal space: the `Body` of the `Location` a
+    /// game starts with or of the `SupercruiseExit`, when its `BodyType` is "Planet". Empty in
+    /// supercruise and after a jump ([`Self::body_name_here`]).
+    pub planet_here: String,
     /// All visited systems this session, most recent first.
     pub visited_systems: Vec<SystemData>,
     /// All docked non-carrier stations this session, most recent first.
@@ -687,6 +693,7 @@ impl JournalData {
             commodity_names: HashMap::new(),
             carrier_fc_materials: HashMap::new(),
             pending_host_body_id: None,
+            planet_here: String::new(),
             visited_systems: Vec::new(),
             visited_stations: Vec::new(),
             visited_carriers: Vec::new(),
@@ -740,10 +747,18 @@ impl JournalData {
     ///
     /// 2026-10-26: Status.json names the body only from orbital cruise on, so the clouds
     /// switched on only then; the target is already known in supercruise.
+    ///
+    /// 2026-12-02: a game started in normal space beside a planet, out of Status.json's range and
+    /// with nothing targeted, had no clouds until the commander flew off and targeted it. The
+    /// journal names that planet ([`Self::planet_here`]); it comes before the target, which may
+    /// be another body.
     pub fn body_name_here(&self) -> &str {
         let status = &self.status;
         if !status.body_name.is_empty() {
             return &status.body_name;
+        }
+        if !self.planet_here.is_empty() {
+            return &self.planet_here;
         }
         let here = self.current_system.as_ref().is_some_and(|s| s.system_address == status.destination_system);
         let a_body = self.bodies.iter().any(|b| b.body_id == status.destination_body && b.body_name == status.destination);
@@ -842,6 +857,14 @@ impl JournalData {
                 self.jump_pending = false;
                 self.witch_space = false;
             }
+            _ => {}
+        }
+        match value.get("event").and_then(|e| e.as_str()) {
+            Some("Location" | "SupercruiseExit") => {
+                let planet = value["BodyType"].as_str() == Some("Planet");
+                self.planet_here = if planet { value["Body"].as_str().unwrap_or("").to_string() } else { String::new() };
+            }
+            Some("FSDJump" | "CarrierJump" | "SupercruiseEntry") => self.planet_here.clear(),
             _ => {}
         }
 
@@ -1210,7 +1233,7 @@ impl JournalData {
                         }
                         Some("Commander") => {
                             self.pilot.name = v["Name"].as_str().unwrap_or("").to_string();
-                            debug!("Commander: {}", self.pilot.name);
+                            debug!("Commander read from the journal"); // no name: the log goes into diagnostics zips
                         }
                         Some("LoadGame") => {
                             if let Some(name) = v["Commander"].as_str() {
@@ -1858,6 +1881,8 @@ pub struct Place {
     pub stand: Option<Stand>,
     /// The system's bodies with biological signals, by body id, with how many.
     pub bio_bodies: Vec<(i32, u32)>,
+    /// `Status.json`'s `GuiFocus` ([`StatusData::gui_focus`]): the maps stop the temporal anti-aliasing.
+    pub gui_focus: u8,
 }
 
 /// The signals of one body, as the system scan (FSS) and the surface map told them.
@@ -1906,6 +1931,7 @@ impl Place {
                 radius: data.status.planet_radius.unwrap_or(0.0),
             }),
             near_signs: data.bodies.iter().find(|b| !b.body_name.is_empty() && b.body_name == data.status.body_name).map(|b| Signs::of(data, b.body_id)),
+            gui_focus: data.status.gui_focus,
         }
     }
 }
@@ -1975,6 +2001,10 @@ impl JournalReader {
                 let endpoint = format!("{}/api/v1/journal/event", url);
                 for raw_line in upload_rx {
                     if let Ok(mut message) = serde_json::from_str::<serde_json::Value>(&raw_line) {
+                        // Chat, other players' names and the commander's identity never leave the computer.
+                        if !edcas_common::journal::privacy::scrub(&mut message) {
+                            continue;
+                        }
                         positions.apply(&mut message);
                         let wrapper = serde_json::json!({
                             "$schemaRef": "edcas-client-upload/v1",
@@ -2167,7 +2197,12 @@ pub fn start_bulk_upload(
                         continue;
                     }
                     if let Ok(mut message) = serde_json::from_str::<serde_json::Value>(trimmed) {
+                        // Followed for positions, but not uploaded: see privacy::scrub.
+                        let keep = edcas_common::journal::privacy::scrub(&mut message);
                         positions.apply(&mut message);
+                        if !keep {
+                            continue;
+                        }
                         batch.push(serde_json::json!({
                             "$schemaRef": "edcas-client-upload/v1",
                             "message": message
@@ -2498,6 +2533,7 @@ fn load_status_file(path: &Path) -> Option<StatusData> {
         pips_eng: pip(1),
         pips_wep: pip(2),
         firegroup: v["FireGroup"].as_u64().unwrap_or(0) as u8,
+        gui_focus: v["GuiFocus"].as_u64().unwrap_or(0).min(255) as u8,
         fuel_main: v["Fuel"]["FuelMain"].as_f64().unwrap_or(0.0) as f32,
         fuel_known: v["Fuel"]["FuelMain"].is_number(),
         cargo_tons: v["Cargo"].as_f64().unwrap_or(0.0) as f32,
@@ -4226,6 +4262,27 @@ mod body_here_tests {
         target(&mut j, SYSTEM, 5, "Hegoea 2");
         assert_eq!(j.body_name_here(), "Hegoea 2");
         assert_eq!(Place::of(&j).body_name, "Hegoea 2");
+    }
+
+    #[test]
+    fn in_normal_space_the_journals_planet_counts_before_the_target() {
+        let mut j = journal();
+        j.process_line(r#"{ "timestamp":"2026-12-02T09:09:35Z", "event":"Location", "Docked":false, "StarSystem":"Hegoea", "SystemAddress":1, "StarPos":[0.0,0.0,0.0], "Body":"Hegoea 1", "BodyID":4, "BodyType":"Planet" }"#);
+        assert_eq!(j.planet_here, "Hegoea 1");
+        j.bodies.push(BodyScan { body_id: 5, body_name: "Hegoea 2".to_string(), ..Default::default() });
+        j.current_system = Some(system());
+        target(&mut j, SYSTEM, 5, "Hegoea 2");
+        assert_eq!(j.body_name_here(), "Hegoea 1", "the planet beside the ship, not the one targeted");
+        j.status.body_name = "Hegoea 2".to_string();
+        assert_eq!(j.body_name_here(), "Hegoea 2", "Status.json's body first");
+        j.status.body_name.clear();
+        j.process_line(r#"{ "timestamp":"2026-12-02T09:11:06Z", "event":"SupercruiseEntry", "StarSystem":"Hegoea", "SystemAddress":1 }"#);
+        assert_eq!(j.body_name_here(), "Hegoea 2", "in supercruise the target");
+        j.process_line(r#"{ "timestamp":"2026-12-02T09:13:01Z", "event":"SupercruiseExit", "StarSystem":"Hegoea", "SystemAddress":1, "Body":"Hegoea 1", "BodyID":4, "BodyType":"Planet" }"#);
+        assert_eq!(j.body_name_here(), "Hegoea 1");
+        j.process_line(r#"{ "timestamp":"2026-12-02T09:14:01Z", "event":"SupercruiseEntry", "StarSystem":"Hegoea", "SystemAddress":1 }"#);
+        j.process_line(r#"{ "timestamp":"2026-12-02T09:15:01Z", "event":"SupercruiseExit", "StarSystem":"Hegoea", "SystemAddress":1, "Body":"Hegoea A", "BodyID":1, "BodyType":"Star" }"#);
+        assert_eq!(j.planet_here, "", "beside a star");
     }
 
     #[test]

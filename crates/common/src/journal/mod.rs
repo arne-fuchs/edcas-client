@@ -1,4 +1,5 @@
 pub mod colonisation;
+pub mod privacy;
 pub mod scan;
 pub mod station;
 pub mod travel;

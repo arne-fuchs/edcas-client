@@ -44,7 +44,7 @@ pub struct Species {
 }
 
 /// Where a species was found: one atmosphere on one body class, with the ranges of its finds.
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 pub struct Habitat {
     atmosphere: String,
     body: String,
@@ -59,9 +59,13 @@ pub struct Habitat {
     volcanism: Option<Volcanism>,
     /// Least sulphur dioxide share of the atmosphere, in percent.
     so2_min: Option<f32>,
+    /// Share of the surface-scanned bodies this habitat fits on which the genus was found.
+    share: Option<f32>,
+    /// The same over bodies with a single biological signal, where the one genus is often another.
+    share_one: Option<f32>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 #[serde(untagged)]
 enum Volcanism {
     /// "none": only without volcanism.
@@ -70,7 +74,7 @@ enum Volcanism {
     OneOf(Vec<String>),
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 #[serde(rename_all = "lowercase")]
 enum NoVolcanism {
     None,
@@ -161,6 +165,8 @@ pub struct BodyFacts {
     pub main_star: String,
     /// The system's position (ly), when known.
     pub position: Option<[f32; 3]>,
+    /// Biological signals the FSS or a surface scan counted; `None` when not scanned.
+    pub bio_signals: Option<i32>,
 }
 
 /// A species the body's conditions allow.
@@ -169,6 +175,28 @@ pub struct Possible {
     /// It grows only in some places: near earlier finds (unchecked without the system's
     /// position) or somewhere the rules can't tell.
     pub depends_on_location: bool,
+    /// How often surface scans found the genus on bodies like this one (0–1), with a single
+    /// signal when the body has one; `None` where too few such bodies were scanned.
+    pub share: Option<f32>,
+    /// Outside the gravity, temperature or pressure any find of it had: a guess from
+    /// [`closest_species`], not a fit.
+    pub outside_known_range: bool,
+}
+
+impl Possible {
+    /// The genus' [`Self::share`] in whole percent, for display: "~18 %".
+    pub fn percent(&self) -> Option<u32> {
+        self.share.map(|s| (s * 100.0).round() as u32)
+    }
+}
+
+/// Sorts possible species the likeliest first (by [`Possible::share`], unknown last), then by
+/// `then`.
+pub fn sort_by_likelihood<K: Ord>(possible: &mut [Possible], then: impl Fn(&Possible) -> K) {
+    possible.sort_by(|a, b| {
+        let share = |p: &Possible| p.share.map_or(-1, |s| (s * 1000.0).round() as i32);
+        share(b).cmp(&share(a)).then_with(|| then(a).cmp(&then(b)))
+    });
 }
 
 /// The species `body` can carry, most often found first.
@@ -176,8 +204,9 @@ pub fn possible_species(body: &BodyFacts) -> Vec<Possible> {
     let mut out: Vec<Possible> = data()
         .species
         .iter()
-        .filter(|s| s.habitats.iter().any(|h| h.holds(body)) && s.stars_allow(body))
+        .filter(|s| s.stars_allow(body))
         .filter_map(|s| {
+            let habitat = s.habitats.iter().find(|h| h.holds(body))?;
             let unchecked_place = match (&s.near, body.position) {
                 (Some(near), Some(pos)) => {
                     if !near.systems.iter().any(|p| distance(*p, pos) <= near.radius_ly) {
@@ -188,10 +217,31 @@ pub fn possible_species(body: &BodyFacts) -> Vec<Possible> {
                 (Some(_), None) => true,
                 (None, _) => false,
             };
-            Some(Possible { species: s, depends_on_location: unchecked_place || s.location_bound })
+            let share = if body.bio_signals == Some(1) { habitat.share_one } else { habitat.share };
+            Some(Possible { species: s, depends_on_location: unchecked_place || s.location_bound, share, outside_known_range: false })
         })
         .collect();
     out.sort_by(|a, b| b.species.finds.cmp(&a.species.finds).then_with(|| a.species.name.cmp(&b.species.name)));
+    out
+}
+
+/// For a body with biological signals that no species fits: the species that fit it in
+/// everything but gravity, temperature and pressure, one per genus, the nearest to its finds'
+/// ranges first. Something grows there, and our finds stop short of such bodies.
+pub fn closest_species(body: &BodyFacts) -> Vec<Possible> {
+    let mut near: Vec<(f32, &'static Species)> = data()
+        .species
+        .iter()
+        .filter(|s| s.stars_allow(body))
+        .filter_map(|s| s.habitats.iter().filter_map(|h| h.distance_past(body)).reduce(f32::min).map(|d| (d, s)))
+        .collect();
+    near.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| b.1.finds.cmp(&a.1.finds)));
+    let mut out: Vec<Possible> = Vec::new();
+    for (_, s) in near {
+        if !out.iter().any(|p| p.species.genus == s.genus) {
+            out.push(Possible { species: s, depends_on_location: s.location_bound || s.near.is_some(), share: None, outside_known_range: true });
+        }
+    }
     out
 }
 
@@ -376,6 +426,20 @@ impl Habitat {
         self.so2_min
     }
 
+    /// How far `b` is past this habitat's ranges, in widths of the range summed over gravity,
+    /// temperature and pressure, when it fits in everything else.
+    fn distance_past(&self, b: &BodyFacts) -> Option<f32> {
+        let loose = Habitat { gravity: None, temperature: None, pressure: None, ..self.clone() };
+        if !loose.holds(b) {
+            return None;
+        }
+        let past = |range: Option<[f32; 2]>, v: f32| {
+            range.map_or(0.0, |[lo, hi]| (lo - v).max(v - hi).max(0.0) / (hi - lo).max(1e-3))
+        };
+        let pressure = if b.surface_pressure > 0.0 { past(self.pressure, b.surface_pressure) } else { 0.0 };
+        Some(past(self.gravity, b.surface_gravity) + past(self.temperature, b.surface_temperature) + pressure)
+    }
+
     fn holds(&self, b: &BodyFacts) -> bool {
         let atmosphere = if b.atmosphere_type.is_empty() { "None" } else { &b.atmosphere_type };
         let within = |range: Option<[f32; 2]>, v: f32| range.is_none_or(|[lo, hi]| v >= lo && v <= hi);
@@ -493,6 +557,73 @@ mod tests {
         // Far too warm for it, and it's off the list.
         let hot = BodyFacts { surface_temperature: 900.0, ..body };
         assert!(!names(&hot).contains(&"Stratum Tectonicas"));
+    }
+
+    // Bug report on build 183: Stratum Tectonicas listed first on six thin-atmosphere high
+    // metal bodies with one biological signal; mapping found only Bacterium. Four orbit a lone
+    // G or A star, under which our scans found Tectonicas on ~2 % of such bodies (not under
+    // them any more); on the other two it's possible but rare with one signal, so Bacterium
+    // comes first. Values from our database, body 1 from its screenshot (its star unknown).
+    #[test]
+    fn report_183_tectonicas_bodies() {
+        let body = |atm: &str, g: f32, t: f32, pa: f32, so2: f32, star: &str| BodyFacts {
+            planet_class: "High metal content body".into(),
+            atmosphere_type: atm.into(),
+            so2_percent: so2,
+            surface_gravity: g,
+            surface_temperature: t,
+            surface_pressure: pa,
+            parent_star: star.into(),
+            main_star: star.into(),
+            bio_signals: Some(1),
+            ..Default::default()
+        };
+        let bodies = [
+            ("Dryuae Aip DY-I d9-0 3", body("SulphurDioxide", 0.56 * 9.80665, 406.0, 0.0, 100.0, ""), true),
+            ("Blaesms JN-R d5-0 7", body("Oxygen", 4.295168, 169.59258, 5658.466, 0.5, "G"), false),
+            ("Blaesms JN-R d5-0 5", body("Oxygen", 4.406831, 209.41246, 8526.582, 0.5, "G"), false),
+            ("Blaesms JN-R d5-0 3", body("CarbonDioxide", 5.16285, 294.61935, 1388.4093, 0.0, "G"), false),
+            ("Blaesms ZB-J d10-0 A 7", body("SulphurDioxide", 3.71624, 161.9742, 327.23874, 100.0, "F"), true),
+            ("Blaesms YB-J d10-0 4", body("SulphurDioxide", 4.832221, 404.5609, 183.1734, 100.0, "A"), false),
+        ];
+        for (name, facts, tectonicas) in bodies {
+            let mut possible = possible_species(&facts);
+            sort_by_likelihood(&mut possible, |p| p.species.name.clone());
+            let names: Vec<&str> = possible.iter().map(|p| p.species.name.as_str()).collect();
+            let tect = possible.iter().find(|p| p.species.name == "Stratum Tectonicas");
+            assert_eq!(tect.is_some(), tectonicas, "{name}: {names:?}");
+            // With one signal the likeliest genus is Bacterium, and Tectonicas is said to be rare.
+            assert_eq!(possible[0].species.genus_name(), "Bacterium", "{name}: {names:?}");
+            if let Some(t) = tect {
+                assert!(t.percent().is_some_and(|p| p < 40), "{name}: {:?}", t.share);
+            }
+        }
+    }
+
+    // Second report on build 183: Blaesms BN-H d11-0 A 5 has one biological signal and the
+    // panel named no genus. At 5.96 m/s² it is past every thin-oxygen high metal body with a
+    // find or genus list in our data (the heaviest: 5.66), so no habitat fits; the nearest
+    // ones still name Bacterium, which a body with a signal must show rather than nothing.
+    #[test]
+    fn report_183_heavy_oxygen_body_still_names_bacterium() {
+        let body = BodyFacts {
+            planet_class: "High metal content body".into(),
+            atmosphere_type: "Oxygen".into(),
+            surface_gravity: 5.964085,
+            surface_temperature: 220.6705,
+            surface_pressure: 5698.3667,
+            parent_star: "F".into(),
+            main_star: "F".into(),
+            bio_signals: Some(1),
+            ..Default::default()
+        };
+        let fits = possible_species(&body);
+        let candidates = if fits.is_empty() { closest_species(&body) } else { fits };
+        assert!(candidates.iter().any(|p| p.species.name == "Bacterium Volu"), "{:?}", candidates.iter().map(|p| &p.species.name).collect::<Vec<_>>());
+        assert_eq!(candidates[0].species.genus_name(), "Bacterium");
+        // Just inside the ranges surface scans showed, it fits outright.
+        let lighter = BodyFacts { surface_gravity: 5.1, ..body };
+        assert!(possible_species(&lighter).iter().any(|p| p.species.name == "Bacterium Volu" && !p.outside_known_range));
     }
 
     #[test]

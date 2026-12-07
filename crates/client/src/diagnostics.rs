@@ -45,11 +45,13 @@ const CRASH_DUMP_MAX: u64 = 64 * 1024 * 1024;
 pub struct Live {
     pub body_name: String,
     pub cloud_status: String,
+    /// What the black hole effects do where the commander is (`GroundTint::black_hole_status`).
+    pub black_hole: String,
 }
 
 impl Live {
     pub fn of(settings: &Settings, journal: &JournalData) -> Self {
-        Live { body_name: journal.body_name_here().to_string(), cloud_status: GroundTint::cloud_status(settings, journal) }
+        Live { body_name: journal.body_name_here().to_string(), cloud_status: GroundTint::cloud_status(settings, journal), black_hole: String::new() }
     }
 }
 
@@ -174,6 +176,12 @@ pub fn write(inputs: &Inputs) -> Result<PathBuf, String> {
                 add_tail(&mut entries, &mut notes, &format!("{}/{name}", shader_mods::FIXES), &fixes.join(name), u64::MAX);
             }
             entries.push(("ShaderFixes-listing.txt".into(), listing(&fixes, &mut notes).into_bytes()));
+            // The game's exports: which of its shaders it made on this machine, and when (a hash edcas.ini waits
+            // for that the game never makes shows here; report of 2026-12-02).
+            let cache = dir.join("ShaderCache");
+            if cache.is_dir() {
+                entries.push(("ShaderCache-listing.txt".into(), listing(&cache, &mut notes).into_bytes()));
+            }
         }
         Some(dir) => notes.push(format!("game folder {} does not exist: no game files in this zip", dir.display())),
         None => notes.push("no game folder known (not set, and not found from the journal folder): no game files in this zip".into()),
@@ -469,6 +477,47 @@ fn ini_summary(ini: &str) -> String {
     )
 }
 
+/// Whether the game ever exported the two shaders it makes only at a black hole (the hashes `edcas.ini` and the star
+/// lens's copy depend on: another game build would make others), and how EDCAS's copy of the star shader stands.
+fn black_hole_shaders(dir: &Path) -> String {
+    let exported = |hashes: &[&str], kind: &str| {
+        hashes
+            .iter()
+            .map(|h| format!("{h} {}", if dir.join("ShaderCache").join(format!("{h}-{kind}.txt")).is_file() { "exported" } else { "not exported" }))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    format!(
+        "black hole shaders: the game's sky {}, its stars {}; EDCAS's copy of the stars' shader and the sky's check: {:?}",
+        exported(&shader_mods::SKY_LENS_PS, "ps"),
+        exported(&shader_mods::STAR_VS, "vs"),
+        shader_mods::lens_copy(dir),
+    )
+}
+
+/// Which of `edcas.ini`'s shader hashes the game session in `log` (`d3d11_log.txt`) created: 3DMigoto logs
+/// "FNV hash = …" for every shader the game makes while `[Logging] calls = 1` (`HackerDevice.cpp` `hash_shader`).
+/// A hash it never made is an override that never ran in that session. Empty when the log names no shader.
+fn override_hashes_made(log: &str) -> String {
+    let made: std::collections::HashSet<&str> = log.lines().filter_map(|l| l.trim().strip_prefix("FNV hash = ")).map(str::trim).collect();
+    if made.is_empty() {
+        return String::new();
+    }
+    let mut ours: Vec<&str> = shader_mods::EDCAS_INI.lines().filter_map(|l| l.trim().strip_prefix("hash = ")).map(str::trim).collect();
+    ours.sort_unstable();
+    ours.dedup();
+    let missing: Vec<&str> = ours.iter().copied().filter(|h| !made.contains(h)).collect();
+    let sky: Vec<String> = shader_mods::SKY_LENS_PS.iter().map(|h| format!("{h} {}", if made.contains(h) { "made" } else { "not made" })).collect();
+    format!(
+        "d3d11_log.txt's game session created {} shaders; of edcas.ini's {} hashes it made {}, the black hole sky's {}; not made: {}",
+        made.len(),
+        ours.len(),
+        ours.len() - missing.len(),
+        sky.join(", "),
+        if missing.is_empty() { "none".to_string() } else { missing.join(", ") }
+    )
+}
+
 fn system_text(inputs: &Inputs, ini: Option<&str>, crashes: &str, notes: &[String]) -> String {
     let mut s = String::new();
     let _ = writeln!(s, "EDCAS diagnostics");
@@ -496,8 +545,15 @@ fn system_text(inputs: &Inputs, ini: Option<&str>, crashes: &str, notes: &[Strin
                 want.holograms[i] = true;
                 let _ = writeln!(s, "copy of the {}'s hologram's shader: {:?}", hologram.name, shader_mods::hud_state(dir, want));
             }
+            let _ = writeln!(s, "{}", black_hole_shaders(dir));
             let _ = writeln!(s, "3DMigoto here: {}", shader_mods::dll_report(dir));
             let _ = writeln!(s, "{}", d3d11_log_age(dir, ini));
+            if let Ok(bytes) = fs::read(dir.join("d3d11_log.txt")) {
+                let made = override_hashes_made(&String::from_utf8_lossy(&bytes));
+                if !made.is_empty() {
+                    let _ = writeln!(s, "{made}");
+                }
+            }
             let damage = shader_mods::damage(dir);
             let _ = writeln!(s, "another installer's changes: {}", if damage.is_empty() { "none".to_string() } else { damage.join("; ") });
         }
@@ -515,6 +571,7 @@ fn system_text(inputs: &Inputs, ini: Option<&str>, crashes: &str, notes: &[Strin
     }
     let _ = writeln!(s, "body here: {}", if inputs.live.body_name.is_empty() { "(none)" } else { &inputs.live.body_name });
     let _ = writeln!(s, "cloud status: {}", if inputs.live.cloud_status.is_empty() { "(none)" } else { &inputs.live.cloud_status });
+    let _ = writeln!(s, "black hole status: {}", if inputs.live.black_hole.is_empty() { "(none: off, or no black hole or neutron star of this system known)" } else { &inputs.live.black_hole });
     let _ = writeln!(s, "{crashes}");
     let _ = writeln!(s, "log folder: {}", inputs.out_dir.display());
     let _ = writeln!(s);
@@ -652,7 +709,7 @@ mod tests {
             game_folder_setting: game.to_string_lossy().into_owned(),
             game_dir: Some(game.clone()),
             settings_json: settings,
-            live: Live { body_name: "Test 1 a".into(), cloud_status: "Clouds: water ice".into() },
+            live: Live { body_name: "Test 1 a".into(), cloud_status: "Clouds: water ice".into(), black_hole: "Test 1: EDCAS's lens".into() },
             log_current: Some(logs.join("log.log")),
             log_previous: logs.join("log.previous.log"),
             options_dirs: options_dirs(&journal_text),
@@ -707,6 +764,8 @@ mod tests {
             "[Logging] calls = (not set)",
             "body here: Test 1 a",
             "cloud status: Clouds: water ice",
+            "black hole status: Test 1: EDCAS's lens",
+            "black hole shaders: the game's sky aa79b1b7c92b01ac not exported, 9a46ec18c031f1de not exported, its stars 6add85f7c9adc0b0 not exported, 2800a1f8462cc4ed not exported; EDCAS's copy of the stars' shader and the sky's check: Missing",
             "Options/Graphics/binary.xml: left out, not a text file",
             "game crash dumps: 1, the newest ",
             "d3d11_log.txt: last written ",
@@ -747,5 +806,22 @@ mod tests {
         assert_eq!(strip_url_login("https://u:p@host.de/x"), "https://<redacted>@host.de/x");
         assert_eq!(strip_url_login("https://host.de/a@b"), "https://host.de/a@b");
         assert_eq!(strip_url_login("plain"), "plain");
+    }
+
+    #[test]
+    fn the_log_tells_which_of_our_hashes_the_game_made() {
+        // The reporter's d3d11_log.txt of 2026-12-01 (CRLF, a session that arrived at a black hole): the star shader
+        // 8697e3cc4cc6991c and the tonemap made, the black hole's sky not.
+        let log = "HackerDevice::CreatePixelShader called with BytecodeLength = 3156\r\n       FNV hash = 8697e3cc4cc6991c\r\n  returns result = 0\r\nHackerDevice::CreatePixelShader called with BytecodeLength = 3192\r\n       FNV hash = 380822531cf1f3d4\r\n";
+        let said = override_hashes_made(log);
+        assert!(said.starts_with("d3d11_log.txt's game session created 2 shaders; of edcas.ini's "), "{said}");
+        assert!(said.contains("the black hole sky's aa79b1b7c92b01ac not made"), "{said}");
+        assert!(said.contains("aa79b1b7c92b01ac") && !said.contains("not made: none"), "{said}");
+        let with_sky = format!("{log}       FNV hash = aa79b1b7c92b01ac\r\n");
+        assert!(override_hashes_made(&with_sky).contains("aa79b1b7c92b01ac made"));
+        // the sky's form for three lenses, which the reporter's game made in its place
+        let with_sky3 = format!("{log}       FNV hash = 9a46ec18c031f1de\r\n");
+        assert!(override_hashes_made(&with_sky3).contains("aa79b1b7c92b01ac not made, 9a46ec18c031f1de made"), "{}", override_hashes_made(&with_sky3));
+        assert_eq!(override_hashes_made("[Logging]\ncalls=0\n"), "", "no shader named: nothing to say");
     }
 }

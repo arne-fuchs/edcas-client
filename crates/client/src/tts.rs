@@ -43,6 +43,11 @@ impl TtsEngine {
         }
     }
 
+    /// Whether a speech engine answered; without one every phrase is dropped.
+    pub fn available(&self) -> bool {
+        self.inner.is_some()
+    }
+
     /// Update the playback volume (0–100); takes effect on the next spoken phrase.
     pub fn set_volume(&mut self, volume_pct: u8) {
         if let Some(tts) = self.inner.as_mut() {

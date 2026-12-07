@@ -1,7 +1,7 @@
 //! A colour picker in the HUD's style: a button showing the colour, which opens a field with
 //! every hue (across) at every saturation (up), and a brightness strip where the brightness
 //! counts. Where a fade is offered ([`fade_button`]) it picks two colours, the ends of a fade
-//! from one into the other.
+//! from one into the other, and where the fade can have three, a middle one it passes.
 //!
 //! The colour being dragged is kept in egui's memory and handed back each frame; `done` says
 //! the pointer let go, which is when the caller saves it.
@@ -19,6 +19,8 @@ pub struct Picked {
     pub rgb: Rgb,
     /// The colour that one fades into, where a fade is picked.
     pub to: Option<Rgb>,
+    /// The colour the fade passes half way, where a fade of three is picked.
+    pub mid: Option<Rgb>,
     /// The pointer let go: the pick is final.
     pub done: bool,
 }
@@ -30,25 +32,36 @@ pub struct Picked {
 struct Pick {
     rgb: Rgb,
     to: Option<Rgb>,
+    mid: Option<Rgb>,
     hsv: [f32; 3],
     /// The second colour's, kept while the fade is off so that it comes back as it was.
     to_hsv: [f32; 3],
-    /// The field shows the second colour.
-    second: bool,
+    /// The middle colour's, kept the same way.
+    mid_hsv: [f32; 3],
+    /// The colour the field shows: 0 the first, 1 the middle one, 2 the last.
+    at: u8,
     /// Being dragged: not saved yet.
     live: bool,
 }
 
 impl Pick {
-    fn of(rgb: Rgb, to: Option<Rgb>) -> Self {
+    fn of(rgb: Rgb, mid: Option<Rgb>, to: Option<Rgb>) -> Self {
         let hsv = hsv_of(rgb);
         // A second colour to start a fade with: a quarter of the colour circle on.
         let to_hsv = to.map_or([(hsv[0] + 0.25).rem_euclid(1.0), hsv[1].max(0.75), hsv[2]], hsv_of);
-        Pick { rgb, to, hsv, to_hsv, second: false, live: false }
+        // A middle colour to start with: what the fade of the two passes there anyway.
+        let mid_hsv = hsv_of(mid.unwrap_or_else(|| fade_at(rgb, rgb_of(to_hsv), 0.5)));
+        Pick { rgb, to, mid: mid.filter(|_| to.is_some()), hsv, to_hsv, mid_hsv, at: 0, live: false }
     }
 
-    fn colours(&self) -> (Rgb, Option<Rgb>) {
-        (rgb_of(self.hsv), self.to.map(|_| rgb_of(self.to_hsv)))
+    /// The first colour, the middle one and the last.
+    fn colours(&self) -> (Rgb, Option<Rgb>, Option<Rgb>) {
+        (rgb_of(self.hsv), self.mid.map(|_| rgb_of(self.mid_hsv)), self.to.map(|_| rgb_of(self.to_hsv)))
+    }
+
+    /// How many colours are picked: 1, 2 (a fade) or 3 (a fade through a middle one).
+    fn count(&self) -> usize {
+        1 + usize::from(self.to.is_some()) + usize::from(self.to.is_some() && self.mid.is_some())
     }
 }
 
@@ -111,31 +124,51 @@ pub fn fade_at(from: Rgb, to: Rgb, t: f32) -> Rgb {
     (r, g, b)
 }
 
+/// [`fade_at`] for a fade that passes `mid` half way (`None`: straight from `from` into `to`).
+pub fn fade_through(from: Rgb, mid: Option<Rgb>, to: Rgb, t: f32) -> Rgb {
+    match mid {
+        Some(mid) if t < 0.5 => fade_at(from, mid, 2.0 * t),
+        Some(mid) => fade_at(mid, to, 2.0 * t - 1.0),
+        None => fade_at(from, to, t),
+    }
+}
+
 /// The button showing `stored`; a click opens the picker under it. `brightness` adds the
 /// brightness strip; `note` is a line under the field (empty for none). Gives the button's
 /// response and the colour picked this frame, if any.
 pub fn button(ui: &mut Ui, id: Id, stored: Rgb, brightness: bool, note: &str) -> (Response, Option<Picked>) {
-    show(ui, id, stored, None, false, brightness, note)
+    show(ui, id, stored, None, None, 1, brightness, note)
 }
 
 /// As [`button`], for a colour that can fade into a second one (`to`, `None` for one colour
 /// alone): the picker has a switch between one colour and a fade, and with the fade the two
 /// ends to pick. Only the colours count (no brightness strip).
 pub fn fade_button(ui: &mut Ui, id: Id, stored: Rgb, to: Option<Rgb>, note: &str) -> (Response, Option<Picked>) {
-    show(ui, id, stored, to, true, false, note)
+    show(ui, id, stored, None, to, 2, false, note)
 }
 
-fn show(ui: &mut Ui, id: Id, stored: Rgb, stored_to: Option<Rgb>, fade: bool, brightness: bool, note: &str) -> (Response, Option<Picked>) {
+/// As [`fade_button`], for a fade that can pass a third colour half way (`mid`).
+pub fn fade3_button(ui: &mut Ui, id: Id, stored: Rgb, mid: Option<Rgb>, to: Option<Rgb>, note: &str) -> (Response, Option<Picked>) {
+    show(ui, id, stored, mid.filter(|_| to.is_some()), to, 3, false, note)
+}
+
+/// `most`: how many colours can be picked (1 a colour, 2 a fade too, 3 a fade through a third).
+#[allow(clippy::too_many_arguments)]
+fn show(ui: &mut Ui, id: Id, stored: Rgb, stored_mid: Option<Rgb>, stored_to: Option<Rgb>, most: usize, brightness: bool, note: &str) -> (Response, Option<Picked>) {
+    let fade = most > 1;
     let kept = ui.ctx().data(|d| d.get_temp::<Pick>(id));
     let live = kept.is_some_and(|p| p.live);
     let mut pick = match kept {
-        Some(p) if p.live || (p.rgb == stored && p.to == stored_to) => p,
-        // The stored colours changed elsewhere: theirs, with the second colour kept for a fade
-        // switched on again.
-        Some(p) if stored_to.is_none() => Pick { to_hsv: p.to_hsv, ..Pick::of(stored, None) },
-        _ => Pick::of(stored, stored_to),
+        Some(p) if p.live || (p.rgb == stored && p.to == stored_to && p.mid == stored_mid) => p,
+        // The stored colours changed elsewhere: theirs, with the colours they do not have kept
+        // for a fade switched on again.
+        Some(p) => {
+            let new = Pick::of(stored, stored_mid, stored_to);
+            Pick { to_hsv: if stored_to.is_none() { p.to_hsv } else { new.to_hsv }, mid_hsv: if stored_mid.is_none() { p.mid_hsv } else { new.mid_hsv }, ..new }
+        }
+        None => Pick::of(stored, stored_mid, stored_to),
     };
-    let (shown, shown_to) = if live { pick.colours() } else { (stored, stored_to) };
+    let (shown, shown_mid, shown_to) = if live { pick.colours() } else { (stored, stored_mid, stored_to) };
 
     let popup_id = id.with("popup");
     let open = Popup::is_id_open(ui.ctx(), popup_id);
@@ -144,7 +177,7 @@ fn show(ui: &mut Ui, id: Id, stored: Rgb, stored_to: Option<Rgb>, fade: bool, br
         let p = ui.painter();
         let block = Rect::from_min_size(rect.min, vec2(24.0, rect.height())).shrink(2.0);
         match shown_to {
-            Some(to) => p.add(Shape::mesh(fade_mesh(block, shown, to, 6))),
+            Some(to) => p.add(Shape::mesh(fade_mesh(block, shown, shown_mid, to, 6))),
             None => p.rect_filled(block, 0.0, colour(shown)),
         };
         let edge = if open || resp.hovered() { accent_hi() } else { GREY };
@@ -159,31 +192,32 @@ fn show(ui: &mut Ui, id: Id, stored: Rgb, stored_to: Option<Rgb>, fade: bool, br
     }
     let resp = resp.on_hover_text(if fade { "Pick a colour, or two that fade into each other" } else { "Pick a colour" });
 
-    let before = (pick.second, pick.to.is_some());
+    let before = (pick.at, pick.count());
     let mut moved = None;
     Popup::from_toggle_button_response(&resp).id(popup_id).close_behavior(PopupCloseBehavior::CloseOnClickOutside).gap(4.0).show(|ui| {
-        moved = panel(ui, &mut pick, fade, brightness, note);
+        moved = panel(ui, &mut pick, most, brightness, note);
     });
     // A drag that lost its picker (closed under the pointer) ends when the button is let go.
     let moved = moved.or_else(|| (live && !ui.input(|i| i.pointer.any_down())).then_some(true));
     let picked = moved.map(|done| {
-        let (rgb, to) = pick.colours();
-        Picked { rgb, to, done }
+        let (rgb, mid, to) = pick.colours();
+        Picked { rgb, to, mid, done }
     });
     if let Some(p) = picked {
-        ui.ctx().data_mut(|d| d.insert_temp(id, Pick { rgb: p.rgb, to: p.to, live: !p.done, ..pick }));
-    } else if before != (pick.second, pick.to.is_some()) {
-        ui.ctx().data_mut(|d| d.insert_temp(id, Pick { rgb: stored, to: stored_to, ..pick }));
+        ui.ctx().data_mut(|d| d.insert_temp(id, Pick { rgb: p.rgb, to: p.to, mid: p.mid, live: !p.done, ..pick }));
+    } else if before != (pick.at, pick.count()) {
+        ui.ctx().data_mut(|d| d.insert_temp(id, Pick { rgb: stored, to: stored_to, mid: stored_mid, ..pick }));
     }
     (resp, picked)
 }
 
-/// `rect` filled with the fade from `from` into `to`, left to right, in `columns` steps.
-fn fade_mesh(rect: Rect, from: Rgb, to: Rgb, columns: u32) -> Mesh {
+/// `rect` filled with the fade from `from` into `to` (through `mid`, if any), left to right, in
+/// `columns` steps.
+fn fade_mesh(rect: Rect, from: Rgb, mid: Option<Rgb>, to: Rgb, columns: u32) -> Mesh {
     let mut mesh = Mesh::default();
     for i in 0..=columns {
         let t = i as f32 / columns as f32;
-        let (x, c) = (rect.left() + rect.width() * t, colour(fade_at(from, to, t)));
+        let (x, c) = (rect.left() + rect.width() * t, colour(fade_through(from, mid, to, t)));
         mesh.colored_vertex(pos2(x, rect.top()), c);
         mesh.colored_vertex(pos2(x, rect.bottom()), c);
         if i < columns {
@@ -196,8 +230,8 @@ fn fade_mesh(rect: Rect, from: Rgb, to: Rgb, columns: u32) -> Mesh {
 
 /// One end of the fade as a button: its colour and its name; the one the field shows is
 /// framed.
-fn end_button(ui: &mut Ui, name: &str, rgb: Rgb, selected: bool) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2((FIELD.x - 6.0) / 2.0, 26.0), Sense::click());
+fn end_button(ui: &mut Ui, name: &str, rgb: Rgb, selected: bool, of: usize) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2((FIELD.x - 6.0 * (of - 1) as f32) / of as f32, 26.0), Sense::click());
     let p = ui.painter();
     let block = Rect::from_min_size(rect.min, vec2(30.0, rect.height())).shrink(3.0);
     p.rect_filled(block, 0.0, colour(rgb));
@@ -212,31 +246,40 @@ fn end_button(ui: &mut Ui, name: &str, rgb: Rgb, selected: bool) -> Response {
 
 /// The picker itself. `Some(done)` when a colour changed: `false` while the pointer is held
 /// on it, `true` in the frame it lets go (or the fade is switched).
-fn panel(ui: &mut Ui, pick: &mut Pick, fade: bool, brightness: bool, note: &str) -> Option<bool> {
+fn panel(ui: &mut Ui, pick: &mut Pick, most: usize, brightness: bool, note: &str) -> Option<bool> {
     let mut moved = None;
     ui.spacing_mut().item_spacing.y = 8.0;
 
-    if fade {
-        let fading = pick.to.is_some();
-        if widgets::tab_strip(ui, &["One Colour", "Fade"], usize::from(fading)).is_some_and(|i| (i == 1) != fading) {
-            pick.to = if fading { None } else { Some(rgb_of(pick.to_hsv)) };
-            pick.second = false;
+    if most > 1 {
+        let count = pick.count();
+        let tabs: &[&str] = if most > 2 { &["One Colour", "Fade", "3 Colours"] } else { &["One Colour", "Fade"] };
+        if let Some(i) = widgets::tab_strip(ui, tabs, count - 1).filter(|i| i + 1 != count) {
+            pick.to = (i > 0).then(|| rgb_of(pick.to_hsv));
+            pick.mid = (i > 1).then(|| rgb_of(pick.mid_hsv));
+            pick.at = 0;
             moved = Some(true);
         }
-        if pick.to.is_some() {
+        let count = pick.count();
+        if count > 1 {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
-                if end_button(ui, "From", rgb_of(pick.hsv), !pick.second).clicked() {
-                    pick.second = false;
+                if end_button(ui, "From", rgb_of(pick.hsv), pick.at == 0, count).clicked() {
+                    pick.at = 0;
                 }
-                if end_button(ui, "To", rgb_of(pick.to_hsv), pick.second).clicked() {
-                    pick.second = true;
+                if count > 2 && end_button(ui, "Via", rgb_of(pick.mid_hsv), pick.at == 1, count).clicked() {
+                    pick.at = 1;
+                }
+                if end_button(ui, "To", rgb_of(pick.to_hsv), pick.at == 2, count).clicked() {
+                    pick.at = 2;
                 }
             });
         }
     }
-    let second = pick.second && pick.to.is_some();
-    let hsv = if second { &mut pick.to_hsv } else { &mut pick.hsv };
+    let hsv = match (pick.at, pick.count()) {
+        (2, 2..) => &mut pick.to_hsv,
+        (1, 3) => &mut pick.mid_hsv,
+        _ => &mut pick.hsv,
+    };
 
     let (rect, resp) = ui.allocate_exact_size(FIELD, Sense::click_and_drag());
     if let Some(at) = resp.interact_pointer_pos() {
@@ -307,14 +350,15 @@ fn panel(ui: &mut Ui, pick: &mut Pick, fade: bool, brightness: bool, note: &str)
 
     match pick.colours() {
         // The fade as it is drawn, and its two colours as the field beside the button has them.
-        (from, Some(to)) => {
+        (from, mid, Some(to)) => {
             let (rect, _) = ui.allocate_exact_size(vec2(FIELD.x, 22.0), Sense::hover());
             let p = ui.painter();
-            p.add(Shape::mesh(fade_mesh(rect, from, to, 48)));
+            p.add(Shape::mesh(fade_mesh(rect, from, mid, to, 48)));
             p.rect_stroke(rect, 0.0, Stroke::new(1.0, GREY), StrokeKind::Inside);
-            ui.label(egui::RichText::new(format!("{} > {}", hex(from), hex(to))).color(TEXT).font(theme::body_semi(16.0)));
+            let text = mid.map_or_else(|| format!("{} > {}", hex(from), hex(to)), |mid| format!("{} > {} > {}", hex(from), hex(mid), hex(to)));
+            ui.label(egui::RichText::new(text).color(TEXT).font(theme::body_semi(16.0)));
         }
-        (now, None) => {
+        (now, _, None) => {
             let (rect, _) = ui.allocate_exact_size(vec2(FIELD.x, 22.0), Sense::hover());
             let p = ui.painter();
             let sample = Rect::from_min_size(rect.min, vec2(56.0, rect.height()));
@@ -367,6 +411,11 @@ mod tests {
         assert_eq!(fade_at((128, 0, 0), blue, 0.0), red);
         assert_eq!(fade_at((0, 0, 0), (0, 0, 0), 0.5), (255, 255, 255), "black has no colour: white");
         assert_eq!(fade_at(red, blue, 7.0), blue, "past the end is the end");
+        // Through a third colour: that one half way, the ends as they are.
+        let green = (0, 255, 0);
+        assert_eq!((fade_through(red, Some(green), blue, 0.0), fade_through(red, Some(green), blue, 0.5), fade_through(red, Some(green), blue, 1.0)), (red, green, blue));
+        assert_eq!(fade_through(red, Some(green), blue, 0.25), (255, 255, 0), "red into green passes yellow");
+        assert_eq!(fade_through(red, None, blue, 0.5), fade_at(red, blue, 0.5));
     }
 
     #[test]

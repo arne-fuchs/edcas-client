@@ -124,6 +124,8 @@ pub struct App {
     /// once at startup. `None` until it arrives / if the server is unreachable; when
     /// it differs from `build_info::BUILD` the status bar flags the client outdated.
     pub(crate) latest_build: std::sync::Arc<std::sync::Mutex<Option<String>>>,
+    /// When the server was last asked for its newest build ([`Self::refresh_client_version`]).
+    last_version_check: std::time::Instant,
     pub news: NewsView,
     pub commander: CommanderView,
     /// Exploration data not yet sold, followed across all journals.
@@ -180,6 +182,8 @@ impl App {
         let settings = Settings::default();
         info!("Settings loaded");
         crate::diagnostics::log_startup(&settings);
+        crate::updater::init();
+        crate::shader_mods::set_journal_dir(std::path::Path::new(&settings.journal_reader.journal_directory));
         crate::shader_mods::maintain(&settings);
         crate::theme::set_accent(&settings.appearance.color);
 
@@ -228,6 +232,7 @@ impl App {
             last_api_system: 0,
             cached_api_bodies: Vec::new(),
             latest_build: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            last_version_check: std::time::Instant::now(),
             news: NewsView::new(),
             commander: CommanderView::new(),
             unsold: Default::default(),
@@ -251,7 +256,9 @@ impl App {
             help_open: false,
         };
         app.news.start_fetch(&app.api);
-        app.refresh_client_version();
+        if app.settings.updates.check {
+            app.refresh_client_version();
+        }
         app
     }
 
@@ -305,7 +312,8 @@ impl App {
             let system_name = data.current_system.as_ref().map(|s| s.name.clone()).unwrap_or_default();
             info!("Journal update received: event={}, system={}", data.latest_event, system_name);
             if data.latest_event == "Shutdown" {
-                // The game has let go of its files: a foreign d3d11.dll gives way to ours, old shaders to this version's.
+                // The game has let go of its files: a foreign d3d11.dll gives way to ours, old shaders to this version's
+                // (unless Settings > Update says not by itself).
                 crate::shader_mods::maintain(&self.settings);
             }
 
@@ -375,6 +383,7 @@ impl App {
         // current settings from here.
         self.ground_tint.sync(&self.settings);
         self.settings_view.cloud_status = crate::ground_tint::GroundTint::cloud_status(&self.settings, &self.journal);
+        self.settings_view.black_hole_status = self.ground_tint.black_hole_status();
 
         let fired = self.alerts.fired();
         self.show_alerts(fired);
@@ -413,10 +422,23 @@ impl App {
         self.poll_search_results();
         self.settings_view.poll_bulk_upload();
         self.settings_view.poll_shader_mods();
+        self.show_activity();
+        // Asked again every CHECK_EVERY while the client runs: a client left open for days
+        // learned of a new build only at its next start.
+        if self.settings.updates.check && self.last_version_check.elapsed() >= crate::updater::CHECK_EVERY {
+            self.refresh_client_version();
+        }
+    }
+
+    /// Opens Settings at the Update page: the switches and the list of what EDCAS downloaded and changed.
+    pub fn open_update(&mut self) {
+        self.settings_view.open_update();
+        self.select_view(AppView::Settings);
     }
 
     pub fn restart_journal_reader(&mut self) {
         let dir = PathBuf::from(&self.settings.journal_reader.journal_directory);
+        crate::shader_mods::set_journal_dir(&dir);
         let url = self.settings.edcas_api_url();
         let eddn = self.settings.eddn_config();
         if dir.exists() {
@@ -438,13 +460,38 @@ impl App {
     /// Fetch the latest available client build from the server (once, in the
     /// background). The status bar compares it to this build to flag outdated.
     pub fn refresh_client_version(&mut self) {
+        self.last_version_check = std::time::Instant::now();
+        crate::updater::set_check(crate::updater::Check::Running);
         let slot = std::sync::Arc::clone(&self.latest_build);
         let api = self.api.clone();
         self.api.spawn(async move {
-            if let Ok(build) = api.get_latest_build().await {
-                *slot.lock().unwrap() = Some(build);
+            match api.get_latest_build().await {
+                Ok(build) => {
+                    crate::updater::set_latest(&build);
+                    *slot.lock().unwrap() = Some(build);
+                }
+                Err(e) => crate::updater::set_check(crate::updater::Check::Failed(e.to_string())),
             }
         });
+    }
+
+    /// Shows what EDCAS downloaded or changed since the last frame ([`crate::activity`]) as
+    /// toasts: a failure stays longer.
+    fn show_activity(&mut self) {
+        let ended = crate::activity::take_ended();
+        if ended.is_empty() {
+            return;
+        }
+        let alerts = ended
+            .into_iter()
+            .map(|e| Alert {
+                kind: crate::alerts::AlertKind::Activity,
+                severity: if e.state == crate::activity::State::Failed { Severity::Critical } else { Severity::Warning },
+                title: if e.state == crate::activity::State::Failed { format!("{} failed", e.title) } else { e.title },
+                body: e.text,
+            })
+            .collect();
+        self.show_alerts(alerts);
     }
 
     /// Shows fired alerts as toasts (the alert service has logged and spoken them already).
@@ -525,6 +572,10 @@ impl App {
                 self.restart_journal_reader();
                 true
             }
+            ViewEvent::CheckForUpdates => {
+                self.refresh_client_version();
+                true
+            }
             ViewEvent::OpenFactions(name) => {
                 info!("Opening factions tab for: {}", name);
                 self.search.open_faction(&name, &self.api, &mut self.factions);
@@ -577,7 +628,7 @@ impl App {
                 true
             }
             ViewEvent::SaveDiagnostics => {
-                let live = crate::diagnostics::Live::of(&self.settings, &self.journal);
+                let live = crate::diagnostics::Live { black_hole: self.ground_tint.black_hole_status(), ..crate::diagnostics::Live::of(&self.settings, &self.journal) };
                 self.settings_view.start_diagnostics(&self.settings, live);
                 true
             }

@@ -75,6 +75,12 @@ pub struct BodyResponse {
     #[serde(default)]
     pub was_footfalled: Option<bool>,
     pub estimated_value: Option<i64>,
+    /// Biological / geological signals reported for the body (FSS or surface
+    /// scan, whichever counted more); `None` when none were reported.
+    #[serde(default)]
+    pub bio_signals: Option<i32>,
+    #[serde(default)]
+    pub geo_signals: Option<i32>,
     pub rings: Vec<RingResponse>,
     pub materials: Vec<MaterialResponse>,
     pub parents: Vec<ParentResponse>,
@@ -505,6 +511,16 @@ pub struct FactionInfluencePoint {
     pub timestamp: DateTime<Utc>,
 }
 
+/// GET /api/v1/systems/<addr>/influence-series — one faction's influence over time
+/// as `[unix seconds, share 0..1]` pairs. Only the points where the value changes
+/// (the first and last of each run) are sent: lossless for a step chart, and about
+/// 40 times smaller than every report (Sol, 90 days: 119,592 reports, 2,993 points).
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct InfluenceSeries {
+    pub faction_name: String,
+    pub points: Vec<(i64, f32)>,
+}
+
 /// One time-series point for GET /api/v1/commodity-price-history
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct CommodityPricePoint {
@@ -648,6 +664,27 @@ pub struct NearestCommodityResult {
 // ── Lightweight per-category search results (web tabs) ──────────────────────
 // Single-representative-table rows, deliberately without the heavy per-result
 // enrichment of the full station/faction endpoints (markets, presences, …).
+
+/// GET /api/v1/systems/<addr>/stations — one station of a system: the fields of a
+/// [`StationSearchResult`] plus its landing pads. (A separate type, so code that
+/// builds `StationSearchResult` values keeps compiling; readers of the old shape
+/// ignore the extra fields.)
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct SystemStation {
+    pub market_id: i64,
+    pub system_address: i64,
+    pub system_name: String,
+    pub name: String,
+    pub carrier_name: Option<String>,
+    pub station_type: Option<String>,
+    #[serde(default)]
+    pub dist_from_star_ls: Option<f32>,
+    pub updated_at: DateTime<Utc>,
+    #[serde(default)]
+    pub has_large_pad: bool,
+    #[serde(default)]
+    pub has_medium_pad: bool,
+}
 
 /// GET /api/v1/stations/search?name= — slim station row (includes fleet carriers).
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
@@ -833,6 +870,66 @@ pub struct CommodityMarketListing {
 pub struct CommodityListingsResponse {
     pub buys: Vec<CommodityMarketListing>,
     pub sells: Vec<CommodityMarketListing>,
+}
+
+/// GET /api/v1/commodity-near — where to buy or sell one commodity near a system,
+/// within a radius, with pad, data-age and carrier filters.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct CommodityNearResponse {
+    /// False when the reference system is not in the database: the page says so
+    /// instead of showing an empty list as if nothing were near.
+    pub reference_found: bool,
+    pub rows: Vec<CommodityNearRow>,
+}
+
+/// One market in a [`CommodityNearResponse`].
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct CommodityNearRow {
+    pub market_id: i64,
+    pub system_address: i64,
+    pub system_name: String,
+    pub station_name: String,
+    pub station_type: Option<String>,
+    pub distance_ly: f32,
+    pub buy_price: i32,
+    pub sell_price: i32,
+    pub stock: i32,
+    pub demand: i32,
+    pub has_large_pad: bool,
+    pub has_medium_pad: bool,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// GET /api/v1/ships — one ship type the shipyards list, for the ship picker.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct ShipInfo {
+    /// The ship's code in lower case (`anaconda`, `type9_military`).
+    pub name: String,
+    /// Shipyards that listed it in the last 30 days.
+    pub market_count: i64,
+}
+
+/// GET /api/v1/ship-near — shipyards selling one ship near a system.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct ShipNearResponse {
+    /// False when the reference system is not in the database.
+    pub reference_found: bool,
+    pub rows: Vec<ShipNearRow>,
+}
+
+/// One shipyard in a [`ShipNearResponse`].
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct ShipNearRow {
+    pub market_id: i64,
+    pub system_address: i64,
+    pub system_name: String,
+    pub station_name: String,
+    pub station_type: Option<String>,
+    pub distance_ly: f32,
+    pub has_large_pad: bool,
+    pub has_medium_pad: bool,
+    /// When the shipyard list was last seen.
+    pub updated_at: DateTime<Utc>,
 }
 
 // ── Galaxy map ───────────────────────────────────────────────────────────────

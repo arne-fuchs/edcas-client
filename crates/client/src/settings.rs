@@ -52,6 +52,30 @@ pub struct Settings {
     /// In-app alert/notification toggles.
     #[serde(default)]
     pub alerts: AlertSettings,
+    /// What EDCAS looks up and updates by itself (Settings > Update).
+    #[serde(default)]
+    pub updates: UpdateSettings,
+}
+
+/// What EDCAS does about updates without being asked. Both on by default, as before these
+/// switches (client 0.43.332); an older settings file has neither and gets the defaults.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct UpdateSettings {
+    /// Ask the server for its newest client build at the start and every
+    /// [`crate::updater::CHECK_EVERY`] after. Off: only on "Check now".
+    #[serde(default = "default_true")]
+    pub check: bool,
+    /// Bring the shader mods in the game folder to this client's version by itself when an
+    /// older client installed them ([`crate::shader_mods::maintain`]). Off: Settings > Game
+    /// Graphics offers the update as a button.
+    #[serde(default = "default_true")]
+    pub shader_mods: bool,
+}
+
+impl Default for UpdateSettings {
+    fn default() -> Self {
+        Self { check: true, shader_mods: true }
+    }
 }
 
 /// Per-alert and global toggles for the in-app alerting system. Defaults to everything on
@@ -82,6 +106,9 @@ pub struct AlertSettings {
     pub non_human_signal: bool,
     #[serde(default = "default_true")]
     pub guardian_signal: bool,
+    /// Every body the FSS (or a surface map) finds biological signals on, once per body.
+    #[serde(default = "default_true")]
+    pub bio_signals: bool,
     #[serde(default = "default_true")]
     pub high_bio_signals: bool,
     #[serde(default = "default_true")]
@@ -120,6 +147,7 @@ impl Default for AlertSettings {
             low_health: true,
             non_human_signal: true,
             guardian_signal: true,
+            bio_signals: true,
             high_bio_signals: true,
             high_geo_signals: true,
             high_bio_threshold: default_signal_threshold(),
@@ -142,6 +170,7 @@ impl AlertSettings {
             low_health: self.low_health,
             non_human_signal: self.non_human_signal,
             guardian_signal: self.guardian_signal,
+            bio_signals: self.bio_signals,
             high_bio_signals: self.high_bio_signals,
             high_geo_signals: self.high_geo_signals,
             high_bio_threshold: self.high_bio_threshold,
@@ -412,6 +441,18 @@ fn create_settings_in(cfg_dir: &std::path::Path) -> std::fs::File {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Both update switches are on in a fresh install and for a settings file of before they existed;
+    /// a switch that was turned off stays off, the other keeps its default.
+    #[test]
+    fn the_update_switches_are_on_unless_turned_off() {
+        assert_eq!(Settings::template_defaults().updates, UpdateSettings { check: true, shader_mods: true });
+        let mut old = serde_json::to_value(Settings::template_defaults()).unwrap();
+        old.as_object_mut().unwrap().remove("updates");
+        assert_eq!(serde_json::from_value::<Settings>(old.clone()).unwrap().updates, UpdateSettings::default());
+        old["updates"] = serde_json::json!({ "shader_mods": false });
+        assert_eq!(serde_json::from_value::<Settings>(old).unwrap().updates, UpdateSettings { check: true, shader_mods: false });
+    }
 
     #[test]
     fn a_fresh_install_uploads_to_eddn_live() {

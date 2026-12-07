@@ -97,10 +97,69 @@ pub const TEMPERATURE_RANGE: std::ops::RangeInclusive<u16> = 3000..=12000;
 pub const DOWNSCALE_LABEL: &str = "Supersampling Downscale";
 pub const DOWNSCALE_ABOUT: &str = "Smoother, steadier edges with supersampling above 1.0";
 
+/// EDCAS's temporal anti-aliasing (beta, client 0.43.344; `edcas_taa*.hlsl`, README.md "Temporal anti-aliasing"):
+/// its switch and its description. EDCAS's own filter, grown in the anti-aliasing trial of 2026-12-02 to 07.
+pub const TAA_LABEL: &str = "Temporal Anti-Aliasing (beta)";
+pub const TAA_ABOUT: &str = "Smooths edges over several frames: the camera moves by a part of a pixel each frame and the frames are blended. \
+    Beta, not fully tested: thin lines still flicker while the view moves, and some scenes are not checked yet (lifts, screens). \
+    Works best with Elite's own anti-aliasing off. Needs EDCAS's 3DMigoto file of this version (press Update under Shader Mods).";
+
+/// The variable `edcas.ini` copies into `x685`, the switch EDCAS's 3DMigoto reads before it shifts the camera, and
+/// that turns the filter's passes on. A variable, as the post rows: on and off at once, no fade through halves.
+pub const TAA_VARIABLE: &str = "$\\ShaderFixes\\edcas.ini\\taa";
+
+/// 1 while one of Elite's maps is open (`Status.json` `GuiFocus` 6 galaxy map, 7 system map, 8 orrery): `edcas.ini`
+/// then holds the filter and the camera's shift back (`$taa_map`), as its map shaders' hooks do. The second line
+/// after those hooks: the client sees `Status.json` up to a second late (README.md, the system map guard entry).
+pub const TAA_MAP_VARIABLE: &str = "$\\ShaderFixes\\edcas.ini\\taa_gui";
+
+/// Whether `Status.json`'s `GuiFocus` is one of Elite's maps (galaxy map, system map, orrery).
+pub fn map_open(gui_focus: u8) -> bool {
+    matches!(gui_focus, 6..=8)
+}
+
+/// Whether the temporal anti-aliasing may run in a game folder, and if not, why ([`crate::shader_mods::taa_gate`]).
+/// The client writes the switch on only for [`TaaGate::Ready`]: a temporal filter without the camera's shift only
+/// blurs, and two temporal filters or two camera shifts must never run together.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaaGate {
+    /// EDCAS's 3DMigoto with the camera's shift, no ED-UP temporal anti-aliasing, not in VR.
+    Ready,
+    /// No EDCAS shader mods in the game folder (or none found).
+    NotInstalled,
+    /// EDCAS's 3DMigoto from before the camera's shift (no [`crate::shader_mods::TAA_DLL_MARK`]): Update brings it.
+    OldDll,
+    /// The game loads a 3DMigoto that is not EDCAS's (EDHM's put back over it, or ED-UP chained to another): no params
+    /// file, no shift. Repair puts EDCAS's back.
+    OtherDll,
+    /// ED-UP's own temporal anti-aliasing is on (`fix.temporal_aa` in its settings): it shifts the camera itself.
+    EdupTaa,
+    /// Elite runs in VR (its `StereoscopicMode`): the filter is made for one picture a frame, VR draws two eyes.
+    Vr,
+}
+
+/// The line under the switch: what it does now, or why it stands back.
+pub fn taa_status(on: bool, gate: TaaGate) -> (String, bool) {
+    if !on {
+        return ("Off — Elite's picture as without it".to_string(), false);
+    }
+    match gate {
+        TaaGate::Ready => ("✓ Beta: edges are smoothed over several frames. Thin lines can still flicker while the view moves; please report what looks wrong (where, and a screenshot or video)".to_string(), false),
+        TaaGate::NotInstalled => ("Waits for EDCAS's shader mods: install them under Shader Mods".to_string(), true),
+        TaaGate::OldDll => ("⚠ Stays off: needs the newer 3DMigoto file. Close the game and press Update under Shader Mods".to_string(), true),
+        TaaGate::OtherDll => ("⚠ Stays off: the game loads another program's d3d11.dll (often EDHM's installer puts its own back). Close the game and press Repair under Shader Mods".to_string(), true),
+        TaaGate::EdupTaa => ("Stands back: ED-UP's own temporal anti-aliasing is on, and two would fight over the picture. Switch one of them off".to_string(), true),
+        TaaGate::Vr => ("Stands back in VR: it is made for one picture a frame, VR draws one for each eye".to_string(), true),
+    }
+}
+
 /// The description shown by a switch of the Post Effects topic, if the label is one.
 pub fn about(label: &str) -> Option<&'static str> {
     if label == DOWNSCALE_LABEL {
         return Some(DOWNSCALE_ABOUT);
+    }
+    if label == TAA_LABEL {
+        return Some(TAA_ABOUT);
     }
     EFFECTS.iter().find(|e| e.label == label).map(|e| e.about)
 }
@@ -121,6 +180,11 @@ pub struct PostLook {
     pub colour_blindness: f32,
     /// The supersampling downscale (`x608`).
     pub downscale: bool,
+    /// The temporal anti-aliasing ([`TAA_VARIABLE`]): the player's switch, and in the values file only where it can
+    /// run ([`TaaGate::Ready`], set by `ground_tint::tick`).
+    pub taa: bool,
+    /// One of Elite's maps is open ([`TAA_MAP_VARIABLE`], set by `ground_tint::tick` from `Status.json`).
+    pub map: bool,
 }
 
 /// The variable `edcas.ini` copies into `y607` (Daltonize's type) at the lens pass. A variable, not an IniParam:
@@ -156,7 +220,7 @@ post_variables!(
 const LGG_ROWS: [[&str; 3]; 3] = [["x604", "y604", "z604"], ["x605", "y605", "z605"], ["x606", "y606", "z606"]];
 
 impl PostLook {
-    pub const NONE: PostLook = PostLook { strengths: [0.0; 25], temperature: 5000.0, lgg: [[1.0; 3]; 3], colour_blindness: 0.0, downscale: false };
+    pub const NONE: PostLook = PostLook { strengths: [0.0; 25], temperature: 5000.0, lgg: [[1.0; 3]; 3], colour_blindness: 0.0, downscale: false, taa: false, map: false };
 
     /// What the settings ask for: an effect that is off is 0; one without a strength is 1 when on.
     pub fn of(g: &GameGraphicsSettings) -> Self {
@@ -178,6 +242,8 @@ impl PostLook {
             temperature: f32::from(p.colour_temperature.clamp(*TEMPERATURE_RANGE.start(), *TEMPERATURE_RANGE.end())),
             colour_blindness: f32::from(p.colour_blindness.index()),
             downscale: p.supersampling_downscale,
+            taa: p.temporal_aa,
+            map: false,
         }
     }
 
@@ -190,6 +256,8 @@ impl PostLook {
         ours.push((variable("w609"), format!("{:.0}", self.temperature)));
         ours.push((DALTONIZE_TYPE_VARIABLE, format!("{:.0}", self.colour_blindness)));
         ours.push((variable("x608"), if self.downscale { "1" } else { "0" }.to_string()));
+        ours.push((TAA_VARIABLE, if self.taa { "1" } else { "0" }.to_string()));
+        ours.push((TAA_MAP_VARIABLE, if self.map { "1" } else { "0" }.to_string()));
         ours
     }
 }
@@ -246,12 +314,85 @@ mod tests {
         let ini = include_str!("../shader_mods/edcas.ini");
         let rows = PostLook::NONE.assignments();
         assert!(rows.iter().all(|(name, _)| name.starts_with('$')), "an IniParam would fade over seconds: {rows:?}");
-        assert_eq!(rows.len(), POST_ROWS.len() + 1, "every post row and Daltonize's type");
+        assert_eq!(rows.len(), POST_ROWS.len() + 3, "every post row, Daltonize's type, the temporal anti-aliasing's switch and its map flag");
         for row in POST_ROWS {
             assert_eq!(variable(row), format!("$\\ShaderFixes\\edcas.ini\\post_{row}"));
             assert!(rows.iter().any(|(name, _)| *name == variable(row)), "{row} is written");
             assert!(ini.contains(&format!("\nglobal $post_{row} = 0\n")), "edcas.ini declares $post_{row}");
             assert!(ini.contains(&format!("\npre {row} = $post_{row}\n")), "edcas.ini copies $post_{row} into {row}");
+        }
+    }
+
+    #[test]
+    fn the_temporal_anti_aliasing_is_off_by_default_also_for_an_older_settings_file() {
+        assert!(!GameGraphicsSettings::default().post.temporal_aa);
+        // A settings file from before the switch: the field is missing.
+        let old: crate::settings::game_graphics::PostEffects = serde_json::from_str(r#"{"supersampling_downscale": true}"#).unwrap();
+        assert!(old.supersampling_downscale && !old.temporal_aa);
+        let rows = PostLook::of(&GameGraphicsSettings::default()).assignments();
+        assert!(rows.contains(&(TAA_VARIABLE, "0".to_string())), "off is written as 0, every time: {rows:?}");
+        let mut g = GameGraphicsSettings::default();
+        g.post.temporal_aa = true;
+        assert!(PostLook::of(&g).assignments().contains(&(TAA_VARIABLE, "1".to_string())));
+    }
+
+    #[test]
+    fn a_map_holds_the_temporal_anti_aliasing_back_by_status_json_and_by_its_shaders() {
+        assert!(map_open(6) && map_open(7) && map_open(8), "galaxy map, system map, orrery");
+        assert!(!map_open(0) && !map_open(5) && !map_open(9), "cockpit, station services, the scanner");
+        let mut look = PostLook { taa: true, ..PostLook::NONE };
+        assert!(look.assignments().contains(&(TAA_MAP_VARIABLE, "0".to_string())), "always written, 0 outside the maps");
+        look.map = true;
+        assert!(look.assignments().contains(&(TAA_MAP_VARIABLE, "1".to_string())));
+        let ini = include_str!("../shader_mods/edcas.ini");
+        assert_eq!(TAA_MAP_VARIABLE, "$\\ShaderFixes\\edcas.ini\\taa_gui");
+        assert!(ini.contains("\nglobal $taa_gui = 0\n"), "declared, 0 until the client writes it");
+        assert!(ini.contains("\n[CommandListEdcasTaa]\nx685 = $taa\nif $taa_gui > 0\n\t$taa_map = 3\nendif\n"), "before the shift's settings");
+        // The maps' own shaders, drawn in both setups' maps (README.md, the system map guard entry).
+        for hash in ["d263b48e80c3d3a2", "eba3769e6d3f45e3", "6e5f1e69f8bfbcda", "91badcb77f115370", "a4a4a3d2d0bbc5e4"] {
+            let hook = ini.split(&format!("\nhash = {hash}\n")).nth(1).unwrap_or_else(|| panic!("{hash} hooked")).split("\n\n").next().unwrap();
+            assert!(hook.contains("allow_duplicate_hash = overrule") && hook.contains("pre run = CommandListEdcasTaaMap"), "{hash}: {hook}");
+        }
+        let map = ini.split("\n[CommandListEdcasTaaMap]\n").nth(1).unwrap();
+        assert!(map.starts_with("$taa_map = 3\nx690 = 0\n"), "the filter and the shift both stand back");
+    }
+
+    #[test]
+    fn the_ini_takes_the_temporal_anti_aliasing_switch_from_its_variable_and_hands_it_to_the_dll() {
+        let ini = include_str!("../shader_mods/edcas.ini");
+        assert_eq!(TAA_VARIABLE, "$\\ShaderFixes\\edcas.ini\\taa");
+        assert!(ini.contains("\nglobal $taa = 0\n"), "declared, 0 until the client writes it (EDHM's dll reads no values file)");
+        assert!(ini.contains("\nx685 = 0\n"), "the DLL's switch starts off");
+        assert!(ini.contains("\n[CommandListEdcasTaa]\nx685 = $taa\n"), "copied in a draw's list, where rows go up to the GPU");
+        // Every pass waits for the variable, and for the moment only EDCAS's DLL raises (y699).
+        for list in ["CommandListEdcasTaaPreHud", "CommandListEdcasTaaRead", "CommandListEdcasTaaTone"] {
+            let body = ini.split(&format!("\n[{list}]\n")).nth(1).unwrap().split("\n[").next().unwrap();
+            let first = body.lines().find(|l| !l.starts_with(';')).unwrap();
+            assert!(first.starts_with("if $taa > 0 && $taa_map == 0 && y699 == "), "{list}: {first}");
+            assert_eq!(body.matches("\nendif").count() + usize::from(body.starts_with("endif")), 1, "{list}: one if around everything");
+        }
+    }
+
+    #[test]
+    fn the_temporal_anti_aliasing_names_no_other_vendors_filter() {
+        let (ready, _) = taa_status(true, TaaGate::Ready);
+        for text in [TAA_LABEL, TAA_ABOUT, ready.as_str()] {
+            for word in ["FSR", "AMD", "FidelityFX", "DLSS"] {
+                assert!(!text.contains(word), "EDCAS's own filter: {text}");
+            }
+        }
+        assert!(TAA_LABEL.contains("(beta)"));
+        assert!(TAA_ABOUT.contains("Beta, not fully tested") && TAA_ABOUT.contains("anti-aliasing off") && TAA_ABOUT.contains("Update"));
+        assert_eq!(about(TAA_LABEL), Some(TAA_ABOUT));
+    }
+
+    #[test]
+    fn the_settings_line_says_why_the_temporal_anti_aliasing_stands_back() {
+        assert!(taa_status(false, TaaGate::OldDll).0.starts_with("Off"), "off says off, whatever the game folder");
+        assert!(!taa_status(true, TaaGate::Ready).1);
+        for (gate, word) in [(TaaGate::OldDll, "Update"), (TaaGate::OtherDll, "Repair"), (TaaGate::EdupTaa, "ED-UP"), (TaaGate::Vr, "VR"), (TaaGate::NotInstalled, "install")] {
+            let (text, warn) = taa_status(true, gate);
+            assert!(warn && text.contains(word), "{gate:?}: {text}");
         }
     }
 

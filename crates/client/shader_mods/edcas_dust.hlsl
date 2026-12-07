@@ -1192,11 +1192,23 @@ float4 groundDust(float3 v0, float3 v1, Ray ray)
 			// every lamp stood in a cluster of pale squares, the texels within 12 pixels whose spiral
 			// met it; they jumped as the camera moved (2026-11-10). A hull darkened the dust beside it
 			// the same way.
+			// The spiral is round on the ground, not in the picture: along the way the ground runs off into the
+			// distance (the ray's length grows fastest that way in the picture) it is as much shorter as the
+			// ground is seen flat, the sine of the angle the ray meets it at. Round in the picture, on flat
+			// ground seen from eye height it reached 64 pixels up and down, a hundred metres of ground behind
+			// and before the pixel: over a ship's long shadow, some 40 pixels deep in the picture, most taps met
+			// sunlit ground, and the sand over the shadow was lit as in the sun, a pale veil over it that ended
+			// hard wherever the sheet did (the owner's ed_frame129684, 2026-12-02: "looking in a sharp angle on
+			// the ground let the ground dust look weird", the dark area).
+			float2 away = float2(ddx(ground), ddy(ground));
+			away = dot(away, away) > 0 ? normalize(away) : float2(0, 1);
+			float flat = saturate(groundSlope(dir, cam + dir * ground, normal));
 			float3 found[12];
 			float taps = 0;
 			[unroll] for (int k = 0; k < 12; k++) {
 				float angle = k * 2.39996, radius = DUST_LIGHT_PX * sqrt((k + 0.5) / 12);
-				int2 offset = int2(round(radius * float2(cos(angle), sin(angle))));
+				float2 round2 = radius * float2(cos(angle), sin(angle));
+				int2 offset = int2(round(round2 - away * (dot(round2, away) * (1 - flat))));
 				int3 tap = int3(pixel + offset, 0);
 				float tapDepth = alt ? DepthAlt.Load(tap).x : Depth.Load(tap).x;
 				float tapM = tapDepth * metresPerDepth * (1 + dot(alongStep, offset / pixelsPerTexel) / alongPerDepth);

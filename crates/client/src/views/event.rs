@@ -8,6 +8,8 @@ pub enum ViewEvent {
     TestVoice,
     /// Write the diagnostics zip (Settings → Shader Mods); the app adds what only it knows.
     SaveDiagnostics,
+    /// Ask the server for its newest client build now (Settings > Update, "Check now").
+    CheckForUpdates,
     OpenFactions(String),
     /// Show a system on the galaxy map (from the Search tab's Systems).
     OpenSystem { address: i64, name: String },

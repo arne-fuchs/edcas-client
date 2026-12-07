@@ -1035,6 +1035,7 @@ pub(crate) fn exobiology_facts_among(bodies: &[&BodyScan], position: Option<[f32
         parent_star: star_type(parent),
         main_star: star_type(main),
         position,
+        bio_signals: None,
     })
 }
 

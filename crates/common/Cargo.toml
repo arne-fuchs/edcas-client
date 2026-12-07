@@ -1,6 +1,6 @@
 [package]
 name = "edcas-common"
-version = "0.13.7"
+version = "0.13.17"
 edition = "2021"
 description = "Shared Elite Dangerous journal event types for edcas-client and edcas-eddn"
 

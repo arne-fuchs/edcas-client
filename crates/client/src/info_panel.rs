@@ -32,7 +32,7 @@ use eframe::egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, Stroke, Ve
 use tracing::warn;
 
 use crate::gui::theme;
-use edcas_common::exobiology::{genus_name, possible_species, Species};
+use edcas_common::exobiology::{closest_species, genus_name, possible_species, sort_by_likelihood, BodyFacts, Species};
 
 use crate::body_finds::{BodyFinds, Find, FindKind};
 use crate::journal_reader::{BodyScan, Place, RouteStop, Sampling, Stand};
@@ -155,8 +155,9 @@ impl PanelLook {
     }
 }
 
-/// The current system's bodies worth mapping and not yet mapped by the commander, the most
-/// valuable first; `None` when there is none. `system` is the system's name, cut from the
+/// The current system's bodies worth mapping and not yet mapped by the commander, the nearest
+/// to the arrival star first (the journal gives no distance to the ship); with more than
+/// [`MAX_ROWS`] the most valuable are the ones listed. `None` when there is none. `system` is the system's name, cut from the
 /// front of the bodies' names.
 pub fn worth_mapping(system: &str, bodies: &[BodyScan]) -> Option<Content> {
     let mut worth: Vec<(i64, &BodyScan)> = bodies
@@ -171,9 +172,10 @@ pub fn worth_mapping(system: &str, bodies: &[BodyScan]) -> Option<Content> {
     worth.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.body_name.cmp(&b.1.body_name)));
     let total: i64 = worth.iter().map(|(credits, _)| credits).sum();
     let more = worth.len().saturating_sub(MAX_ROWS);
+    worth.truncate(MAX_ROWS);
+    worth.sort_by(|a, b| a.1.distance_from_arrival_ls.total_cmp(&b.1.distance_from_arrival_ls));
     let rows = worth
         .iter()
-        .take(MAX_ROWS)
         .map(|(credits, b)| Row {
             dots: None,
             name: short_name(system, &b.body_name),
@@ -329,11 +331,18 @@ fn life(place: &Place, body: &BodyScan, found: &[Find]) -> (Vec<Row>, String) {
     // No biological signal on a scanned body, or none after a complete system scan: nothing grows.
     let barren = signs.bio == Some(0) || (signs.bio.is_none() && signs.all_found);
     let stars: Vec<&BodyScan> = place.bodies.iter().collect();
-    let mut possible: Vec<&'static Species> = crate::views::explorer::exobiology_facts_among(&stars, place.position, body)
+    let facts = crate::views::explorer::exobiology_facts_among(&stars, place.position, body)
         .filter(|_| !barren)
-        .map(|facts| possible_species(&facts).into_iter().map(|p| p.species).collect())
-        .unwrap_or_default();
-    possible.sort_by_key(|s| std::cmp::Reverse(value(s)));
+        .map(|facts| BodyFacts { bio_signals: signs.bio.map(|n| n as i32), ..facts });
+    let mut likely = facts.as_ref().map(possible_species).unwrap_or_default();
+    // The likeliest genus first, not the dearest: with one signal it's often Bacterium.
+    sort_by_likelihood(&mut likely, |p| std::cmp::Reverse(value(p.species)));
+    // Signals, yet no genus fits: something grows past the ranges of our finds; name the nearest.
+    if likely.is_empty() && signs.bio.is_some_and(|n| n > 0) && signs.genuses.is_empty() {
+        likely = facts.as_ref().map(closest_species).unwrap_or_default();
+    }
+    let guessed = likely.iter().any(|p| p.outside_known_range);
+    let possible: Vec<&'static Species> = likely.into_iter().map(|p| p.species).collect();
 
     let mut rows: Vec<Row> = Vec::new();
     let mut genera: Vec<String> = Vec::new();
@@ -363,7 +372,7 @@ fn life(place: &Place, body: &BodyScan, found: &[Find]) -> (Vec<Row>, String) {
         for s in &possible {
             if !genera.contains(&s.genus) {
                 genera.push(s.genus.clone());
-                rows.push(open(&s.genus, genus_name(&s.genus).unwrap_or(&s.genus), "Possible"));
+                rows.push(open(&s.genus, genus_name(&s.genus).unwrap_or(&s.genus), if guessed { "Past our finds" } else { "Possible" }));
             }
         }
     }
@@ -412,7 +421,7 @@ fn atmospheres(pascal: f32) -> String {
 }
 
 /// The system's bodies with biological signals whose kinds the commander has not all analysed,
-/// the most signals first: the body, its class, its distance from the arrival star, and the
+/// the nearest to the arrival star first (of more than fit, those with the most signals): the body, its class, its distance from the arrival star, and the
 /// signals ("5 bio", or "2 of 5 bio" with some analysed). Up to [`MAX_SIGNAL_ROWS`]; the second
 /// value counts the rest.
 pub fn life_signals(place: &Place, finds: Option<&BodyFinds>) -> (Vec<Row>, usize) {
@@ -425,9 +434,10 @@ pub fn life_signals(place: &Place, finds: Option<&BodyFinds>) -> (Vec<Row>, usiz
         .collect();
     open.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.2.distance_from_arrival_ls.total_cmp(&b.2.distance_from_arrival_ls)));
     let more = open.len().saturating_sub(MAX_SIGNAL_ROWS);
+    open.truncate(MAX_SIGNAL_ROWS);
+    open.sort_by(|a, b| a.2.distance_from_arrival_ls.total_cmp(&b.2.distance_from_arrival_ls));
     let rows = open
         .iter()
-        .take(MAX_SIGNAL_ROWS)
         .map(|(signals, done, b)| Row {
             dots: None,
             name: short_name(&place.system_name, &b.body_name),
@@ -899,13 +909,13 @@ mod tests {
     }
 
     #[test]
-    fn lists_what_is_worth_mapping_most_valuable_first() {
+    fn lists_what_is_worth_mapping_nearest_first() {
         let content = sample_content();
         let names: Vec<_> = content.rows.iter().map(|r| r.name.as_str()).collect();
-        assert_eq!(names, ["3", "B 2", "4"], "the icy body is under the minimum; {content:?}");
-        assert_eq!(content.rows[0].kind, "Earth-like");
-        assert_eq!(content.rows[1].kind, "Water world · terraf.");
-        assert_eq!(content.rows[1].distance, "250,000 ls");
+        assert_eq!(names, ["4", "3", "B 2"], "the icy body is under the minimum; {content:?}");
+        assert_eq!(content.rows[1].kind, "Earth-like");
+        assert_eq!(content.rows[2].kind, "Water world · terraf.");
+        assert_eq!(content.rows[2].distance, "250,000 ls");
         assert!(content.foot.ends_with("in all · estimates"), "{}", content.foot);
     }
 
@@ -924,6 +934,14 @@ mod tests {
         let content = worth_mapping("Sys", &bodies).unwrap();
         assert_eq!(content.rows.len(), MAX_ROWS);
         assert!(content.foot.starts_with("+4 more"), "{}", content.foot);
+
+        // Of more than fit the most valuable are listed, and those nearest first.
+        let mut bodies: Vec<_> = (0..MAX_ROWS).map(|i| scanned(&format!("Sys w{i}"), "Water world", false, 1.0, (MAX_ROWS - i) as f32)).collect();
+        bodies.push(scanned("Sys e", "Earthlike body", false, 1.0, 5000.0));
+        let content = worth_mapping("Sys", &bodies).unwrap();
+        assert_eq!(content.rows.last().unwrap().name, "e", "{content:?}");
+        let near: Vec<_> = content.rows.iter().map(|r| r.distance.as_str()).collect();
+        assert_eq!(near[..2], ["2 ls", "3 ls"], "the water world at 1 ls is the one left out; {content:?}");
     }
 
     /// A landable planet with a thin carbon dioxide atmosphere under a K star, as the

@@ -24,10 +24,15 @@ pub enum AlertKind {
     LowHealth,
     NonHumanSignal,
     GuardianSignal,
+    /// A body with biological signals, from the FSS (`FSSBodySignals`) or a surface map.
+    BioSignals,
     HighBioSignals,
     HighGeoSignals,
     ValuableBody,
     CarrierJumpReady,
+    /// Not from the journal: the end of something EDCAS downloaded or changed by itself
+    /// ([`crate::activity`]). Shown as a toast, never spoken.
+    Activity,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -57,6 +62,10 @@ pub struct AlertConfig {
     pub low_health: bool,
     pub non_human_signal: bool,
     pub guardian_signal: bool,
+    /// Every body with biological signals, once per body.
+    pub bio_signals: bool,
+    /// A body with at least `high_bio_threshold` biological signals (said in place of
+    /// `bio_signals` for that body).
     pub high_bio_signals: bool,
     pub high_geo_signals: bool,
     /// A body needs at least this many biological/geological signals to count as "high".
@@ -79,6 +88,7 @@ impl Default for AlertConfig {
             low_health: true,
             non_human_signal: true,
             guardian_signal: true,
+            bio_signals: true,
             high_bio_signals: true,
             high_geo_signals: true,
             high_bio_threshold: 3,
@@ -100,23 +110,10 @@ fn has_signal_matching(j: &JournalData, needle: &str) -> bool {
     })
 }
 
-/// Highest biological (or geological) signal count found on any body in the current system.
-fn max_signal_count(j: &JournalData, biological: bool) -> i32 {
-    let matches = |sig: &crate::journal_reader::BodySignal| {
-        if biological { sig.is_biological() } else { sig.is_geological() }
-    };
-    let mut max = 0;
-    for saa in j.saa_data.values() {
-        for sig in saa.signals.iter().filter(|s| matches(s)) {
-            max = max.max(sig.count);
-        }
-    }
-    for sigs in j.fss_signals.values() {
-        for sig in sigs.iter().filter(|s| matches(s)) {
-            max = max.max(sig.count);
-        }
-    }
-    max
+/// Highest geological signal count found on any body in the current system.
+fn max_geo_count(j: &JournalData) -> i32 {
+    let saa = j.saa_data.values().flat_map(|s| s.signals.iter());
+    saa.chain(j.fss_signals.values().flatten()).filter(|s| s.is_geological()).map(|s| s.count).max().unwrap_or(0)
 }
 
 /// What makes a body worth an alert — an Earth-like, water or ammonia world, or any
@@ -143,6 +140,20 @@ pub fn valuable_kind(b: &crate::journal_reader::BodyScan) -> Option<String> {
 
 /// A body's name without its system's in front, as the alert says it: "Body 5" for
 /// "Hegoea XU-G d10-54 5". Voice alerts read the whole system designation otherwise.
+/// Biological signals per body of the current system, from the FSS or a surface map
+/// (whichever says more).
+fn bio_counts(j: &JournalData) -> std::collections::BTreeMap<i32, i32> {
+    let mut out = std::collections::BTreeMap::new();
+    let signals = j.saa_data.iter().map(|(id, s)| (id, &s.signals)).chain(j.fss_signals.iter());
+    for (&id, sigs) in signals {
+        for sig in sigs.iter().filter(|s| s.is_biological() && s.count > 0) {
+            let n = out.entry(id).or_insert(0);
+            *n = (*n).max(sig.count);
+        }
+    }
+    out
+}
+
 fn short_body_name(body: &str, system: &str) -> String {
     match body.strip_prefix(system).map(str::trim) {
         Some(rest) if !rest.is_empty() => format!("Body {rest}"),
@@ -155,6 +166,8 @@ pub struct AlertEngine {
     /// Bodies (system address, body ID) already considered for the valuable-body alert,
     /// so each fires once however often its scans come round again.
     bodies_seen: std::collections::HashSet<(i64, i32)>,
+    /// Bodies (system address, body ID) already said for their biological signals.
+    bio_seen: std::collections::HashSet<(i64, i32)>,
     /// The first snapshot only initialises latches — never fires — so the startup journal
     /// replay doesn't produce a burst of stale alerts.
     seeded: bool,
@@ -186,6 +199,7 @@ impl AlertEngine {
             config,
             seeded: false,
             bodies_seen: std::collections::HashSet::new(),
+            bio_seen: std::collections::HashSet::new(),
             armed: std::collections::HashMap::new(),
             jump_at: None,
             jump_fired: false,
@@ -302,16 +316,34 @@ impl AlertEngine {
             body: "A Guardian signal source is present in this system.".into(),
         });
 
-        // High biological / geological signal counts (informational, threshold-based).
-        let bio = max_signal_count(j, true);
-        let bio_high = cfg.high_bio_threshold > 0 && bio >= cfg.high_bio_threshold as i32;
-        self.edge(&mut out, seeding, AlertKind::HighBioSignals, bio_high, cfg.high_bio_signals, || Alert {
-            kind: AlertKind::HighBioSignals,
-            severity: Severity::Info,
-            title: "High bio signals".into(),
-            body: format!("A body here has {bio} biological signals."),
-        });
-        let geo = max_signal_count(j, false);
+        // ── Biological signals (event: once per body) ──
+        // Each body with life on it, as the FSS finds it. This was a system-wide edge on
+        // "3 or more" alone until 0.43.334, so a body with 1 or 2 signals (three in four of
+        // them) and every body after the first in a system was never said.
+        // `FSSBodySignals` comes just before the body's `Scan`: wait for the scan, so the
+        // alert can name the body.
+        if let Some((addr, system)) = j.current_system.as_ref().map(|s| (s.system_address, s.name.as_str())) {
+            for (id, count) in bio_counts(j) {
+                let Some(b) = j.bodies.iter().find(|b| b.body_id == id) else { continue };
+                if !self.bio_seen.insert((addr, id)) || seeding || !cfg.enabled {
+                    continue;
+                }
+                let name = short_body_name(&b.body_name, system);
+                let signals = if count == 1 { "1 biological signal".to_string() } else { format!("{count} biological signals") };
+                let high = cfg.high_bio_signals && cfg.high_bio_threshold > 0 && count >= cfg.high_bio_threshold as i32;
+                let (kind, title) = if high {
+                    (AlertKind::HighBioSignals, "High bio signals")
+                } else if cfg.bio_signals {
+                    (AlertKind::BioSignals, "Bio signals")
+                } else {
+                    continue;
+                };
+                out.push(Alert { kind, severity: Severity::Info, title: title.into(), body: format!("{name} has {signals}.") });
+            }
+        }
+
+        // High geological signal count (informational, threshold-based).
+        let geo = max_geo_count(j);
         let geo_high = cfg.high_geo_threshold > 0 && geo >= cfg.high_geo_threshold as i32;
         self.edge(&mut out, seeding, AlertKind::HighGeoSignals, geo_high, cfg.high_geo_signals, || Alert {
             kind: AlertKind::HighGeoSignals,
@@ -487,43 +519,72 @@ mod tests {
         assert!(e.ingest(&journal_with_flags(LOW_FUEL_BIT)).is_empty());
     }
 
+    /// The FSS lines of Preou Thoi QU-W d2-7 as the game wrote them (2026-11-27): three
+    /// bodies with life, 4, 4 and 2 signals, each `FSSBodySignals` just before its `Scan`.
+    /// The Scans are cut to the fields the alert reads.
+    const PREOU_THOI: [&str; 7] = [
+        r#"{ "timestamp":"2026-11-27T19:23:52Z", "event":"FSDJump", "StarSystem":"Preou Thoi QU-W d2-7", "SystemAddress":248579803291, "StarPos":[0.0,0.0,0.0], "Population":0 }"#,
+        r#"{ "timestamp":"2026-11-27T19:24:35Z", "event":"FSSBodySignals", "BodyName":"Preou Thoi QU-W d2-7 ABC 4 d", "BodyID":41, "SystemAddress":248579803291, "Signals":[ { "Type":"$SAA_SignalType_Biological;", "Type_Localised":"Biologisch", "Count":4 }, { "Type":"$PlanetaryMiningLocation_Name;", "Type_Localised":"Planetarer Abbaustandort", "Count":14 } ] }"#,
+        r#"{ "timestamp":"2026-11-27T19:24:36Z", "event":"Scan", "ScanType":"Detailed", "BodyName":"Preou Thoi QU-W d2-7 ABC 4 d", "BodyID":41, "StarSystem":"Preou Thoi QU-W d2-7", "SystemAddress":248579803291, "DistanceFromArrivalLS":3202.410117, "PlanetClass":"Rocky body", "Landable":true, "WasDiscovered":false, "WasMapped":false }"#,
+        r#"{ "timestamp":"2026-11-27T19:24:40Z", "event":"FSSBodySignals", "BodyName":"Preou Thoi QU-W d2-7 ABC 4 c", "BodyID":40, "SystemAddress":248579803291, "Signals":[ { "Type":"$SAA_SignalType_Biological;", "Type_Localised":"Biologisch", "Count":4 }, { "Type":"$PlanetaryMiningLocation_Name;", "Type_Localised":"Planetarer Abbaustandort", "Count":17 } ] }"#,
+        r#"{ "timestamp":"2026-11-27T19:24:40Z", "event":"Scan", "ScanType":"Detailed", "BodyName":"Preou Thoi QU-W d2-7 ABC 4 c", "BodyID":40, "StarSystem":"Preou Thoi QU-W d2-7", "SystemAddress":248579803291, "DistanceFromArrivalLS":3195.951263, "PlanetClass":"Rocky body", "Landable":true, "WasDiscovered":false, "WasMapped":false }"#,
+        r#"{ "timestamp":"2026-11-27T19:24:41Z", "event":"FSSBodySignals", "BodyName":"Preou Thoi QU-W d2-7 ABC 4 e", "BodyID":42, "SystemAddress":248579803291, "Signals":[ { "Type":"$SAA_SignalType_Biological;", "Type_Localised":"Biologisch", "Count":2 }, { "Type":"$PlanetaryMiningLocation_Name;", "Type_Localised":"Planetarer Abbaustandort", "Count":24 } ] }"#,
+        r#"{ "timestamp":"2026-11-27T19:24:41Z", "event":"Scan", "ScanType":"Detailed", "BodyName":"Preou Thoi QU-W d2-7 ABC 4 e", "BodyID":42, "StarSystem":"Preou Thoi QU-W d2-7", "SystemAddress":248579803291, "DistanceFromArrivalLS":3196.099355, "PlanetClass":"Rocky body", "Landable":true, "WasDiscovered":false, "WasMapped":false }"#,
+    ];
+
+    /// Replays the lines one by one, as the reader publishes them in flight, and collects
+    /// what each line fired.
+    fn replay(e: &mut AlertEngine, j: &mut JournalData, lines: &[&str]) -> Vec<Vec<Alert>> {
+        lines.iter().map(|l| { j.process_line(l); e.ingest(j) }).collect()
+    }
+
+    // Bug report on build 183: no voice for biological signals found in the FSS. The alert
+    // was a system-wide edge on 3 or more signals: ABC 4 c (4) and ABC 4 e (2) were never said.
     #[test]
-    fn high_bio_signals_respect_threshold() {
-        use crate::journal_reader::BodySignal;
-        let bio = |count: i32| {
-            let mut j = JournalData::new();
-            j.fss_signals.insert(1, vec![BodySignal {
-                signal_type: "$SAA_SignalType_Biological;".into(),
-                signal_type_localised: None,
-                count,
-            }]);
-            j
-        };
-        // Threshold is 3 by default: 2 signals must not fire, 3 must.
+    fn every_body_with_bio_signals_in_the_fss_is_said_once() {
         let mut e = engine();
-        e.ingest(&JournalData::new()); // seed: no signals
-        assert!(e.ingest(&bio(2)).is_empty());
-        // Returning to a signal-free system re-arms (signals clear on jump).
-        e.ingest(&JournalData::new());
-        let fired = e.ingest(&bio(3));
-        assert_eq!(fired.len(), 1);
-        assert_eq!(fired[0].kind, AlertKind::HighBioSignals);
+        let mut j = JournalData::new();
+        e.ingest(&j); // seed: the app started before the jump
+        let fired = replay(&mut e, &mut j, &PREOU_THOI);
+        let said = |i: usize| fired[i].iter().map(|a| (a.kind, a.title.clone(), a.body.clone())).collect::<Vec<_>>();
+        // The signals come before the body's scan: the alert waits for the scan to name it.
+        assert!(fired[1].is_empty());
+        assert_eq!(said(2), [(AlertKind::HighBioSignals, "High bio signals".into(), "Body ABC 4 d has 4 biological signals.".into())]);
+        assert_eq!(said(4), [(AlertKind::HighBioSignals, "High bio signals".into(), "Body ABC 4 c has 4 biological signals.".into())]);
+        assert_eq!(said(6), [(AlertKind::BioSignals, "Bio signals".into(), "Body ABC 4 e has 2 biological signals.".into())]);
+        assert_eq!(fired.iter().map(Vec::len).sum::<usize>(), 3);
+        // A surface map of the body says nothing new.
+        j.process_line(r#"{ "timestamp":"2026-11-27T19:40:00Z", "event":"SAASignalsFound", "BodyName":"Preou Thoi QU-W d2-7 ABC 4 e", "SystemAddress":248579803291, "BodyID":42, "Signals":[ { "Type":"$SAA_SignalType_Biological;", "Type_Localised":"Biologisch", "Count":2 } ], "Genuses":[] }"#);
+        assert!(e.ingest(&j).is_empty());
     }
 
     #[test]
-    fn high_bio_threshold_zero_never_fires() {
-        use crate::journal_reader::BodySignal;
-        let mut cfg = AlertConfig::default();
-        cfg.high_bio_threshold = 0;
-        let mut e = AlertEngine::new(cfg);
+    fn bio_bodies_already_in_the_journal_at_start_are_not_said() {
+        let mut e = engine();
         let mut j = JournalData::new();
-        j.fss_signals.insert(1, vec![BodySignal {
-            signal_type: "$SAA_SignalType_Biological;".into(),
-            signal_type_localised: None,
-            count: 9,
-        }]);
-        e.ingest(&JournalData::new());
+        for l in PREOU_THOI {
+            j.process_line(l);
+        }
         assert!(e.ingest(&j).is_empty());
+        assert!(e.ingest(&j).is_empty());
+    }
+
+    #[test]
+    fn bio_alert_settings() {
+        let run = |cfg: AlertConfig| {
+            let mut e = AlertEngine::new(cfg);
+            let mut j = JournalData::new();
+            e.ingest(&j);
+            replay(&mut e, &mut j, &PREOU_THOI).into_iter().flatten().map(|a| a.kind).collect::<Vec<_>>()
+        };
+        use AlertKind::{BioSignals as Bio, HighBioSignals as High};
+        // Only the high ones.
+        assert_eq!(run(AlertConfig { bio_signals: false, ..AlertConfig::default() }), [High, High]);
+        // No "high" call-out: every body is a plain bio alert.
+        assert_eq!(run(AlertConfig { high_bio_signals: false, ..AlertConfig::default() }), [Bio, Bio, Bio]);
+        assert_eq!(run(AlertConfig { high_bio_threshold: 0, ..AlertConfig::default() }), [Bio, Bio, Bio]);
+        assert!(run(AlertConfig { bio_signals: false, high_bio_signals: false, ..AlertConfig::default() }).is_empty());
+        assert!(run(AlertConfig { enabled: false, ..AlertConfig::default() }).is_empty());
     }
 
     #[test]

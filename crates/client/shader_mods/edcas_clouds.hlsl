@@ -139,23 +139,48 @@ float noiseCellF(float3 i, float3 f)
 // drift goes onto the place in the cell, not onto x, as fbmMoving does in the dust (README-ELITE.md,
 // "Float precision"): x is tens to a thousand noise units, where a float holds the drift of a frame
 // (a millionth of a unit for a deck at 7 m/s) only to a few of its steps. With drift 0 it is noise(x).
-float noiseD(float3 x, float scale)
+// The grid itself stands turned against the coordinate (GRID_TURN), whose x is east, the way the clouds
+// are stretched (cloudCoord's squeeze): on the grid's own axis the stretched cells were rows of bars.
+static const float3x3 GRID_TURN = { 0.36, 0.48, -0.80, -0.80, 0.60, 0.00, 0.48, 0.64, 0.60 };
+float noiseV(float3 x, float3 d)
 {
+	x = mul(GRID_TURN, x);
+	d = mul(GRID_TURN, d);
 	float3 i = floor(x);
-	float3 f = (x - i) - drift * scale;
+	float3 f = (x - i) - d;
 	float3 whole = floor(f);
 	return noiseCellF(i + whole, f - whole);
+}
+
+float noiseD(float3 x, float scale)
+{
+	return noiseV(x, drift * scale);
+}
+
+// From one octave to the next: twice as fine, and turned (client 0.43.327). Value noise lies on a grid,
+// and with every octave on the same axes the grid showed: from orbit the clouds were square flecks in
+// rows (`ed_frame24060`, 2026-12-02). A fixed turn between octaves (an orthonormal matrix, no axis kept)
+// puts each octave's grid across the last one's. The drift turns with its octave (octaveDrift).
+static const float3x3 OCTAVE_TURN = { 0.00, 0.80, 0.60, -0.80, 0.36, -0.48, -0.60, -0.48, 0.64 };
+float3 octaveNext(float3 p)
+{
+	return mul(OCTAVE_TURN, p) * 2.03 + 17.1;
+}
+float3 octaveDrift(float3 d)
+{
+	return mul(OCTAVE_TURN, d) * 2.03;
 }
 
 // fbm of the drifting pattern, n octaves, the first at `scale` times the base coordinate.
 float fbmD(float3 p, const int n, float scale)
 {
 	float sum = 0, amp = 0.5, total = 0;
+	float3 d = drift * scale;
 	[unroll] for (int i = 0; i < n; i++) {
-		sum += amp * noiseD(p, scale);
+		sum += amp * noiseV(p, d);
 		total += amp;
-		p = p * 2.03 + 17.1;
-		scale *= 2.03;
+		p = octaveNext(p);
+		d = octaveDrift(d);
 		amp *= 0.5;
 	}
 	return sum / total;
@@ -173,14 +198,15 @@ float fbmFoot(float3 p, const int n, float scale, float foot, out float lost)
 {
 	float sum = 0, amp = 0.5, total = 0, cell = 1;
 	lost = 0;
+	float3 d = drift * scale;
 	[unroll] for (int i = 0; i < n; i++) {
 		float keep = 1 - smoothstep(0.25 * cell, 0.5 * cell, foot);
-		float v = keep > 0 ? noiseD(p, scale) : 0.5;
+		float v = keep > 0 ? noiseV(p, d) : 0.5;
 		sum += amp * lerp(0.5, v, keep);
 		lost += amp * amp * (1 - keep * keep);
 		total += amp;
-		p = p * 2.03 + 17.1;
-		scale *= 2.03;
+		p = octaveNext(p);
+		d = octaveDrift(d);
 		amp *= 0.5;
 		cell /= 2.03;
 	}
@@ -205,24 +231,56 @@ float fbm(float3 p, const int n)
 // steps can resolve are left out (see the thick mode's march). n0, n1 are the first two octaves'
 // noises, which the march's cheap skip has worked out already (`fbm(p, 2)`); an octave of weight 0
 // is not worked out at all (2026-11-10, PERFORMANCE.md C4: it was, and multiplied by 0).
-float fbmLod(float3 p, float octaves, float n0, float n1)
+// `foot` is a pixel's width in units of p (0 where the pixel resolves every octave): an octave gives its
+// mean where its cells are under one pixel and is whole from two pixels a cell on (a pattern needs two
+// samples a cell); n0 and n1 come filtered already (footKeep). fbmFoot's limits are twice as wide (two to
+// four pixels): with those the slab's clouds were a plain veil from where they are still five pixels
+// across (`ed_frame27243`, 2026-12-02).
+float footKeep(float foot, float cell)
 {
-	float sum = 0, amp = 0.5, total = 0, scale = 1;
+	return 1 - smoothstep(0.5 * cell, cell, foot);
+}
+
+float fbmLod(float3 p, float octaves, float n0, float n1, float foot)
+{
+	float sum = 0, amp = 0.5, total = 0, cell = 1;
+	float3 d = drift;
 	[unroll] for (int i = 0; i < 5; i++) {
 		float w = saturate(octaves - i);
 		float n = i == 0 ? n0 : n1;
 		if (i > 1) {
-			n = 0;
-			[branch] if (w > 0)
-				n = noiseD(p, scale);
+			float keep = footKeep(foot, cell);
+			n = 0.5;
+			[branch] if (w > 0 && keep > 0) {
+				n = noiseV(p, d);
+				if (keep < 1)
+					n = lerp(0.5, n, keep);
+			}
 		}
 		sum += amp * w * n;
 		total += amp * w;
-		p = p * 2.03 + 17.1;
-		scale *= 2.03;
+		p = octaveNext(p);
+		d = octaveDrift(d);
 		amp *= 0.5;
+		cell /= 2.03;
 	}
 	return sum / total;
+}
+
+// The spread the footprint takes out of fbmLod (fbmFoot's `lost`), in its units: the same for every
+// sample of a ray.
+float fbmLodLost(float octaves, float foot)
+{
+	float lost = 0, amp = 0.5, total = 0, cell = 1;
+	[unroll] for (int i = 0; i < 5; i++) {
+		float w = saturate(octaves - i);
+		float keep = footKeep(foot, cell);
+		lost += amp * amp * w * w * (1 - keep * keep);
+		total += amp * w;
+		amp *= 0.5;
+		cell /= 2.03;
+	}
+	return sqrt(lost) / total * NOISE_SD;
 }
 
 // How much sunlight still reaches a point with the sun at day (the sine of its height there),
@@ -440,10 +498,12 @@ float slabDensity(float3 at, float h, float threshold, const int octaves)
 	return smoothstep(threshold - 0.03, threshold + 0.12 + 0.3 * edges, f);
 }
 
-float slabDensityLod(float3 at, float h, float threshold, float octaves, float n0, float n1)
+// `widen`: the spread a pixel's footprint took out of the noise (the march's pixel filter), which the edge
+// widens by, as the high clouds' does (fbmFoot); 0 where the pixel resolves the clouds.
+float slabDensityLod(float3 at, float h, float threshold, float octaves, float n0, float n1, float foot, float widen)
 {
-	float f = fbmLod(at, octaves, n0, n1) - 0.25 * (1 - slabProfile(h));
-	return smoothstep(threshold - 0.03, threshold + 0.12 + 0.3 * edges, f);
+	float f = fbmLod(at, octaves, n0, n1, foot) - 0.25 * (1 - slabProfile(h));
+	return smoothstep(threshold - 0.03 - widen, threshold + 0.12 + 0.3 * edges + widen, f);
 }
 
 // The cheap density of the sun-shadow taps: two octaves at most, the second faded in by the
@@ -456,7 +516,7 @@ float slabDensityShadow(float3 at, float h, float threshold, float octaves)
 	float w = saturate(octaves - 1);
 	float second = 0;
 	[branch] if (w > 0)
-		second = noiseD(at * 2.03 + 17.1, 2.03);
+		second = noiseV(octaveNext(at), octaveDrift(drift));
 	float f = (0.5 * noiseD(at, 1) + 0.25 * w * second) / (0.5 + 0.25 * w) - 0.25 * (1 - slabProfile(h));
 	return smoothstep(threshold - 0.03, threshold + 0.12 + 0.3 * edges, f);
 }
@@ -611,6 +671,24 @@ float deckLift(Slab s, float3 up, float3 warp, float day, float foot, float thre
 	return DECK_LIFT * w - keep * max(threshold - 0.5, 0);
 }
 
+// Weather comes in regions: the cover is not the same all round a planet. Over `up` (the point's direction
+// from the planet's centre, in the planet's frame, so the regions turn with the ground) this is what the
+// cover's threshold moves by: up by REGION_CLEAR in the clear regions, down by REGION_CLOUDY in the cloudy
+// ones (two octaves of value noise, mean 0.5, through an even ramp). In the noise's spread (sd 0.11) a cover
+// of 14 % becomes 1.5 % here and 30 % there, and about the same over the whole planet: the threshold, not
+// the cover x503, has to move, since x503 times 0.15 to 1.85 only made 9 to 20 % of it (the first try,
+// the picture all but the same). A region is a third of the radius across and less (REGION_SCALE cells
+// along a radius). Before (the owner's ed_frame50337 from 1,530 km up, 2026-12-02) every cloud had the
+// same neighbours all round the planet: sprinkled grains, and along the limb an even chain of beads.
+#define REGION_SCALE 3.0
+#define REGION_CLEAR 0.12
+#define REGION_CLOUDY 0.06
+float cloudRegions(float3 up)
+{
+	float n = 0.6 * noiseV(up * REGION_SCALE + 31.7, 0) + 0.4 * noise(up * (2.1 * REGION_SCALE) + 7.3);
+	return lerp(REGION_CLEAR, -REGION_CLOUDY, smoothstep(0.3, 0.7, n));
+}
+
 // The noise threshold for the cover x503 (from the noise's spread, mean 0.5, sd 0.11 after the warp,
 // so that about x503 of the sky is cloud: before, coverage 0.25 (a sparse planet from EDCAS) left 1 %.
 // In an offline port of the slab (camera on the ground, z503 0.24, z505 0.3) x503 = 0.25 covered 23 %
@@ -621,18 +699,19 @@ float deckLift(Slab s, float3 up, float3 warp, float day, float foot, float thre
 // day side (day spread evenly over 0..1 by area) is 1, and the terminator's 1.43 on the night side,
 // all scaled by w501 (s.localTime; the main gas's high clouds get 1.5 from EDCAS: they belong to dawn,
 // dusk and night). On a slow or locked body this alone puts the clouds at the terminator (§2.7).
-float slabThreshold(Slab s, float day)
+// `regions` is cloudRegions at the point.
+float slabThreshold(Slab s, float day, float regions)
 {
 	float local = 1 + s.localTime * ((1.5 - 0.9 * saturate(day)) / 1.05 - 1);
-	return 0.5 + 0.3 * (0.5 - s.coverage * max(local, 0));
+	return 0.5 + 0.3 * (0.5 - s.coverage * max(local, 0)) + regions;
 }
 
 // The same with a share of cover added where the waves lift the noise (waveLift / 0.3): written so that
 // with none the threshold is the one above to the bit, as the compiler folds it.
-float slabThresholdWaved(Slab s, float day, float cover)
+float slabThresholdWaved(Slab s, float day, float cover, float regions)
 {
 	float local = 1 + s.localTime * ((1.5 - 0.9 * saturate(day)) / 1.05 - 1);
-	return 0.5 + 0.3 * (0.5 - (s.coverage * max(local, 0) + cover));
+	return 0.5 + 0.3 * (0.5 - (s.coverage * max(local, 0) + cover)) + regions;
 }
 
 
@@ -674,7 +753,7 @@ float virgaDensity(Slab s, float3 p, float below, float length_, float3 sun, out
 	// The head's cloud: three octaves over the threshold, a linear ramp of 0.25 from 0.1 over it, where
 	// the slab's erosion leaves cloud (slabDensity's own ramp here changed the compiled march's rounding
 	// with no tails).
-	float threshold = slabThreshold(s, dot(up, sun));
+	float threshold = slabThreshold(s, dot(up, sun), cloudRegions(up));
 	float3 at = atPlain + slabWarp(atPlain, up);
 	head = 0;
 	// Most tail samples lie under clear sky: the base octave alone tells, exactly, where the three
@@ -682,7 +761,7 @@ float virgaDensity(Slab s, float3 p, float below, float length_, float3 sun, out
 	float n0 = noiseD(at, 1);
 	if (n0 < 1.75 * (threshold + 0.1) - 0.75)
 		return 0;
-	head = saturate(((0.5 * n0 + 0.25 * noiseD(at * 2.03 + 17.1, 2.03) + 0.125 * noiseD(at * 4.1209 + 51.813, 4.1209)) / 0.875 - threshold - 0.1) * 4);
+	head = saturate(((0.5 * n0 + 0.25 * noiseV(octaveNext(at), octaveDrift(drift)) + 0.125 * noiseV(octaveNext(octaveNext(at)), octaveDrift(octaveDrift(drift)))) / 0.875 - threshold - 0.1) * 4);
 	if (head <= 0)
 		return 0;
 	// Fibres: a finer noise of the head's spot, the same all the way down the fall line, so the tail
@@ -741,6 +820,15 @@ float smoothSpread(Slab s, float day)
 	return s.coverage * max(local, 0) * SMOOTH_COVER * s.smooth;
 }
 
+// No cloud stands higher over the ground than this: where Elite still draws air. Elite's air thins by e
+// every 7.9 km on every body (ELITE_AIR_M below), so on a body of light gravity, whose own scale height
+// is several times that, heights in its own scale heights put the clouds in what the picture shows as
+// empty space: on Hegoea TO-E c26-2 10 c (24.4 km by the journal, 8.0 to 8.2 km in Elite's table,
+// renderdoc/airprobe.py of ed_frame48864) the main gas's clouds, 5 scale heights up and held under the
+// shell's top, lay 65 to 71 km over the ground, over a haze that ends some 35 km up (the owner,
+// 2026-12-02: "the clouds still appear way too high for the atmosphere"). Four of Elite's scale
+// heights: the air is 1.8 % of the ground's there and its haze along the limb still shows.
+#define CLOUD_TOP_M (4 * 7900.0)
 Slab loadSlab()
 {
 	float4 params = IniParams.Load(int2(503, 0));
@@ -780,10 +868,11 @@ Slab loadSlab()
 	if (params1.x > 0 && radiusM > 0) {
 		float perM = 1 / (cb1[31].w * 1000);
 		float groundN = radiusM * perM;
-		float roomN = max(0.98 - groundN, 1e-4);
+		float topN = min(0.98, groundN + CLOUD_TOP_M * perM);
+		float roomN = max(topN - groundN, 1e-4);
 		float bottomN = groundN + params1.x * perM;
 		float thickN = min(min(max(params1.y, 0) * perM, 0.9 * roomN), (2.0 / 3.0) * max(bottomN - s.rPlanet, 0));
-		bottomN = min(bottomN, 0.98 - thickN);
+		bottomN = min(bottomN, topN - thickN);
 		s.bottom = bottomN;
 		s.top = bottomN + thickN;
 		s.thickN = s.top > s.bottom ? thickN : 0;
@@ -841,7 +930,7 @@ float slabAt(float3 p, out float sigma)
 	sigma = -log(1 - min(opacity, 0.999)) / slab.span;
 	float3 atPlain = cloudCoord(p, slab.k, slab.shellN, slab.squeeze, 0);
 	float3 warp = slabWarp(atPlain, p / r);
-	float threshold = slabThreshold(slab, dot(p / r, -cb1[4].xyz));
+	float threshold = slabThreshold(slab, dot(p / r, -cb1[4].xyz), cloudRegions(p / r));
 	if (slab.wave > 0)
 		threshold -= waveLift(slab.wave, p.x / r * slab.shellN * slab.k, slab.driftU, warp.x * 0.375, 0, threshold, WAVE_KEEP_SLAB);
 	if (slab.cells > 0 || slab.rows > 0)
@@ -915,7 +1004,7 @@ float slabShadow(float3 p, float3 sun)
 		float3 atPlain = cloudCoord(ps, slab.k, slab.shellN, slab.squeeze, 0);
 		float3 warp = slabWarp(atPlain, up);
 		float day = dot(up, sun);
-		float threshold = slabThreshold(slab, day);
+		float threshold = slabThreshold(slab, day, cloudRegions(up));
 		if (slab.wave > 0)
 			threshold -= waveLift(slab.wave, ps.x / r * slab.shellN * slab.k, slab.driftU, warp.x * 0.375, 0, threshold, WAVE_KEEP_SLAB);
 		if (slab.cells > 0 || slab.rows > 0)
@@ -1108,8 +1197,14 @@ void CLOUDS_MAIN(float3 v0, float3 v1, float3 v2, float3 v3, Ray ray, out float4
 		// can lie well below that radius, and cutting the rays at its horizon drew a hard line
 		// across the sky, cloud above and none below, about 2 degrees under the horizon at 4.6 km
 		// (2026-10-26). The horizon fade below hides the clouds further down.
-		// Terrain hides what is behind it; a grazing ray stays bounded at 10 slab thicknesses.
-		t1 = min(min(t1, groundN >= 0 ? groundN : 1e30), t0 + 10 * thickN);
+		// Terrain hides what is behind it. The ray goes through all of the slab (client 0.43.326): until
+		// 0.43.323 it ended ten slab thicknesses after it began, and 0.43.324 lifted that only from far
+		// above (three atmosphere depths from the slab). A ray that meets the slab at a flat angle spends
+		// those ten thicknesses in the slab's top, which holds no cloud (`tops`), so from near above the
+		// clouds went out one by one as the ship came down: 69 km over the slab they stood all round, 30 s
+		// later only the far ones were left (`ed_frame46704`, `ed_frame48864`, 2026-12-02). What the long
+		// path cannot sample is filtered instead (`stepFoot` below).
+		t1 = min(t1, groundN >= 0 ? groundN : 1e30);
 		if (t1 <= t0)
 			DISCARD;
 
@@ -1126,6 +1221,19 @@ void CLOUDS_MAIN(float3 v0, float3 v1, float3 v2, float3 v3, Ray ray, out float4
 		float cameraR = sqrt(cc);
 		float elevation5 = dot(dir, p0 / cameraR);
 		float fade5 = 1;
+		// Both fades stand for the haze of the air the ray crosses on its way to the slab, so they count by
+		// the air that is there (client 0.43.326): its density at the ray's lowest point (from below) or at
+		// the slab's top (from above), as a share of the ground's, exp(-h / H) with the scale height y502.
+		// Without that share a layer five scale heights up (122 km over Hegoea TO-E c26-2 10 c) went out as
+		// the ship came down through it: from under it every cloud lower than 3 degrees under the level was
+		// faded away, while from 90 km up the layer is in view down to 21 degrees under it, through air of
+		// a twentieth of the ground's density (`ed_frame46704` above the layer, `ed_frame48864` under it,
+		// 2026-12-02). On the ground the share is 1 and the fade as it was.
+		float scaleM = IniParams.Load(int2(502, 0)).y;
+		float perM5 = cb1[31].w * 1000;
+		float lowest = cb >= 0 ? cameraR : sqrt(max(cc - cb * cb, 0));
+		float airLow = scaleM > 0 ? exp(-max(max(lowest, slab.groundN) - slab.groundN, 0) * perM5 / scaleM) : 1;
+		float airTop = scaleM > 0 ? exp(-max(slabTop - slab.groundN, 0) * perM5 / scaleM) : 1;
 		if (cameraR < bottom) {
 			// From below, by the ray's elevation, but only where the way up to the slab's base is long,
 			// as from above (client 0.43.226). By the elevation alone the clouds over the horizon came
@@ -1134,7 +1242,7 @@ void CLOUDS_MAIN(float3 v0, float3 v1, float3 v2, float3 v3, Ray ray, out float4
 			// to 2 m over the camera and to 2 m under it: up to 41 of 255 on 7.4 % of the picture, the
 			// band over the horizon). Near the base every ray reaches it within a few kilometres.
 			float far = smoothstep(1, 3, t0 / max(1 - rPlanet, 1e-6));
-			fade5 = lerp(1, smoothstep(-0.05, 0.15, elevation5), far);
+			fade5 = lerp(1, smoothstep(-0.05, 0.15, elevation5), far * airLow);
 		} else if (cameraR > slabTop) {
 			// Only where that stretch is long: by the way to the slab's top in atmosphere depths
 			// (cb1[31]'s shell, 102 to 125 km on the bodies measured), none within one, in full from
@@ -1146,7 +1254,7 @@ void CLOUDS_MAIN(float3 v0, float3 v1, float3 v2, float3 v3, Ray ray, out float4
 			// higher the bank is back, and so it is with this fade off). The one and three are not
 			// measured: Elite's own haze, which this stands for, is not known here.
 			float far = smoothstep(1, 3, t0 / max(1 - rPlanet, 1e-6));
-			fade5 = lerp(1, smoothstep(0.02, 0.2, -dot(dir, normalize(p0 + dir * t0))), far);
+			fade5 = lerp(1, smoothstep(0.02, 0.2, -dot(dir, normalize(p0 + dir * t0))), far * airTop);
 		}
 		if (fade5 <= 0)
 			DISCARD;
@@ -1182,7 +1290,9 @@ void CLOUDS_MAIN(float3 v0, float3 v1, float3 v2, float3 v3, Ray ray, out float4
 		// planet's size, and the fixed count skipped over them at 300 %; a tester saw grain painted
 		// on the screen, growing with the setting (2026-11-08). Capped for the frame rate.
 		float L = t1 - t0;
-		int steps = clamp(int(ceil(L * k * 2)), MARCH_STEPS, MAX_STEPS);
+		// A path longer than the ten thicknesses (from far above only) keeps their step length as far as
+		// MAX_STEPS allows.
+		int steps = clamp(int(ceil(max(L * k * 2, MARCH_STEPS * L / max(10 * thickN, 1e-9)))), MARCH_STEPS, MAX_STEPS);
 		// Inside the slab (the fog-type clouds reach the ground at a high Thickness setting) the
 		// nearest cloud is at the camera: the samples start short and lengthen (t grows as u^1.6),
 		// so the first metres are not one coarse step with a pixel's worth of jitter in it.
@@ -1191,6 +1301,19 @@ void CLOUDS_MAIN(float3 v0, float3 v1, float3 v2, float3 v3, Ray ray, out float4
 		// slid over it and the clouds flickered in moving waves (2026-10-26). So the octaves that
 		// fine fade out, by the step length in noise units (the octaves halve in size).
 		float lod = clamp(1 + log2(1 / max(2 * L / min(steps, 32) * k, 1e-6)), 1, 5);
+		// Nor can detail finer than a pixel across the ray (client 0.43.325): from far off a pixel is wider
+		// than a cloud (13 km a pixel of this half-size picture against octaves of 45 to 2.7 km, the body
+		// 380 pixels across: `ed_frame27243`, 2026-12-02), each pixel read one spot of the noise, and the
+		// clouds came out as blocks that changed with every move of the ship. So an octave whose cells are
+		// under a pixel or two (at the ray's middle in the slab; footKeep) gives its mean and the edge widens by the
+		// spread that takes away, as fbmFoot does for the high clouds: the cover's mean stays, and far
+		// off the clouds end as a veil. (Dropping those octaves, as the steps' `lod` does, made the
+		// clouds few, large and square: the first octaves alone, spread wider over the threshold.)
+		// The step counts as the pixel does, at half its length (the samples are jittered over it): a path
+		// too long for MAX_STEPS turns the octaves it cannot sample into their mean, not into grain.
+		float pixFoot = max((t0 + 0.5 * L) * pixelAngle, 0.5 * L / steps) * k;
+		float keep0 = footKeep(pixFoot, 1), keep1 = footKeep(pixFoot, 1 / 2.03);
+		float widen = 2 * fbmLodLost(lod, pixFoot);
 		// The waves' footprint along this ray (noise units): the step, or the pixel at the ray's far end
 		// in the slab, whichever is wider (one value per ray: worked out per sample, the extra arithmetic
 		// in the loop changed the compiled march's rounding with the waves off).
@@ -1232,29 +1355,34 @@ void CLOUDS_MAIN(float3 v0, float3 v1, float3 v2, float3 v3, Ray ray, out float4
 			float3 at = atPlain + warp;
 			// The sun's height at this sample: the cover follows the local time (slabThreshold).
 			float day = dot(p / r, sun);
+			float regions = cloudRegions(p / r);
 			// The waves, filtered to the step along the ray and to the pixel.
 			float waveCover = 0;
 			if (slab.wave > 0)
-				waveCover = waveLift(slab.wave, p.x / r * shellN * k, slab.driftU, warp.x * 0.375, waveFoot, slabThreshold(slab, day), WAVE_KEEP_SLAB) / 0.3;
+				waveCover = waveLift(slab.wave, p.x / r * shellN * k, slab.driftU, warp.x * 0.375, waveFoot, slabThreshold(slab, day, regions), WAVE_KEEP_SLAB) / 0.3;
 			// The deck's cells by night and rows by day. The cheap skip below takes the threshold without
 			// them: they shape the cloud the skip lets through and never wake empty space (with them in
 			// it, the rows let 0.5 ms more samples through on ed_frame511315).
-			float skipThreshold = slabThresholdWaved(slab, day, waveCover);
+			float skipThreshold = slabThresholdWaved(slab, day, waveCover, regions);
 			if (slab.cells > 0 || slab.rows > 0)
-				waveCover += deckLift(slab, p / r, warp, day, waveFoot, slabThreshold(slab, day)) / 0.3;
+				waveCover += deckLift(slab, p / r, warp, day, waveFoot, slabThreshold(slab, day, regions)) / 0.3;
 			// The smooth veil's spread, after the skip too (its 0.06 or so lies inside the skip's margin
 			// of 0.13; before it, doubling the cover cost 0.6 ms on ed_frame511315).
 			if (slab.smooth > 0)
 				waveCover += smoothSpread(slab, day);
-			float threshold = slabThresholdWaved(slab, day, waveCover);
+			float threshold = slabThresholdWaved(slab, day, waveCover, regions);
 
 			// Cheap skip: two octaves are far below the threshold's start, so five would be too.
 			// Those two (fbm's first two noises, as `fbm(at, 2)` sums them) go on into the density.
 			float lowCut = -0.25 * (1 - slabProfile(h));
-			float n0 = noiseD(at, 1), n1 = noiseD(at * 2.03 + 17.1, 2.03);
-			if ((0.5 * n0 + 0.25 * n1) / 0.75 + lowCut < skipThreshold - 0.03 - 0.1)
+			float n0 = noiseD(at, 1), n1 = noiseV(octaveNext(at), octaveDrift(drift));
+			if (keep1 < 1) {
+				n0 = lerp(0.5, n0, keep0);
+				n1 = lerp(0.5, n1, keep1);
+			}
+			if ((0.5 * n0 + 0.25 * n1) / 0.75 + lowCut < skipThreshold - 0.03 - 0.1 - widen)
 				continue;
-			float base = slabDensityLod(at, h, threshold, lod, n0, n1);
+			float base = slabDensityLod(at, h, threshold, lod, n0, n1, pixFoot, widen);
 			if (base <= 0)
 				continue;
 			float erosionWeight = saturate(lod - 3);
@@ -1422,9 +1550,9 @@ void CLOUDS_MAIN(float3 v0, float3 v1, float3 v2, float3 v3, Ray ray, out float4
 	at += warp * 1.6;
 
 	float f = fbmD(at, 5, 1);
-	float threshold = slabThreshold(slab, dot(up, -cb1[4].xyz));
+	float threshold = slabThreshold(slab, dot(up, -cb1[4].xyz), cloudRegions(up));
 	if (slab.smooth > 0)
-		threshold = slabThresholdWaved(slab, dot(up, -cb1[4].xyz), smoothSpread(slab, dot(up, -cb1[4].xyz)));
+		threshold = slabThresholdWaved(slab, dot(up, -cb1[4].xyz), smoothSpread(slab, dot(up, -cb1[4].xyz)), cloudRegions(up));
 	if (slab.wave > 0)
 		threshold -= waveLift(slab.wave, up.x * slab.shellN * slab.k, slab.driftU, warp.x * 1.6 * 0.375,
 		                      t / top * pixelAngle * slab.k / max(abs(dot(dir, up)), 0.05), threshold, WAVE_KEEP_SHELL);
@@ -1512,7 +1640,7 @@ float4 highClouds(float3 v0, float3 v1, Ray ray, out bool inFront)
 	float groundN = ray.ground;
 	float mPerUnit = cb1[31].w * 1000;
 	float rPlanet = cb1[31].z / cb1[31].w;
-	float shellN = min(radiusM / mPerUnit + max(p21.y, 0) / mPerUnit, 0.98);
+	float shellN = min(radiusM / mPerUnit + min(max(p21.y, 0), CLOUD_TOP_M) / mPerUnit, 0.98);
 	float3 cam = cb1[3].xyz;
 	float b = dot(cam, dir);
 	float c = dot(cam, cam) - shellN * shellN;
@@ -1546,7 +1674,7 @@ float4 highClouds(float3 v0, float3 v1, Ray ray, out bool inFront)
 	float3 sun = -cb1[4].xyz;
 	float day = dot(up, sun);
 	float local = 1 + 1.5 * ((1.5 - 0.9 * saturate(day)) / 1.05 - 1);
-	float threshold = 0.5 + 0.3 * (0.5 - p21.x * max(local, 0));
+	float threshold = 0.5 + 0.3 * (0.5 - p21.x * max(local, 0)) + cloudRegions(up);
 	// The pixel's footprint on the shell (noise units), for the waves and the noise.
 	float foot = t * pixelAngle * k / max(abs(dot(dir, up)), 0.05);
 	// Their waves (y529), as the main layer's.

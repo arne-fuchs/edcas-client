@@ -1,0 +1,389 @@
+// EDCAS's temporal anti-aliasing (client 0.43.344, beta, off by default; README.md "Temporal anti-aliasing"): the filter.
+// Taken over from the anti-aliasing trial's edcas_aa_trial.hlsl (ed-captures/aa-trial/addon23, addon24 since 0.43.345); the notes below
+// name the trial step each part came with. Needs EDCAS's 3DMigoto build of 2026-12-07 or later (the camera's
+// shift, rows 690 to 699); edcas.ini runs it only while the client's switch ($taa) is on.
+// 0.43.349: in the near zone the filter takes the marking pass's block decision (Move.y 66: rides with the camera,
+// compare unmoved; 64: moved) instead of its per-pixel guess, when the camera turned more than half a pixel (trial 36).
+// 0.43.351: while the camera moves, the weak marks no longer switch off the widening of the hold by the frame
+// before; in every camera turn they had, and thin lines crawled with this frame's shift (trial 38, addon38).
+// 0.43.352: at rest, the test whether the 3 x 3 changed counts what the kept range held over the last eight frames
+// as unchanged; a dot or an edge thinner than a pixel no longer drops the kept value at every shift (trial 43).
+// 0.43.353: the kept picture's share stays at 0.95 while the camera moves (it fell to 0.85 with the move), trial 44a.
+// Trial (2026-12-02): a temporal filter over the finished frame. The scene is drawn from a camera shifted by
+// a part of a pixel, another one each frame (the trial dll, x690); this keeps a running mean of the frames,
+// so an edge's pixels end up with the share of the edge that covers them. The kept picture is read where the
+// pixel's place was in the frame before (z690 on: the camera's turn between the two frames, IniParams rows
+// 692 to 694 from the trial dll; right for what is far off or moves with the world) and held to what the
+// 3 x 3 pixels round the place show now, so that what the look back gets wrong leaves no trail.
+Texture2D<float4> Now : register(t110);
+Texture2D<float4> History : register(t111);
+// The scene's depth, put there by the trial dll (reversed: the near plane's z over the distance along the view).
+Texture2D<float4> Depth : register(t112);
+// Trial 12: the frame before as it was drawn (shifted otherwise than this one), for the hold's range.
+Texture2D<float4> Prev : register(t113);
+// Trial 13: the hold's range as the frames before left it (pressed values), low and high end.
+Texture2D<float4> RunLo : register(t114);
+Texture2D<float4> RunHi : register(t115);
+// Trial 13: the scene's depth of the frame before.
+Texture2D<float4> DepthWas : register(t116);
+// Trial 17: how each block of 8 x 8 pixels moved on its own (edcas_aa_trial_move.hlsl), in its middle pixel.
+Texture2D<float4> Move : register(t117);
+Texture1D<float4> IniParams : register(t120);
+
+// Trial 10: the filter works on the scene's HDR picture, before the HUD. A mean of raw HDR values lets one very
+// bright sample outweigh all others (an edge against a lamp would stay stepped), so the mean and the hold are
+// taken on values pressed into 0..1 and the result is pressed back.
+float3 press(float3 c) { c = max(c, 0); return c / (1 + max(c.r, max(c.g, c.b))); }
+float3 unpress(float3 c) { return c / max(1 - max(c.r, max(c.g, c.b)), 1e-4); }
+
+// The kept picture at a place between pixels, by a Catmull-Rom curve through the 4 x 4 pixels round it. With
+// the straight mix of the 2 x 2 nearest, every frame of a turn softened the kept picture a little more, and
+// what moved across the screen blurred (the test game's free camera rolling, the owner's fleet carrier while
+// rolling, 2026-12-03); the curve keeps what the straight mix loses.
+float4 keptLoad(int2 i, int2 size)
+{
+	float4 k = History.Load(int3(clamp(i, 0, size - 1), 0));
+	return float4(press(k.rgb), k.a);
+}
+
+float4 keptAt(float2 px, int2 size)
+{
+	float2 f = px - 0.5;
+	int2 i = int2(floor(f));
+	float2 t = f - i;
+	float2 w0 = t * (-0.5 + t * (1 - 0.5 * t));
+	float2 w1 = 1 + t * t * (-2.5 + 1.5 * t);
+	float2 w2 = t * (0.5 + t * (2 - 1.5 * t));
+	float2 w3 = t * t * (-0.5 + 0.5 * t);
+	float wx[4] = { w0.x, w1.x, w2.x, w3.x }, wy[4] = { w0.y, w1.y, w2.y, w3.y };
+	float4 sum = 0;
+	for (int y = 0; y < 4; y++)
+		for (int x = 0; x < 4; x++)
+			sum += wx[x] * wy[y] * keptLoad(i + int2(x - 1, y - 1), size);
+	return float4(saturate(sum.rgb), sum.a);
+}
+
+// The new frame at a place between pixels.
+float3 nowAt(float2 px, int2 size)
+{
+	float2 f = px - 0.5;
+	int2 i = int2(floor(f));
+	float2 t = f - i;
+	int2 a = clamp(i, 0, size - 1), b = clamp(i + 1, 0, size - 1);
+	return lerp(lerp(press(Now.Load(int3(a.x, a.y, 0)).rgb), press(Now.Load(int3(b.x, a.y, 0)).rgb), t.x),
+	            lerp(press(Now.Load(int3(a.x, b.y, 0)).rgb), press(Now.Load(int3(b.x, b.y, 0)).rgb), t.x), t.y);
+}
+
+void main(float4 at : SV_Position, out float4 o0 : SV_Target0, out float4 o1 : SV_Target1, out float4 o2 : SV_Target2)
+{
+	uint w, h;
+	Now.GetDimensions(w, h);
+	float2 size = float2(w, h);
+	// Trial 11: the picture's outer three pixels take the fourth's result. A shifted frame leaves its last
+	// row or column of pixels undrawn (black in the scene's picture, both of the owner's captures of
+	// 2026-12-04: the bottom row at a shift upwards, the right column at one to the left), and the mean of
+	// that was a dark line that flickered (the owner: the lowest line of pixels in the pause menu).
+	float4 pos = float4(clamp(at.xy, 3.5, size - 3.5), at.zw);
+	int3 p = int3(pos.xy, 0);
+	// The new frame is read where it would lie without this frame's shift (row 691 from the trial dll: the
+	// shift in the scene's pixels and the scene's size): a line one pixel thin then stays in its pixel from
+	// frame to frame, and the kept picture of it is not thrown out by the hold below. The shift is under a
+	// pixel, so the place read lies inside the 3 x 3 the hold is taken from.
+	float4 moved = IniParams.Load(int2(691, 0));
+	float2 shift = moved.z > 0 ? moved.xy * size / moved.zw : 0;
+	float3 now = nowAt(pos.xy + shift, int2(w, h));
+	float3 lo = now, hi = now;
+	float3 near9[9];
+	for (int y = -1; y <= 1; y++) {
+		for (int x = -1; x <= 1; x++) {
+			float3 c = press(Now.Load(p + int3(x, y, 0)).rgb);
+			near9[(y + 1) * 3 + x + 1] = c;
+			lo = min(lo, c);
+			hi = max(hi, c);
+		}
+	}
+	o1 = float4(lo, 1);
+	o2 = float4(hi, 1);
+	float4 sw = IniParams.Load(int2(690, 0));
+	float4 r0 = IniParams.Load(int2(692, 0)), r1 = IniParams.Load(int2(693, 0)), r2 = IniParams.Load(int2(694, 0));
+	float2 before = pos.xy;
+	bool inside = true;
+	float2 uv = pos.xy / size;
+	// y690 6 (test): clip space's y taken as running down the screen.
+	float ys = sw.y > 5.5 && sw.y < 6.5 ? -1 : 1;
+	float3 ndc = float3(uv.x * 2 - 1, ys * (1 - uv.y * 2), 1);
+	// z690 2: with the pixel's depth, the camera's way as well as its turn (rows 695 to 698). What is nearer
+	// than w690 metres counts as the ship round the camera, which stays where it is in the picture.
+	uint dw, dh;
+	Depth.GetDimensions(dw, dh);
+	float z = dw > 0 ? Depth.Load(int3(uv * float2(dw, dh), 0)).r : 0;
+	float metres = z > 0 ? IniParams.Load(int2(699, 0)).x / z : 1e9;
+	if (sw.y > 1.5 && sw.y < 3.5) {
+		// y690 2: the distance as a picture, white at 100 m, for checking that the depth arrives.
+		o0 = float4(saturate(metres / 100).xxx * 4, 1);
+		return;
+	}
+	// Where the pixel was if it belongs to the world: by the camera's turn (and way, with the depth).
+	bool looked = false;
+	if (sw.z > 1.5 && IniParams.Load(int2(694, 0)).w > 0.5 && dw > 0) {
+		float4 c = float4(ndc.xy, z, 1);
+		float4 was = float4(dot(IniParams.Load(int2(695, 0)), c), dot(IniParams.Load(int2(696, 0)), c),
+		                    dot(IniParams.Load(int2(697, 0)), c), dot(IniParams.Load(int2(698, 0)), c));
+		float2 uvWas = float2(was.x / was.w * 0.5 + 0.5, 0.5 - ys * was.y / was.w * 0.5);
+		inside = was.w > 0 && all(uvWas >= 0) && all(uvWas <= 1);
+		before = uvWas * size;
+		looked = true;
+	} else if (sw.z > 0.5 && r0.w > 0.5) {
+		float3 was = float3(dot(r0.xyz, ndc), dot(r1.xyz, ndc), dot(r2.xyz, ndc));
+		float2 uvWas = float2(was.x / was.z * 0.5 + 0.5, 0.5 - ys * was.y / was.z * 0.5);
+		inside = was.z > 0 && all(uvWas >= 0) && all(uvWas <= 1);
+		before = uvWas * size;
+		looked = true;
+	}
+	// 2026-12-07 (client 0.43.345): the marking pass found that this block fits the frame before unmoved better than
+	// moved by the camera's turn (y 65): the scene rides with the camera, as a rotating station's inside does seen
+	// from its pad (the owner at Legions Point: the whole picture shook). The kept picture is read unmoved there.
+	if (looked && !(metres < sw.w)) {
+		uint fw, fh;
+		Move.GetDimensions(fw, fh);
+		if (fw == w && fh == h) {
+			int2 fb = clamp((p.xy & ~7) + 4, int2(4, 4), int2(w, h) - 4);
+			if (Move.Load(int3(fb, 0)).y > 64.5) {
+				before = pos.xy;
+				inside = true;
+			}
+		}
+	}
+	if (sw.y > 3.5 && sw.y < 4.5) {
+		// y690 4: how far the look back reaches, red and green a pixel each way at 1/8, blue where it leaves the picture.
+		o0 = float4(abs(before - pos.xy) / 8, inside ? 0 : 1, 1);
+		return;
+	}
+	// Trial 17: what moved on its own (a door's leaf sliding in its plane). The pixel's block and the four next
+	// to it each name a way (a leaf's edge runs through blocks); the pixel takes the one at which its own
+	// 3 x 3 fits the frame before clearly better than without, and is looked back to from there.
+	uint mw, mh;
+	Move.GetDimensions(mw, mh);
+	float2 own = 0;
+	// trial 21: a block that does not fit the frame before, or one next to it: the hold is not widened there
+	bool rough = false;
+	if (inside && mw == w && mh == h && !(looked && metres < sw.w)) {
+		int2 bc = (p.xy & ~7) + 4;
+		bool some = false;
+		bool weak = Move.Load(int3(clamp(bc, int2(4, 4), int2(w, h) - 4), 0)).z > 0.25;
+		for (int my = -2; my <= 2; my++) {
+			for (int mx = -2; mx <= 2; mx++) {
+				float mz = Move.Load(int3(clamp(bc + int2(mx, my) * 8, int2(4, 4), int2(w, h) - 4), 0)).z;
+				bool nextTo = max(abs(mx), abs(my)) < 2;
+				some = some || (mz > 0.75 && (weak || nextTo));
+				rough = rough || (mz > 0.25 && nextTo);
+			}
+		}
+		// trial 19: no looking back along the way (block ways tore the leaf); what moves shows the frame as it is
+		if (some) {
+			own = 8;
+			inside = false;
+		}
+	}
+	if (sw.y > 6.5 && sw.y < 7.5) {
+		// y690 7: the way found, red to the right and green down (a pixel 1/16), blue the other way.
+		o0 = float4(max(own.x, 0) / 16, max(own.y, 0) / 16, max(-own.x, -own.y) / 16, 1);
+		return;
+	}
+	float4 kept = keptAt(before, int2(w, h));
+	// The ship round the camera (nearer than w690 metres) is in one of two states, and nothing here says
+	// which: the pilot's head turns in a ship that holds still to the world (the cockpit crosses the screen as
+	// the world does), or the ship turns and the head holds still in it (the cockpit stays in its pixels). So
+	// both places are read, and the one whose kept colour fits what the pixel's surroundings show now is
+	// taken. (Trial 10 took the second state always: deco and panels smeared when the owner looked around,
+	// 2026-12-03.) When both turn at once neither fits, and the hold to the surroundings is all there is.
+	// Trial 36: the marking pass decided for the block whether the near zone rides with the camera (y 66) or moved
+	// by its turn (y 64), from the kept picture; the per-pixel guess below only where it could not (no kept picture
+	// yet, or no camera move: y 64 with nothing to choose).
+	int near36 = 0;
+	if (looked && metres < sw.w) {
+		uint gw, gh;
+		Move.GetDimensions(gw, gh);
+		if (gw == w && gh == h && any(abs(before - pos.xy) > 0.5)) {
+			float g = Move.Load(int3(clamp((p.xy & ~7) + 4, int2(4, 4), int2(w, h) - 4), 0)).y;
+			near36 = g > 65.5 ? 2 : 1;
+		}
+	}
+	if (near36 == 2) {
+		kept = keptAt(pos.xy, int2(w, h));
+		before = pos.xy;
+		inside = true;
+	} else if (near36 == 0 && looked && metres < sw.w) {
+		float4 stay = keptAt(pos.xy, int2(w, h));
+		float3 offA = kept.rgb - clamp(kept.rgb, lo, hi), offB = stay.rgb - clamp(stay.rgb, lo, hi);
+		float errA = (inside && kept.a > 0.5 ? dot(abs(offA), 1) + 0.25 * dot(abs(kept.rgb - now), 1) : 1e9);
+		float errB = (stay.a > 0.5 ? dot(abs(offB), 1) + 0.25 * dot(abs(stay.rgb - now), 1) : 1e9);
+		if (errB <= errA) {
+			kept = stay;
+			before = pos.xy;
+			inside = true;
+		}
+	}
+	// The kept picture's alpha is 1 once one was written; before that there is none.
+	// A twentieth of each new frame: at a tenth a still picture's edges still trembled, each frame's own
+	// stair steps showing through by that tenth (the free camera in the test game, 2026-12-02: 1.7 % of the
+	// pixels over 10 of 255 from frame to frame, 0.15 % without the filter).
+	// Trial 13: a pixel whose depth is not within the depths the frame before had round the place looked back
+	// to shows something else now: a door slid away from in front of it, or into it. Elite hands out no
+	// picture of how things move, so the kept picture of such a pixel is of the wrong thing; where its colour
+	// lay inside the hold's range (a grey door before a grey wall) it stayed and faded slowly: the owner's
+	// carrier and lift doors smeared while they opened and closed (2026-12-04). Such a pixel starts anew.
+	// The 3 x 3 takes up what the two frames' different shifts do to the depth at an edge; a tenth either
+	// way what a step of the camera does.
+	uint zw, zh;
+	DepthWas.GetDimensions(zw, zh);
+	// Trial 15: whether the pixel itself shows the same depth as the frame before (see the range below).
+	bool same = true;
+	if (inside && zw == dw && zh == dh && dw > 0) {
+		int2 zq = clamp(int2(before / size * float2(dw, dh)), 1, int2(dw, dh) - 2);
+		float zc = DepthWas.Load(int3(zq, 0)).r;
+		same = z >= zc * 0.9 && z <= zc * 1.1;
+		float zlo = 1e9, zhi = 0;
+		for (int y3 = -1; y3 <= 1; y3++) {
+			for (int x3 = -1; x3 <= 1; x3++) {
+				float zz = DepthWas.Load(int3(zq + int2(x3, y3), 0)).r;
+				zlo = min(zlo, zz);
+				zhi = max(zhi, zz);
+			}
+		}
+		if (z < zlo * 0.9 || z > zhi * 1.1)
+			inside = false;
+		// Trial 14: and the other way round: every depth the frame before had round the place must still be
+		// there in this frame's 5 x 5. A door's edge leaves each frame a strip one pixel wide next to where
+		// the edge was: its own depth now (the corridor behind) was also among the old 3 x 3 there, so the
+		// test above let it through, its kept colour (the edge) lay inside the hold's range, and every
+		// frame's strip stayed as a line: a comb of lines behind an opening door, worse than before (the
+		// owner, trial 13). The door's depth is gone from round such a pixel now; an edge that stands still
+		// has both its depths in both frames and stays kept.
+		int2 nq = clamp(int2(uv * float2(dw, dh)), 2, int2(dw, dh) - 3);
+		float nlo = 1e9, nhi = 0;
+		for (int y4 = -2; y4 <= 2; y4++) {
+			for (int x4 = -2; x4 <= 2; x4++) {
+				float zn = Depth.Load(int3(nq + int2(x4, y4), 0)).r;
+				nlo = min(nlo, zn);
+				nhi = max(nhi, zn);
+			}
+		}
+		if (zlo < nlo * 0.9 || zhi > nhi * 1.1)
+			inside = false;
+	}
+	// Trial 12: the hold's range also takes in the 3 x 3 of the frame before, at the place looked back to. A
+	// line thinner than a pixel (the far end of a corridor: panel joints, a floor grate, a sign's letters) is
+	// hit by one frame's shift and missed by the next; in a frame that misses it the range held no trace of
+	// it, the kept line was thrown out, and it came back with the next hit: lines that flickered while
+	// everything stood still (the owner on foot, 2026-12-04, trial 11). With both frames' ranges a line has
+	// to be missed twice running to be dropped.
+	// Trial 15: only where the pixel itself has the depth it had the frame before (and so for the kept range
+	// below). Walking past a carrier's window, the window's frame crosses the stars behind it a pixel or two a
+	// frame: too little for the depth tests above (the edge is still within this frame's 5 x 5), and the
+	// pixel the frame has just left took the frame's colour into its range from the frame before, then kept
+	// it there frame after frame: the frame's red strip stood in the black as a row of thin lines (the owner,
+	// 2026-12-04, trial 13). A pixel that shows something else than a frame ago is held to this frame's range
+	// alone. A line thinner than a pixel on a wall has the wall's depth and keeps both ranges.
+	uint pw, ph;
+	Prev.GetDimensions(pw, ph);
+	// Trial 17: a face that slides in its own plane (a door's leaf, a lift's door) keeps its depth, so every
+	// test above passes, and the kept picture of it is the paint that was at this place before: the leaf's
+	// paint dragged out sideways while it opened (the owner, trial 16; their captures 18080, 19055 and 19438
+	// of 2026-12-04, and a made-up leaf sliding over a recording). Elite hands out no picture of how things
+	// move, so the slide is told from the colours: a pixel has changed when its colour now lies outside what
+	// the 3 x 3 of the frame before showed round its place (a still edge under the frames' shifts stays inside
+	// that; so does anything that moved under a pixel). A line thinner than a pixel that this frame hits and
+	// the last one missed has changed too, but only one pixel wide; what slides two pixels or more a frame
+	// changes in patches. So where a 2 x 2 block of pixels with this one in it has changed, the kept picture
+	// is of something else: the pixel starts anew.
+	if (inside && pw == w && ph == h && sw.x < 1.5) {
+		int2 q5 = clamp(int2(before), 2, int2(w, h) - 3);
+		float3 was[25];
+		for (int y5 = 0; y5 < 5; y5++)
+			for (int x5 = 0; x5 < 5; x5++)
+				was[y5 * 5 + x5] = press(Prev.Load(int3(q5 + int2(x5 - 2, y5 - 2), 0)).rgb);
+		uint l43, h43;
+		RunLo.GetDimensions(l43, h43);
+		bool atRest43 = l43 == w && h43 == h && length(before - pos.xy) < 0.25;
+		float changed[9];
+		for (int y6 = 0; y6 < 3; y6++) {
+			for (int x6 = 0; x6 < 3; x6++) {
+				float3 wl = 1, wh = 0;
+				for (int y7 = 0; y7 < 3; y7++) {
+					for (int x7 = 0; x7 < 3; x7++) {
+						float3 c7 = was[(y6 + y7) * 5 + x6 + x7];
+						wl = min(wl, c7);
+						wh = max(wh, c7);
+					}
+				}
+				float3 c6 = near9[y6 * 3 + x6];
+				// Trial 43 (round 4, 2026-12-07): where the pixel has not moved, what the last eight frames showed there
+				// counts as unchanged too (the kept range: the shift runs through eight places in eight frames). A dot
+				// or an edge thinner than a pixel is bright under one shift and gone under the next: against the frame
+				// before alone it counted as changed, the kept value was dropped and the frame shown as drawn: 40 to
+				// 53 % of the still content crawling in the owner's hangar captures 37635 to 37637 (0.43.351).
+				if (atRest43) {
+					int3 r6 = int3(clamp(p.xy + int2(x6 - 1, y6 - 1), 0, int2(w, h) - 1), 0);
+					wl = min(wl, RunLo.Load(r6).rgb);
+					wh = max(wh, RunHi.Load(r6).rgb);
+				}
+				float3 out6 = max(c6 - wh, wl - c6);
+				changed[y6 * 3 + x6] = max(out6.r, max(out6.g, out6.b)) > 0.02 ? 1 : 0;
+			}
+		}
+		float block = max(max(changed[0] * changed[1] * changed[3], changed[1] * changed[2] * changed[5]),
+		                  max(changed[3] * changed[6] * changed[7], changed[5] * changed[7] * changed[8])) * changed[4];
+		if (block > 0.5)
+			inside = false;
+	}
+	// Trial 38 (motion round 3, 2026-12-07): the weak marks (the block against the frame 8 back, unmoved) are
+	// everywhere while the camera turns (99.9 % of the hangar's pixels near one in a pan of 1 px a frame), so the
+	// widening by the frame before was off in every camera move and the hold to this frame's 3 x 3 alone cut thin
+	// lines back to where this frame's shift drew them: they crawled. Where the camera moved the place, the weak
+	// marks no longer turn it off (the strong marks, the depth and the changed-block tests still do).
+	bool camMoved = length(before - pos.xy) >= 0.25;
+	if (inside && same && (!rough || camMoved) && pw == w && ph == h) {
+		int2 q = clamp(int2(before), 1, int2(w, h) - 2);
+		for (int y2 = -1; y2 <= 1; y2++) {
+			for (int x2 = -1; x2 <= 1; x2++) {
+				float3 c2 = press(Prev.Load(int3(q + int2(x2, y2), 0)).rgb);
+				lo = min(lo, c2);
+				hi = max(hi, c2);
+			}
+		}
+	}
+	// Trial 13: where the pixel has not moved, the range is kept over the frames: each frame it gives up an
+	// eighth of what the new frame no longer shows. The shift runs through eight places, so a line a fifth
+	// of a pixel wide is hit in one or two frames of eight; with the two frames of trial 12 it was still
+	// dropped and found again (the owner: three upright lines at the corridor's end still flickered). Kept
+	// this way the range holds the line from one hit to the next, the kept picture settles on the line's
+	// share of the pixel and stays there. The price: where something moves in front of a camera that stands
+	// still, its trail takes a few frames longer to go. A pixel that moved starts anew from this frame's range.
+	uint lw, lh;
+	RunLo.GetDimensions(lw, lh);
+	if (inside && same && !rough && lw == w && lh == h && length(before - pos.xy) < 0.25) {
+		// Trial 14: only what is far off. A screen's face stands still and keeps its depth while what it
+		// shows changes; with the range kept, the old content stayed for about eight frames (the owner: a
+		// carrier's screens smeared while something moved on them, the player standing at them). Lines
+		// thinner than a pixel are far away, a screen one works at is an arm's length off: the range is
+		// kept in full from 10 m on and not at all under 3 m.
+		float give = lerp(1, 0.125, saturate((metres - 3) / 7));
+		lo = min(lo, lerp(RunLo.Load(p).rgb, lo, give));
+		hi = max(hi, lerp(RunHi.Load(p).rgb, hi, give));
+	}
+	o1 = float4(lo, 1);
+	o2 = float4(hi, 1);
+	if (sw.y > 4.5 && sw.y < 5.5) {
+		// y690 5: red where the kept picture is not used, green where the frame before's depth arrives,
+		// blue where the kept range does.
+		o0 = float4(inside ? 0 : 2, zw == dw && dw > 0 ? 0.3 : 0, lw == w ? 0.3 : 0, 1);
+		return;
+	}
+	// Until 0.43.352 less of the kept picture where it had to be fetched from further away (0.95 down to 0.85 at 4 px).
+	// 0.43.353 (trial 44a, round 5): the same share in motion as at rest. Up to 15 % of the new frame went in while the
+	// camera moved, and a thin edge in the new frame jumps with its shift: in the owner's capture of a turn (30028, 18 px a
+	// frame) 85 % of the pixels changing by over 8 of 255 had kept their value whole; holding 0.95 takes 36 % of them away.
+	float share = kept.a > 0.5 && inside ? 0.95 : 0;
+	o0 = float4(unpress(lerp(now, clamp(kept.rgb, lo, hi), share)), 1);
+}

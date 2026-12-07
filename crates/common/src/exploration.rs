@@ -128,8 +128,9 @@ pub const FIRST_FOOTFALL: i64 = 5;
 /// Vista Genomics payout (in credits) for one analysed organic species, without the
 /// first-footfall bonus, by its codex symbols (`Species` / `Genus` of `ScanOrganic`, e.g.
 /// `$Codex_Ent_Stratum_07_Name;`). The symbols are the same in every game language; the
-/// figures are the current ones, checked against `SellOrganicData` payouts. `None` for a
-/// species this table doesn't know.
+/// figures are the current ones, checked against `SellOrganicData` payouts: a test compares
+/// them with `data/exobio_values.csv`, which `scripts/exobiology/values.py` derives from the
+/// sales commanders shared. `None` for a species this table doesn't know.
 pub fn exobio_value(species: &str, genus: &str) -> Option<i64> {
     let key = |s: &str| s.trim_start_matches("$Codex_Ent_").trim_end_matches(';').trim_end_matches("_Name").to_string();
     let value = match key(species).as_str() {
@@ -162,15 +163,15 @@ pub fn exobio_value(species: &str, genus: &str) -> Option<i64> {
         "Conchas_01" => 4_572_400,  // Renibus
         "Conchas_02" => 7_774_700,  // Aureolas
         "Conchas_03" => 2_352_400,  // Labiata
-        "Conchas_04" => 16_777_600, // Biconcavis
+        "Conchas_04" => 19_010_800, // Biconcavis
         "Electricae_01" => 6_284_600, // Pluma
         "Electricae_02" => 6_284_600, // Radialem
         "Fonticulus_01" => 19_010_800, // Segmentatus
         "Fonticulus_02" => 1_000_000,  // Campestris
-        "Fonticulus_03" => 9_701_800,  // Upupam
-        "Fonticulus_04" => 6_017_400,  // Lapida
+        "Fonticulus_03" => 5_727_600,  // Upupam
+        "Fonticulus_04" => 3_111_000,  // Lapida
         "Fonticulus_05" => 20_000_000, // Fluctus
-        "Fonticulus_06" => 3_928_300,  // Digitos
+        "Fonticulus_06" => 1_804_100,  // Digitos
         "Shrubs_01" => 1_808_900,  // Frutexa Flabellum
         "Shrubs_02" => 7_774_700,  // Acus
         "Shrubs_03" => 1_632_500,  // Metallicum
@@ -209,7 +210,7 @@ pub fn exobio_value(species: &str, genus: &str) -> Option<i64> {
         "Tubus_04" => 2_637_500,  // Rosarium
         "Tubus_05" => 7_774_700,  // Compagibus
         "Tussocks_01" => 5_853_800,  // Pennata
-        "Tussocks_02" => 3_277_700,  // Ventusa
+        "Tussocks_02" => 3_227_700,  // Ventusa
         "Tussocks_03" => 1_849_000,  // Ignis
         "Tussocks_04" => 1_766_600,  // Cultro
         "Tussocks_05" => 1_766_600,  // Catena
@@ -223,6 +224,8 @@ pub fn exobio_value(species: &str, genus: &str) -> Option<i64> {
         "Tussocks_13" => 19_010_800, // Stigmasis
         "Tussocks_14" => 14_313_700, // Virgam
         "Tussocks_15" => 7_025_800,  // Capillum
+        // The one anemone that pays more than the rest of its genus.
+        "SphereABCD_01" => 3_399_800, // Croceum Anemone
         // Genera whose species (colour variants) all pay the same.
         _ => match key(genus).as_str() {
             "Brancae" => 1_593_700,           // brain trees
@@ -336,5 +339,33 @@ mod tests {
         // Brain trees pay the same in every colour.
         assert_eq!(exobio_value("$Codex_Ent_SeedEFGH_01_Name;", "$Codex_Ent_Brancae_Name;"), Some(1_593_700));
         assert_eq!(exobio_value("$Codex_Ent_Foo_01_Name;", "$Codex_Ent_Foo_Genus_Name;"), None);
+    }
+
+    /// The values a commander reported wrong (Fonticulua Lapida and Upupam showed the
+    /// inflated payouts of Update 14's first week, 2022-11-29 to 12-04).
+    #[test]
+    fn fonticulua_pay_what_vista_genomics_pays() {
+        let genus = "$Codex_Ent_Fonticulus_Genus_Name;";
+        assert_eq!(exobio_value("$Codex_Ent_Fonticulus_04_Name;", genus), Some(3_111_000));
+        assert_eq!(exobio_value("$Codex_Ent_Fonticulus_03_Name;", genus), Some(5_727_600));
+    }
+
+    /// Every species commanders sold since 2023 pays what the table says
+    /// (`data/exobio_values.csv`, from `scripts/exobiology/values.py`).
+    #[test]
+    fn table_matches_the_sales() {
+        let csv = include_str!("../data/exobio_values.csv");
+        let mut wrong = Vec::new();
+        for line in csv.lines().skip(1) {
+            let f: Vec<&str> = line.split(',').collect();
+            let (species, genus, name, sold) = (f[0], f[1], f[2], f[3].parse::<i64>().unwrap());
+            match exobio_value(species, genus) {
+                Some(v) if v == sold => {}
+                // Thargoid organics sell at Vista Genomics too, but aren't exobiology finds.
+                None if species.contains("Thargoid") => {}
+                v => wrong.push(format!("{name} ({species}): table {v:?}, sold for {sold}")),
+            }
+        }
+        assert!(wrong.is_empty(), "table disagrees with the sales:\n{}", wrong.join("\n"));
     }
 }

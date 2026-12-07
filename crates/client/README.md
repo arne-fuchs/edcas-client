@@ -48,8 +48,35 @@ Fonts: Orbitron and Rajdhani (SIL Open Font License 1.1) for the HUD look, DejaV
 for symbols; they are embedded in the binary, licences in `assets/fonts/`.
 
 The build number (`build_info::BUILD`, from the CI pipeline) shows in the status
-bar and `--version`; at startup the client compares it to the server's
-`/api/v1/client-version` and flags itself **outdated** on a mismatch.
+bar and `--version`; at startup the client asks the server's `/api/v1/client-version`
+for its newest build. When that is a higher number the status bar offers
+**Update to build N**: a click downloads the new build, checks it and puts it in the
+client's place, and a second click restarts into it (`src/updater.rs`).
+
+- The release list (`SHA256SUMS`) must carry an Ed25519 signature of the key in
+  `update-key.pub` (made once by `scripts/update-key.sh`; the private half is the CI
+  variable `EDCAS_UPDATE_KEY`). With an empty `update-key.pub` a build never updates
+  itself and only says that a newer one exists.
+- The plain Linux binary and the Windows `.exe` are swapped; the build before stays
+  beside the program as `<name>.old`.
+- A `.deb` or Arch install gets the new package in `~/Downloads` and the one command
+  that installs it.
+- A local build (build `dev`) is never updated.
+
+Everything the client downloads or changes by itself (this update, the 3DMigoto files,
+the shader mods, the copies of the game's shaders) shows in the status bar while it
+runs, as a toast when it ends, and stays listed under Settings > Update
+(`src/activity.rs`, kept in `activity.json` beside the settings).
+
+Settings > Update also holds two switches, both on unless changed (client 0.43.332):
+
+- **Check for updates automatically**: the client asks the server for its newest build at
+  every start and every 6 hours. Off: only on "Check now" on that page. A new build is
+  never installed without a click, with the switch on or off.
+- **Update the shader mods in the game folder automatically**: when an older client
+  installed the shader mods, this one brings them to its own version at its start and
+  when the game closes. Off: the game folder keeps the installed version until "Update"
+  in Settings > Game Graphics is pressed.
 
 ## Install
 

@@ -97,10 +97,18 @@ fn voice_thread(
     mut volume: u8,
 ) {
     // Connected on the first phrase, on this thread: nothing talks to the speech engine while
-    // voice alerts are off.
+    // voice alerts are off. Without one the voice stays silent: say so once on screen, not
+    // only in the log (a reporter heard nothing and saw nothing, 2026-12-07).
     let mut tts: Option<crate::tts::TtsEngine> = None;
     let speak = |tts: &mut Option<crate::tts::TtsEngine>, volume: u8, text: String| {
-        let engine = tts.get_or_insert_with(|| crate::tts::TtsEngine::new(volume));
+        let engine = tts.get_or_insert_with(|| {
+            let engine = crate::tts::TtsEngine::new(volume);
+            if !engine.available() {
+                let _ = toasts.send(no_voice_alert());
+                crate::wake::wake();
+            }
+            engine
+        });
         engine.set_volume(volume);
         engine.speak(text);
     };
@@ -131,6 +139,21 @@ fn voice_thread(
             }
         }
         crate::wake::wake();
+    }
+}
+
+/// The toast for a voice that has no speech engine to speak through.
+fn no_voice_alert() -> Alert {
+    let fix = if cfg!(target_os = "linux") {
+        "Install speech-dispatcher (package speech-dispatcher, with a voice such as espeak-ng) and restart EDCAS."
+    } else {
+        "This system offers no text-to-speech engine."
+    };
+    Alert {
+        kind: crate::alerts::AlertKind::Activity,
+        severity: crate::alerts::Severity::Warning,
+        title: "Voice alerts are silent".into(),
+        body: format!("No speech engine found. {fix}"),
     }
 }
 
