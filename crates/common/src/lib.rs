@@ -1,3 +1,13 @@
+//! What the client, the server and the web site share.
+//!
+//! - `journal`: the journal events EDCAS reads (`JournalEvent`), their validation, and
+//!   `journal::privacy`, which decides what of an entry may leave the player's computer.
+//! - `api`: the JSON of the server's REST API (`/api/v1/...`), request and response types.
+//! - `names` (+ generated `names_data`): game codes as the names players see.
+//! - `codex`: codex entries, regions, Guardian and Thargoid sites, the codex pages' texts and art.
+//! - `exobiology`, `exploration`: which species a body can carry; credit values of scans.
+//! - `system_address`, `tree`, `format`: system-address geometry, body trees, display formatting.
+
 pub mod api;
 pub mod codex;
 pub mod exobiology;

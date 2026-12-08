@@ -342,17 +342,7 @@ impl Snapshot<'_> {
 
 // ---------------------------------------------------------------- formatting
 
-pub(crate) fn thousands(n: i64) -> String {
-    let s = n.unsigned_abs().to_string();
-    let mut out = String::new();
-    for (i, ch) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(ch);
-    }
-    if n < 0 { format!("-{out}") } else { out }
-}
+pub(crate) use edcas_common::format::group_thousands as thousands;
 
 /// Credits in a compact form: 11.88 B, 764.5 M, 12,500.
 pub(crate) fn credits(n: i64) -> String {

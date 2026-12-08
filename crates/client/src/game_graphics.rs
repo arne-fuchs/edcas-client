@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use crate::settings::game_graphics::{GameGraphicsSettings, OverrideChoice};
 use crate::settings::Settings;
+use edcas_common::format::group_thousands;
 
 pub const FILE_NAME: &str = "GraphicsConfigurationOverride.xml";
 /// The file as it was before EDCAS first wrote it.
@@ -563,18 +564,6 @@ fn number(x: f32) -> String {
     let s = format!("{x:.4}");
     let s = s.trim_end_matches('0').trim_end_matches('.');
     if s == "-0" { "0".to_string() } else { s.to_string() }
-}
-
-fn group_thousands(n: i64) -> String {
-    let digits = n.abs().to_string();
-    let mut out = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    if n < 0 { format!("-{out}") } else { out }
 }
 
 // ─── Where the file is ───────────────────────────────────────────────────────

@@ -32,6 +32,7 @@ use eframe::egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, Stroke, Ve
 use tracing::warn;
 
 use crate::gui::theme;
+use edcas_common::format::group_thousands as thousands;
 use edcas_common::exobiology::{closest_species, genus_name, possible_species, sort_by_likelihood, BodyFacts, Species};
 
 use crate::body_finds::{BodyFinds, Find, FindKind};
@@ -534,19 +535,6 @@ fn kind(b: &BodyScan) -> String {
     let class = class(b);
     let terraformable = !b.terraform_state.is_empty() && !b.terraform_state.eq_ignore_ascii_case("Not Terraformable");
     if terraformable && !b.planet_class.eq_ignore_ascii_case("Earthlike body") { format!("{class} · terraf.") } else { class.to_string() }
-}
-
-/// 1234567 as "1,234,567".
-fn thousands(n: i64) -> String {
-    let digits = n.abs().to_string();
-    let mut out = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    if n < 0 { format!("-{out}") } else { out }
 }
 
 /// Credits as millions with one decimal ("1.2 M").

@@ -1,4 +1,4 @@
-//! Generic parent→child tree building, shared by the TUI client's body explorer
+//! Generic parent→child tree building, shared by the desktop client's body explorer
 //! and the web system page. The item type is arbitrary; callers supply how to read
 //! a node's id and its parent-id chain, so the same algorithm serves both the
 //! client's `BodyScan` and the web's `BodyResponse`.

@@ -1,3 +1,22 @@
+//! The EDCAS desktop client as a library; `main.rs` is the binary (CLI flags, logging, window).
+//! Where things are (each module's own `//!` says more):
+//!
+//! - **Window and tabs:** `gui` (the eframe window, theme, widgets, keyboard), `app` (the tab
+//!   bar and the state the tabs share), `views` (one module per tab: `views/<tab>.rs` holds its
+//!   state and keys, `views/<tab>/gui.rs` draws it), `text`, `theme`, `event_shim`, `wake`.
+//! - **Journals:** `journal_reader` (the commander's state, the reader thread), `journal_follow`,
+//!   `body_finds`, `cartography`, `carrier_log`, `my_carriers`, `pins`, `todo`, `engineering_data`.
+//! - **Server and uploads:** `api_client` (the edcas REST API), `download`, `eddn` (EDDN
+//!   uploader), `direct_upload` (the edcas upload); what may leave the machine is decided in
+//!   `edcas_common::journal::privacy`.
+//! - **Alerts:** `alerts`, `alert_service`, `tts` (voice), `activity` (what EDCAS does by itself).
+//! - **Game graphics:** `shader_mods` (installs the 3DMigoto mods), `ground_tint` (writes the
+//!   values the shaders read), `ground_detail`, `planet_clouds`, `planet_dust`, `post_effects`,
+//!   `star_light`, `black_hole`, `info_panel`, `game_graphics` (the game's graphics XML),
+//!   `diagnostics`.
+//! - **Settings and updates:** `settings` (the settings file), `updater` (self-update with the
+//!   signature check), `build_info`.
+
 pub mod activity;
 pub mod alert_service;
 pub mod alerts;

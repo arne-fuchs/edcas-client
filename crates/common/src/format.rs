@@ -1,4 +1,4 @@
-//! Shared display-formatting helpers used by the TUI client and the web app.
+//! Shared display-formatting helpers used by the desktop client and the web app.
 //! Pure string formatting — no UI dependencies.
 
 use chrono::{DateTime, Utc};
@@ -148,5 +148,15 @@ mod tests {
         assert_eq!(super::star_radius(307_700_000_000.0), "442 R☉");
         assert_eq!(super::star_radius(8_371_000.0), "8,371 km");
         assert_eq!(super::star_radius(11_000.0), "11 km");
+    }
+
+    #[test]
+    fn thousands_are_grouped_with_commas() {
+        assert_eq!(super::group_thousands(0), "0");
+        assert_eq!(super::group_thousands(999), "999");
+        assert_eq!(super::group_thousands(1_000), "1,000");
+        assert_eq!(super::group_thousands(1_234_567), "1,234,567");
+        assert_eq!(super::group_thousands(-12_500), "-12,500");
+        assert_eq!(super::group_thousands(i64::MIN), "-9,223,372,036,854,775,808");
     }
 }

@@ -747,7 +747,7 @@ dependencies = [
 
 [[package]]
 name = "edcas-client"
-version = "0.43.359"
+version = "0.43.360"
 dependencies = [
  "anyhow",
  "arboard",
@@ -773,7 +773,7 @@ dependencies = [
 
 [[package]]
 name = "edcas-common"
-version = "0.13.17"
+version = "0.13.18"
 dependencies = [
  "chrono",
  "serde",

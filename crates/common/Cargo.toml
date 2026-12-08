@@ -1,8 +1,8 @@
 [package]
 name = "edcas-common"
-version = "0.13.17"
+version = "0.13.18"
 edition = "2021"
-description = "Shared Elite Dangerous journal event types for edcas-client and edcas-eddn"
+description = "Shared Elite Dangerous journal event types for edcas-client, edcas-server and edcas-web"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

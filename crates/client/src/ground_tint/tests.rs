@@ -1,0 +1,842 @@
+use std::time::Instant;
+
+use super::*;
+
+/// The defaults, not what the developer's own settings file holds.
+fn test_settings() -> Settings {
+    Settings { game_graphics: Default::default(), ..Settings::default() }
+}
+
+/// The tint for the body the commander is at, given the settings.
+fn wanted(settings: &Settings, journal: &JournalData) -> Tint {
+    tint_at(&settings.game_graphics, GroundTint::body_here(journal))
+}
+
+/// A game folder with the mod installed.
+fn game_folder(name: &str) -> PathBuf {
+    let game = std::env::temp_dir().join(format!("edcas-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&game);
+    std::fs::create_dir_all(game.join("ShaderFixes")).unwrap();
+    std::fs::write(game.join(INSTALLED_MARK), "").unwrap();
+    game
+}
+
+/// A journal's worth of place for the writer thread's feed.
+fn put_place(feed: &Feed, journal: &JournalData) {
+    *feed.place().lock().unwrap() = Place::of(journal);
+}
+
+fn cold_n2() -> BodyScan {
+    use crate::journal_reader::{AtmosphereGas, ExoScan};
+    BodyScan {
+        body_name: "Cold N2".to_string(),
+        planet_class: "Icy body".to_string(),
+        surface_temperature: 70.0,
+        exo: Some(ExoScan {
+            atmosphere_type: "Nitrogen".to_string(),
+            surface_pressure: 3000.0,
+            composition: vec![AtmosphereGas { name: "Nitrogen".to_string(), percent: 100.0 }],
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+/// What the file holds for a value, e.g. `value(&text, "x503")` = 0.173.
+/// Hegoea XL-K c22-8 6 e: pure CO2, 804.6 Pa, 156.03 K, radius 564697 m; the world the
+/// clouds and the fog were tuned on.
+fn six_e() -> BodyScan {
+    use crate::journal_reader::{AtmosphereGas, ExoScan};
+    BodyScan {
+        body_name: "6 e".to_string(),
+        surface_temperature: 156.03,
+        surface_gravity: 0.643_268,
+        radius: 564_697.0,
+        exo: Some(ExoScan {
+            atmosphere_type: "CarbonDioxideRich".to_string(),
+            surface_pressure: 804.6,
+            composition: vec![AtmosphereGas { name: "CarbonDioxide".to_string(), percent: 100.0 }],
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+fn value(text: &str, name: &str) -> f32 {
+    let prefix = format!("{name} = ");
+    text.lines().find_map(|l| l.strip_prefix(&prefix)).unwrap_or_else(|| panic!("no {name} in {text}")).trim().parse().unwrap()
+}
+
+#[test]
+fn the_black_holes_switch_leaves_elites_own() {
+    let hole = BodyScan { body_id: 1, body_name: "Sagittarius A*".into(), star_type: "SupermassiveBlackHole".into(), ..Default::default() };
+    let bodies = vec![hole.clone()];
+    let lists: [&[BodyScan]; 1] = [&bodies];
+    let on = look_at(&GameGraphicsSettings::default(), Some(&hole), Some(&hole), &lists, None).disc;
+    assert!(on.hole && on.kind == black_hole::Kind::Supermassive, "{on:?}");
+    let off = GameGraphicsSettings { black_holes: false, ..GameGraphicsSettings::default() };
+    assert_eq!(look_at(&off, Some(&hole), Some(&hole), &lists, None).disc, black_hole::Disc::NONE);
+}
+
+#[test]
+fn the_star_light_follows_the_body_the_game_says_is_near_not_the_target() {
+    let star = |id: i32, name: &str, t: &str, k: f32, r: f32, d: f32| BodyScan {
+        body_id: id,
+        body_name: name.into(),
+        star_type: t.into(),
+        surface_temperature: k,
+        radius: r * 695_700_000.0,
+        distance_from_arrival_ls: d,
+        ..Default::default()
+    };
+    let white = star(1, "X A", "A", 8500.0, 1.8, 0.0);
+    let red = star(2, "X B", "M", 3000.0, 0.3, 4000.0);
+    let bodies = vec![white, red.clone()];
+    let lists: [&[BodyScan]; 1] = [&bodies];
+    let g = GameGraphicsSettings::default();
+    // The red star marked from beside the white one: the light stays the white's.
+    let targeted = look_at(&g, Some(&red), None, &lists, None).star;
+    assert!(targeted.colour[2] > 1.0 && targeted.colour[0] < 1.0, "{targeted:?}");
+    // Close to the red star (the game names it), its light.
+    let near = look_at(&g, Some(&red), Some(&red), &lists, None).star;
+    assert!(near.colour[0] > 1.4 && near.colour[2] < 0.5, "{near:?}");
+    // In witch space the colour of the star jumped to with the rainbow on it, unless that is off;
+    // switched off altogether: nothing.
+    let jumping = look_at(&g, Some(&red), Some(&red), &lists, Some("A")).star;
+    assert!(jumping.rainbow && jumping.colour[2] > 1.0 && jumping.colour[0] < 1.0, "{jumping:?}");
+    let plain = GameGraphicsSettings { star_light_rainbow: false, ..GameGraphicsSettings::default() };
+    assert_eq!(look_at(&plain, Some(&red), Some(&red), &lists, Some("A")).star, StarLight { rainbow: false, ..jumping });
+    let off = GameGraphicsSettings { star_light: false, ..GameGraphicsSettings::default() };
+    assert_eq!(look_at(&off, Some(&red), Some(&red), &lists, None).star, StarLight::NONE);
+    assert_eq!(look_at(&off, Some(&red), Some(&red), &lists, Some("A")).star, StarLight::NONE);
+}
+
+#[test]
+fn the_dust_reach_setting_is_x19_in_metres_within_its_range() {
+    let mut g = GameGraphicsSettings::default();
+    assert_eq!(dust_at(&g, None).reach_m, 15_000.0);
+    g.planet_dust_reach_km = 5;
+    assert_eq!(dust_at(&g, None).reach_m, 5_000.0);
+    g.planet_dust_reach_km = 99;
+    assert_eq!(dust_at(&g, None).reach_m, 30_000.0);
+}
+
+#[test]
+fn ice_and_metal_tint_and_rock_keeps_the_game_colours() {
+    let rock = tint(Makeup { ice: 0.0, rock: 1.0, metal: 0.0 }, 0.7);
+    assert_eq!(rock, Tint::NONE);
+
+    let ice = tint(Makeup { ice: 1.0, rock: 0.0, metal: 0.0 }, 0.7);
+    assert_eq!(ice, Tint { strength: 0.7, colour: ICE });
+
+    // Hegoea RG-Y b42-1 1: 42 % ice, 39 % rock, 19 % metal.
+    let mixed = tint(Makeup { ice: 0.422761, rock: 0.38636, metal: 0.190878 }, 1.0);
+    assert!((mixed.strength - 0.613639).abs() < 1e-5);
+    assert!(mixed.colour[2] > mixed.colour[0], "leans icy blue: {:?}", mixed.colour);
+}
+
+#[test]
+fn unscanned_bodies_fall_back_on_their_class() {
+    let body = |class: &str| BodyScan { planet_class: class.to_string(), ..Default::default() };
+    assert_eq!(makeup(&body("Icy body")).map(|m| m.ice), Some(0.85));
+    assert_eq!(makeup(&body("Metal rich body")).map(|m| m.metal), Some(0.70));
+    assert_eq!(makeup(&body("Sudarsky class I gas giant")), None);
+}
+
+#[test]
+fn the_params_file_names_strength_then_colour() {
+    let t = Tint { strength: 0.5, colour: [1.1, 1.3, 1.6] };
+    let text = params_text("", &Look { tint: t, ..Look::NONE });
+    assert!(text.contains("x500 = 0.500\ny500 = 1.100\nz500 = 1.300\nw500 = 1.600\nx503 = 0.000\n"), "{text}");
+    // No tint: strength 0 only, the colour is left for 3DMigoto's fade to strength to hide.
+    assert_eq!(Tint::NONE.assignments(), vec![("x500", "0.000".to_string())]);
+}
+
+#[test]
+fn the_file_keeps_the_lines_that_are_not_written_now() {
+    let cloudy = planet_clouds::forecast(&planet_clouds::Air::new(&[("Nitrogen", 100.0)], 3000.0, 70.0), 1.0).clouds;
+    let existing = "; old\nx500 = 0.7\ny500 = 1\nx503 = 0.5\ny503 = 9\nx505 = 0.35\nx507 = 0.3\n\nX1 = 1\n";
+
+    // With clouds and a tint all eighteen are written (and the dust's x515) and x505 stays; stale x, x503, y503 don't double up.
+    let tinted = Tint { strength: 0.5, colour: [1.1, 1.3, 1.6] };
+    let star = StarLight { colour: [1.9, 0.8, 0.2], strength: 1.0, rainbow: false };
+    let text = params_text(existing, &Look { tint: tinted, clouds: cloudy, dust: Dust::NONE, detail: Detail::NONE, star, hud: HudLook { gauges: [[1.0, 0.0, 0.0, 0.0], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4]], ..HudLook::NONE }, disc: black_hole::Disc::NONE, post: PostLook::NONE, panel: PanelLook::NONE });
+    let names: Vec<_> = text.lines().filter_map(|l| l.split_once(" = ")).map(|(n, _)| n).collect();
+    assert_eq!(names, ["x500", "y500", "z500", "w500", "x503", "y503", "z503", "w503", "x504", "y504", "w504", "z505", "x501", "y501", "z501", "w501", "x502", "y502", "z502", "x550", "y550", "z550", "w550", "x507", "w507", "y507", "x508", "x509", "w509", "x521", "y521", "z521", "w521", "x529", "y529", "z529", "w529", "x530", "y530", "z530", "w530", "x522", "x515", "x531", "x511", "z511", "x520", "w520", "x526", "y526", "z526", "w526", "x527", "x533", "y533", "z533", "w533", "x535", "y535", "z535", "w535", "x536", "y536", "z536", "w536", "x537", "y537", "z537", "w537", "x538", "y538", "z538", "w538", "x539", "y539", "z539", "w539", "x534", "y534", "x542", "y542", "x543", "y543", "y540", "z540", "w540", "y541", "z541", "w541", "y544", "z544", "w544", "y545", "z545", "w545", "y546", "z546", "w546", "x547", "y547", "z547", "w547", "x548", "y548", "z548", "w548", "x549", "y549", "z549", "w549", "x554", "y554", "z554", "w554", "y592", "z592", "w592", "x555", "y555", "z555", "w555", "y593", "z593", "w593", "x556", "y556", "z556", "w556", "y594", "z594", "w594", "x557", "y557", "z557", "w557", "y595", "z595", "w595", "x558", "y558", "z558", "w558", "y596", "z596", "w596", "x559", "y559", "z559", "w559", "y597", "z597", "w597", "x598", "y598", "z598", "w598", "y599", "z599", "w599", "y613", "z613", "w613", "x551", "x553", "$\\ShaderFixes\\edcas.ini\\post_w602", "$\\ShaderFixes\\edcas.ini\\post_x602", "$\\ShaderFixes\\edcas.ini\\post_y602", "$\\ShaderFixes\\edcas.ini\\post_z602", "$\\ShaderFixes\\edcas.ini\\post_z611", "$\\ShaderFixes\\edcas.ini\\post_w600", "$\\ShaderFixes\\edcas.ini\\post_y603", "$\\ShaderFixes\\edcas.ini\\post_z603", "$\\ShaderFixes\\edcas.ini\\post_y600", "$\\ShaderFixes\\edcas.ini\\post_w603", "$\\ShaderFixes\\edcas.ini\\post_z600", "$\\ShaderFixes\\edcas.ini\\post_x601", "$\\ShaderFixes\\edcas.ini\\post_z601", "$\\ShaderFixes\\edcas.ini\\post_x600", "$\\ShaderFixes\\edcas.ini\\post_x603", "$\\ShaderFixes\\edcas.ini\\post_y601", "$\\ShaderFixes\\edcas.ini\\post_x607", "$\\ShaderFixes\\edcas.ini\\post_z609", "$\\ShaderFixes\\edcas.ini\\post_x610", "$\\ShaderFixes\\edcas.ini\\post_y610", "$\\ShaderFixes\\edcas.ini\\post_z610", "$\\ShaderFixes\\edcas.ini\\post_x609", "$\\ShaderFixes\\edcas.ini\\post_y609", "$\\ShaderFixes\\edcas.ini\\post_x611", "$\\ShaderFixes\\edcas.ini\\post_y611", "$\\ShaderFixes\\edcas.ini\\post_x604", "$\\ShaderFixes\\edcas.ini\\post_y604", "$\\ShaderFixes\\edcas.ini\\post_z604", "$\\ShaderFixes\\edcas.ini\\post_x605", "$\\ShaderFixes\\edcas.ini\\post_y605", "$\\ShaderFixes\\edcas.ini\\post_z605", "$\\ShaderFixes\\edcas.ini\\post_x606", "$\\ShaderFixes\\edcas.ini\\post_y606", "$\\ShaderFixes\\edcas.ini\\post_z606", "$\\ShaderFixes\\edcas.ini\\post_w609", "$\\ShaderFixes\\edcas.ini\\daltonize_type", "$\\ShaderFixes\\edcas.ini\\post_x608", "$\\ShaderFixes\\edcas.ini\\taa", "$\\ShaderFixes\\edcas.ini\\taa_gui", "$\\ShaderFixes\\edcas.ini\\info_panel", "x505", "X1"], "{text}");
+    assert!(text.contains("x533 = 1.000\n"), "the fuel bar in the spectrum: {text}");
+    assert!(text.contains("x505 = 0.35\n") && text.contains("y503 = 8.000\n"), "{text}");
+
+    // Without clouds the switches and the body's rows are ours: the old look of the clouds (y503) is kept, the fog goes.
+    let text = params_text(existing, &Look::NONE);
+    assert!(text.contains("x503 = 0.000\n") && !text.contains("x503 = 0.5"), "{text}");
+    assert!(text.contains("x507 = 0.000\n") && !text.contains("x507 = 0.3") && text.contains("w507 = 0\n") && !text.contains("y507 =") && !text.contains("x508 =") && !text.contains("x509 ="), "{text}");
+    assert!(text.contains("y503 = 9\n") && text.contains("x505 = 0.35\n"), "{text}");
+    assert_eq!((text.matches("x503 =").count(), text.matches("x507 =").count()), (1, 1));
+    // The same for the tint: x = 0 is ours, the colour (y) stays as the file had it.
+    assert!(text.contains("x500 = 0.000\n") && text.contains("y500 = 1\n"), "{text}");
+}
+
+#[test]
+fn the_old_row_numbers_in_an_existing_file_are_moved_up_by_500() {
+    // A file from before 0.43.81: the tint on row 0, the hand-tuned glow x5, a foreign line.
+    let existing = "x = 0.7\ny = 1.1\nx3 = 0.5\nx5 = 0.35\n$\\ShaderFixes\\edcas.ini\\ground_type = 3\nX1 = 1\n";
+    let text = params_text(existing, &Look::NONE);
+    assert!(text.contains("x505 = 0.35\n") && !text.contains("x5 ="), "{text}");
+    assert!(text.contains("y500 = 1.1\n") && !text.contains("\ny = "), "{text}");
+    assert_eq!(text.matches("x500 =").count(), 1, "{text}");
+    assert_eq!(text.matches("x503 =").count(), 1, "{text}");
+    assert!(text.contains("$\\ShaderFixes\\edcas.ini\\ground_type = 3\n") && text.contains("X1 = 1\n"), "{text}");
+    assert_eq!(moved_row("w"), "w500");
+    assert_eq!(moved_row("z25"), "z525");
+    assert_eq!(moved_row("x505"), "x505");
+}
+
+/// A body as the journal's scan describes it: class, surface pressure (Pa) and volcanism.
+fn ground_of(class: &str, pressure: f32, volcanism: &str) -> BodyScan {
+    use crate::journal_reader::ExoScan;
+    BodyScan {
+        planet_class: class.to_string(),
+        volcanism: volcanism.to_string(),
+        exo: Some(ExoScan { surface_pressure: pressure, ..Default::default() }),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn the_ground_follows_class_air_and_volcanism() {
+    use GroundType::*;
+    let cases = [
+        // 7 c in Pro Thaa RR-W d1-67: CO2, 4.7 kPa.
+        ("Rocky body", 4700.0, "", Some(Sand)),
+        ("High metal content body", 846.0, "", Some(Sand)),
+        ("High metal content body", 5.0, "", Some(Regolith)),
+        ("Rocky body", 0.0, "", Some(Regolith)),
+        ("Metal rich body", 0.0, "", Some(Regolith)),
+        ("Rocky body", 99.9, "", Some(Regolith)),
+        ("Rocky body", 100.0, "", Some(Sand)),
+        ("Rocky body", 0.0, "minor rocky magma volcanism", Some(Lava)),
+        ("High metal content body", 2000.0, "major silicate vapour geysers volcanism", Some(Lava)),
+        ("Metal rich body", 0.0, "metallic magma volcanism", Some(Lava)),
+        // Cryovolcanism leaves the ground as it is.
+        ("Rocky body", 0.0, "minor water magma volcanism", Some(Regolith)),
+        ("Icy body", 0.0, "", Some(Ice)),
+        ("Icy body", 0.0, "major water geysers volcanism", Some(Ice)),
+        ("Icy body", 1354.0, "", Some(Frost)),
+        ("Rocky ice body", 0.0, "", Some(RockyIce)),
+        ("Rocky ice body", 1149.0, "", Some(RockyIce)),
+        ("Sudarsky class I gas giant", 0.0, "", None),
+        ("", 0.0, "", None),
+    ];
+    for (class, pressure, volcanism, want) in cases {
+        assert_eq!(ground_type(&ground_of(class, pressure, volcanism)), want, "{class} {pressure} Pa '{volcanism}'");
+    }
+    // Without the scan's details (a body from the server) the atmosphere's name tells.
+    let server = |atmosphere: &str| BodyScan { planet_class: "Rocky body".into(), atmosphere: atmosphere.into(), ..Default::default() };
+    assert_eq!(ground_type(&server("")), Some(Regolith));
+    assert_eq!(ground_type(&server("thin carbon dioxide atmosphere")), Some(Sand));
+    // The slices are the textures': names and numbers in ground_detail_tex.py's order.
+    let names: Vec<_> = [Sand, Regolith, Ice, Frost, RockyIce, Lava].iter().map(|t| (t.index(), t.name())).collect();
+    assert_eq!(names, [(0, "sand"), (1, "regolith"), (2, "ice"), (3, "frost"), (4, "rocky_ice"), (5, "lava")]);
+}
+
+#[test]
+fn the_detail_is_a_strength_and_a_type_that_does_not_fade() {
+    let lava = Detail { ground: Some(GroundType::Lava), strength: 1.0 };
+    let on: Vec<_> = lava.assignments().into_iter().map(|(n, v)| format!("{n} = {v}")).collect();
+    assert_eq!(on, ["x511 = 1.000", "z511 = 1.000", "$\\ShaderFixes\\edcas.ini\\ground_type = 5", "x520 = 0", "w520 = 0"]);
+    // Off (the setting, no ground or no strength): too small to see, 0 would be the shader's 1; the type stays.
+    for off in [Detail::NONE, Detail { ground: Some(GroundType::Ice), strength: 0.0 }, Detail { ground: None, strength: 1.0 }] {
+        // The ice look (gloss, sparkle, colours: 0 reads as on) goes off with it.
+        assert_eq!(off.assignments(), vec![("x511", "0.0001".to_string()), ("z511", "0.0001".to_string()), ("x520", "-1".to_string()), ("w520", "-1".to_string())]);
+    }
+    // The file keeps the type's line when the detail goes off, and ours replace the file's.
+    let text = params_text("x511 = 0.5\n$\\ShaderFixes\\edcas.ini\\ground_type = 2\n", &Look { detail: lava, ..Look::NONE });
+    assert!(text.contains("x511 = 1.000\n") && !text.contains("x511 = 0.5") && text.contains("ground_type = 5\n") && !text.contains("ground_type = 2"), "{text}");
+    let text = params_text(&text, &Look::NONE);
+    assert!(text.contains("x511 = 0.0001\n") && text.contains("x520 = -1\n") && text.contains("w520 = -1\n") && text.contains("ground_type = 5\n"), "{text}");
+    // Back on: a -1 from before is cleared; a hand-set y520 stays.
+    let text = params_text(&format!("{text}y520 = 0.3\n"), &Look { detail: lava, ..Look::NONE });
+    assert!(text.contains("x520 = 0\n") && text.contains("w520 = 0\n") && !text.contains("= -1") && text.contains("y520 = 0.3\n"), "{text}");
+}
+
+#[test]
+fn the_settings_switch_the_detail_and_scale_it() {
+    let mut g = GameGraphicsSettings::default();
+    assert!(g.ground_detail, "on by default");
+    let rock = ground_of("Rocky body", 0.0, "");
+    assert_eq!(detail_at(&g, Some(&rock)), Detail { ground: Some(GroundType::Regolith), strength: 1.0 });
+    g.ground_detail_strength = 150;
+    assert_eq!(detail_at(&g, Some(&rock)).strength, 1.5);
+    g.ground_detail_strength = 0;
+    assert_eq!(detail_at(&g, Some(&rock)).assignments()[0], ("x511", "0.0001".to_string()));
+    g.ground_detail_strength = 100;
+    // Unknown body, or one without ground: off.
+    assert_eq!(detail_at(&g, None), Detail::NONE);
+    assert_eq!(detail_at(&g, Some(&ground_of("Sudarsky class II gas giant", 0.0, ""))), Detail::NONE);
+    g.ground_detail = false;
+    assert_eq!(detail_at(&g, Some(&rock)), Detail::NONE);
+}
+
+#[test]
+fn the_clouds_follow_the_body_in_status_and_the_settings() {
+    use crate::journal_reader::{AtmosphereGas, ExoScan};
+    let mut journal = JournalData::new();
+    journal.bodies.push(BodyScan {
+        body_name: "Mars B 1".to_string(),
+        surface_temperature: 210.0,
+        exo: Some(ExoScan {
+            atmosphere_type: "CarbonDioxideRich".to_string(),
+            surface_pressure: 600.0,
+            composition: vec![AtmosphereGas { name: "CarbonDioxide".to_string(), percent: 95.0 }],
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    let mut settings = test_settings();
+    assert_eq!(GroundTint::cloud_status(&settings, &journal), "", "off");
+    settings.game_graphics.planet_clouds = true;
+    assert_eq!(GroundTint::cloud_status(&settings, &journal), "", "not at a body");
+    assert_eq!(GroundTint::wanted_clouds(&settings, &journal).clouds, Clouds::NONE);
+    journal.status.body_name = "Mars B 1".to_string();
+    let f = GroundTint::wanted_clouds(&settings, &journal);
+    assert!(f.clouds.coverage > 0.0);
+    // CO2 64 K above its frost point: the main gas's high clouds, at most the regime's optical depth 0.30
+    // (no gravity in this scan: the partial pressure's opacity, held under it).
+    assert!((f.clouds.slab_opacity - (1.0 - (-0.3f32).exp())).abs() < 0.002, "{:?}", f.clouds);
+    assert!(f.clouds.volumetric, "volumetric is the default");
+    settings.game_graphics.planet_clouds_volumetric = false;
+    assert!(!GroundTint::wanted_clouds(&settings, &journal).clouds.volumetric);
+    settings.game_graphics.planet_clouds_volumetric = true;
+    assert_eq!(GroundTint::cloud_status(&settings, &journal), "Clouds: carbon dioxide ice, noctilucent-type high clouds, faint · no ground fog here");
+    settings.game_graphics.planet_clouds = false;
+    assert_eq!(GroundTint::wanted_clouds(&settings, &journal).clouds, Clouds::NONE);
+}
+
+#[test]
+fn the_tint_follows_the_body_in_status_and_the_settings() {
+    use crate::journal_reader::BodyComposition;
+    let mut journal = JournalData::new();
+    journal.bodies.push(BodyScan {
+        body_name: "Hegoea RG-Y b42-1 1".to_string(),
+        composition: Some(BodyComposition { ice: 0.422761, rock: 0.38636, metal: 0.190878 }),
+        ..Default::default()
+    });
+    let mut settings = test_settings();
+    settings.game_graphics.ground_tint = true;
+
+    assert_eq!(wanted(&settings, &journal), Tint::NONE, "not at a body");
+    journal.status.body_name = "Hegoea RG-Y b42-1 1".to_string();
+    let at = wanted(&settings, &journal);
+    assert!((at.strength - 0.7 * 0.613639).abs() < 1e-5, "{at:?}");
+    settings.game_graphics.ground_tint = false;
+    assert_eq!(wanted(&settings, &journal), Tint::NONE, "switched off");
+}
+
+#[test]
+fn the_file_follows_the_tint_and_is_reset_when_edcas_closes() {
+    let game = game_folder("ground-tint-file");
+    let mut settings = test_settings();
+    settings.game_graphics.ground_tint = true;
+    settings.game_graphics.game_folder = game.display().to_string();
+    let mut journal = JournalData::new();
+    journal.bodies.push(BodyScan { body_name: "Ice ball".to_string(), planet_class: "Icy body".to_string(), ..Default::default() });
+    journal.status.body_name = "Ice ball".to_string();
+    let read = || std::fs::read_to_string(game.join(PARAMS_FILE)).unwrap();
+
+    let feed = Feed::new(&settings);
+    put_place(&feed, &journal);
+    let mut updater = Updater::default();
+    tick(&feed, &mut updater);
+    assert!(read().contains("x500 = 0.630\ny500 = 1.094"), "{}", read());
+    drop(updater);
+    assert!(read().contains("x500 = 0.000"), "{}", read());
+    std::fs::remove_dir_all(&game).unwrap();
+}
+
+#[test]
+fn the_star_light_and_the_rainbow_are_reset_when_edcas_closes_in_open_space() {
+    let game = game_folder("ground-tint-star-reset");
+    let mut settings = test_settings();
+    settings.game_graphics.game_folder = game.display().to_string();
+    let mut journal = JournalData::new();
+    journal.bodies.push(BodyScan { body_id: 0, body_name: "Red".to_string(), star_type: "M".to_string(), surface_temperature: 3000.0, ..Default::default() });
+    let read = || std::fs::read_to_string(game.join(PARAMS_FILE)).unwrap();
+
+    // At no body (no tint, clouds, dust or detail), the star's light alone, in a jump with the rainbow.
+    let feed = Feed::new(&settings);
+    let mut place = Place::of(&journal);
+    place.jump = Some("K".to_string());
+    *feed.place().lock().unwrap() = place;
+    let mut updater = Updater::default();
+    tick(&feed, &mut updater);
+    assert!(value(&read(), "w526") > 0.0 && value(&read(), "x527") == 1.0, "{}", read());
+    drop(updater);
+    assert!(value(&read(), "w526") == 0.0 && value(&read(), "x527") == 0.0, "the next system's light is not EDCAS's to know: {}", read());
+    std::fs::remove_dir_all(&game).unwrap();
+}
+
+#[test]
+fn the_huds_accents_are_elites_unless_the_player_picks_or_folds_them() {
+    let mut settings = test_settings();
+    let g = &mut settings.game_graphics;
+    // HUD Colour off: every accent row 0, whatever the accent settings say.
+    g.hud_active_colour = "#ff0000".to_string();
+    assert_eq!(HudLook::of(g).accents, [0.0; 10]);
+    // On: accents kept (way 0); a picked colour as light, its largest part 1; the others Elite's.
+    g.hud_colour = true;
+    assert_eq!(HudLook::of(g).accents, [0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+    g.hud_active_colour = String::new();
+    g.hud_warning_colour = "yellow".to_string();
+    g.hud_marked_colour = "#0000ff".to_string();
+    let accents = HudLook::of(g).accents;
+    assert!(accents[..4] == [0.0; 4] && accents[4] == 1.0 && accents[5] > 0.5 && accents[6] == 0.0 && accents[7..] == [0.0, 0.0, 1.0], "{accents:?}");
+    // Off: everything takes the parts' looks, as before, and no accent colour.
+    g.hud_keep_accents = false;
+    assert_eq!(HudLook::of(g).accents, [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+    let rows = HudLook::of(g).assignments();
+    for (name, value) in ACCENT_ROWS.iter().zip(["1.000", "0.000", "0.000", "0.000", "0.000", "0.000", "0.000", "0.000", "0.000", "0.000"]) {
+        assert!(rows.contains(&(name, value.to_string())), "{name}: {rows:?}");
+    }
+    // A new settings file keeps the accents.
+    assert!(crate::settings::game_graphics::GameGraphicsSettings::default().hud_keep_accents);
+}
+
+#[test]
+fn the_huds_colours_follow_their_settings_and_stay_when_edcas_closes() {
+    use crate::settings::game_graphics::GaugeLook;
+    let game = game_folder("ground-tint-hud");
+    let mut settings = test_settings();
+    settings.game_graphics.game_folder = game.display().to_string();
+    let read = || std::fs::read_to_string(game.join(PARAMS_FILE)).unwrap();
+
+    // Off by default: every row of the HUD is 0, Elite's colours.
+    let feed = Feed::new(&settings);
+    let mut updater = Updater::default();
+    tick(&feed, &mut updater);
+    for name in HUD_COLOUR_ROWS.iter().flatten().chain(GAUGE_ROWS.iter().flatten()).chain(HOLOGRAM_ROWS.iter().flatten()).chain(HUD_OWN_ROWS.iter().flatten()).chain(HUD_FADE_ROWS.iter().flatten()).chain(GAUGE_FADE_ROWS.iter().flatten()).chain(GAUGE_FADE_END_ROWS.iter().flatten()) {
+        assert_eq!(value(&read(), name), 0.0, "{name}: {}", read());
+    }
+    // On with the settings, wherever the ship is: the fuel bar's spectrum, the hue's turn in
+    // degrees and the brightness over Elite's, a gauge to the spectrum, a gauge to a colour
+    // (as light, its largest part 1).
+    let g = &mut settings.game_graphics;
+    (g.hud_gauges.fuel.look, g.hud_colour, g.hud_hue_shift, g.hud_brightness) = (GaugeLook::Spectrum, true, 180, 150);
+    g.hud_gauges.speed.look = GaugeLook::Spectrum;
+    g.hud_gauges.heat = crate::settings::game_graphics::GaugeSetting::of(GaugeLook::Colour, "#ff8000");
+    (g.hud_hologram, g.hud_hologram_colour) = (true, "#0080ff".to_string());
+    (g.hud_target_hologram, g.hud_target_hologram_colour) = (true, "#ff0000".to_string());
+    feed.set_settings(&settings);
+    tick(&feed, &mut updater);
+    let now = |name: &str| value(&read(), name);
+    assert_eq!((now("x533"), now("x534"), now("y534")), (1.0, 180.0, 0.5), "{}", read());
+    assert_eq!((now("x542"), now("y542"), now("x543"), now("y543")), (180.0, 0.5, 180.0, 0.5), "every part takes the colour by default: {}", read());
+    // A part of the HUD switched off keeps Elite's colours, the others stay turned.
+    settings.game_graphics.hud_parts.panels.look = PartLook::Elite;
+    feed.set_settings(&settings);
+    tick(&feed, &mut updater);
+    assert_eq!((now("x534"), now("y534"), now("x542"), now("x543")), (0.0, 0.0, 180.0, 180.0), "the panels left Elite's: {}", read());
+    // A part in one colour of its own: not turned, as bright as the setting says, and its
+    // colour as light in its own row; the other parts' own rows stay 0.
+    settings.game_graphics.hud_parts.panels.look = PartLook::Turned;
+    settings.game_graphics.hud_parts.radar = crate::settings::game_graphics::PartSetting { look: PartLook::Colour, colour: "#00ff00".to_string(), ..Default::default() };
+    feed.set_settings(&settings);
+    tick(&feed, &mut updater);
+    assert_eq!((now("x534"), now("x542"), now("x543"), now("y543")), (180.0, 180.0, 0.0, 0.5), "the radar is not turned: {}", read());
+    assert_eq!((now("y546"), now("z546"), now("w546"), now("z544"), now("z545")), (0.0, 1.0, 0.0, 0.0, 0.0), "the radar's own colour: {}", read());
+    assert_eq!((now("x549"), now("z549"), now("x547")), (0.0, 0.0, 0.0), "one colour alone does not fade: {}", read());
+    // A second colour: the radar's fades into it across the picture, or up it; the other
+    // parts' fades stay 0, and so does the radar's once its look is another.
+    settings.game_graphics.hud_parts.radar.fade_to = "#0000ff".to_string();
+    feed.set_settings(&settings);
+    tick(&feed, &mut updater);
+    assert_eq!((now("x549"), now("y549"), now("z549"), now("w549"), now("x547"), now("x548")), (1.0, 0.0, 0.0, 1.0, 0.0, 0.0), "the radar fades to blue: {}", read());
+    assert_eq!((now("y546"), now("z546"), now("w546")), (0.0, 1.0, 0.0), "from its own colour: {}", read());
+    settings.game_graphics.hud_parts.radar.fade_way = FadeWay::Up;
+    feed.set_settings(&settings);
+    tick(&feed, &mut updater);
+    assert_eq!(now("x549"), 2.0, "up the picture: {}", read());
+    settings.game_graphics.hud_parts.radar.look = PartLook::Turned;
+    feed.set_settings(&settings);
+    tick(&feed, &mut updater);
+    assert_eq!((now("x549"), now("w549"), now("z546")), (0.0, 0.0, 0.0), "a turned part does not fade: {}", read());
+    assert_eq!((now("x536"), now("y536"), now("z536"), now("w536")), (1.0, 0.0, 0.0, 0.0), "the speed: {}", read());
+    assert_eq!((now("x535"), now("y535"), now("w535")), (0.0, 1.0, 0.0), "the heat: {}", read());
+    assert!((now("z535") - (128.0f32 / 255.0).powf(2.2)).abs() < 0.001, "the heat's green as light: {}", read());
+    assert_eq!(now("x537"), 0.0, "the shields stay Elite's: {}", read());
+    // The fuel bar is a gauge like the others: a colour of its own in place of the spectrum.
+    assert_eq!((now("y533"), now("z533"), now("w533")), (0.0, 0.0, 0.0), "the fuel bar in the spectrum has no colour: {}", read());
+    settings.game_graphics.hud_gauges.fuel = crate::settings::game_graphics::GaugeSetting::of(GaugeLook::Colour, "#00ff00");
+    feed.set_settings(&settings);
+    tick(&feed, &mut updater);
+    assert_eq!((now("x533"), now("y533"), now("z533"), now("w533")), (0.0, 0.0, 1.0, 0.0), "the fuel bar's own colour: {}", read());
+    assert_eq!((now("x554"), now("w592")), (0.0, 0.0), "one colour alone does not fade: {}", read());
+    // A second colour: the gauge fades into it along itself, through the mix of the two half
+    // way (green and red as light: yellow), or through a third colour.
+    settings.game_graphics.hud_gauges.fuel.fade_to = "#ff0000".to_string();
+    feed.set_settings(&settings);
+    tick(&feed, &mut updater);
+    assert_eq!((now("x554"), now("y554"), now("z554"), now("w554")), (1.0, 1.0, 1.0, 0.0), "the fuel bar's fade, half way: {}", read());
+    assert_eq!((now("y592"), now("z592"), now("w592"), now("z533"), now("x555")), (1.0, 0.0, 0.0, 1.0, 0.0), "the fuel bar's fade, its end: {}", read());
+    settings.game_graphics.hud_gauges.fuel.fade_mid = "#0000ff".to_string();
+    feed.set_settings(&settings);
+    tick(&feed, &mut updater);
+    assert_eq!((now("x554"), now("y554"), now("z554"), now("w554"), now("y592")), (1.0, 0.0, 0.0, 1.0, 1.0), "the fuel bar's fade through blue: {}", read());
+    settings.game_graphics.hud_gauges.fuel.look = GaugeLook::Spectrum;
+    feed.set_settings(&settings);
+    tick(&feed, &mut updater);
+    assert_eq!((now("x554"), now("w554"), now("y592")), (0.0, 0.0, 0.0), "the spectrum does not fade: {}", read());
+    assert_eq!((now("y540"), now("w540")), (0.0, 1.0), "the hologram: {}", read());
+    assert!((now("z540") - (128.0f32 / 255.0).powf(2.2)).abs() < 0.001, "the hologram's green as light: {}", read());
+    assert_eq!((now("y541"), now("z541"), now("w541")), (1.0, 0.0, 0.0), "the target's hologram: {}", read());
+    // The hue and the brightness count only with the HUD's colour switched on.
+    settings.game_graphics.hud_colour = false;
+    feed.set_settings(&settings);
+    tick(&feed, &mut updater);
+    assert_eq!((now("x534"), now("y534"), now("x542"), now("x543"), now("z546")), (0.0, 0.0, 0.0, 0.0, 0.0), "{}", read());
+    // They are the player's choice, not a place's look: they stay with EDCAS closed.
+    drop(updater);
+    assert_eq!((now("x533"), now("x536"), now("y535"), now("w540")), (1.0, 1.0, 1.0, 1.0), "{}", read());
+    // A hologram's switch off: Elite's again, and the other one keeps its colour.
+    settings.game_graphics.hud_hologram = false;
+    assert_eq!(HudLook::of(&settings.game_graphics).holograms, [[0.0; 3], [1.0, 0.0, 0.0]]);
+    std::fs::remove_dir_all(&game).unwrap();
+}
+
+#[test]
+fn the_gauges_rows_are_the_shaders() {
+    let rows: Vec<String> = crate::shader_mods::GAUGES.iter().map(|g| format!("{} x{}", g.name, g.row)).collect();
+    let ours: Vec<String> = GameGraphicsSettings::default().hud_gauges.list().iter().zip(GAUGE_ROWS).map(|((name, _), row)| format!("{name} {}", row[0])).collect();
+    assert_eq!(rows, ours);
+    assert_eq!(crate::shader_mods::HUD_ROW, 534);
+    for (names, hologram) in HOLOGRAM_ROWS.iter().zip(&crate::shader_mods::HOLOGRAMS) {
+        assert_eq!(names.map(str::to_string), ["y", "z", "w"].map(|part| format!("{part}{}", hologram.row)), "{}", hologram.name);
+    }
+}
+
+#[test]
+fn tint_and_clouds_share_the_file_and_the_clouds_reset_on_close() {
+    let game = game_folder("ground-tint-clouds");
+    std::fs::write(game.join(PARAMS_FILE), "x500 = 0.7\nx503 = 0.5\nx505 = 0.35\n").unwrap();
+    let mut settings = test_settings();
+    settings.game_graphics.ground_tint = true;
+    settings.game_graphics.planet_clouds = true;
+    settings.game_graphics.game_folder = game.display().to_string();
+    let mut journal = JournalData::new();
+    journal.bodies.push(cold_n2());
+    let read = || std::fs::read_to_string(game.join(PARAMS_FILE)).unwrap();
+
+    let feed = Feed::new(&settings);
+    put_place(&feed, &journal);
+    let mut updater = Updater::default();
+    tick(&feed, &mut updater);
+    assert!(read().contains("x503 = 0.000") && read().contains("x505 = 0.35"), "not at a body: {}", read());
+
+    // Arriving at the body writes the full values at once (3DMigoto does the fading).
+    journal.status.body_name = "Cold N2".to_string();
+    put_place(&feed, &journal);
+    tick(&feed, &mut updater);
+    let text = read();
+    assert!(text.contains("x500 = 0.630") && text.contains("x503 = 0.173") && text.contains("y503 = 8.000"), "{text}");
+    assert!(text.contains("z505 = 0.100"), "{text}");
+    assert!(text.contains("x505 = 0.35") && text.matches("x503 =").count() == 1, "{text}");
+
+    // A hand edit of x505 survives the next write.
+    std::fs::write(game.join(PARAMS_FILE), format!("{}x505 = 0.5\n", text.replace("x505 = 0.35\n", ""))).unwrap();
+    settings.game_graphics.planet_clouds_strength = 100;
+    feed.set_settings(&settings);
+    tick(&feed, &mut updater);
+    assert!(read().contains("x505 = 0.5\n") && read().contains("x504 = 0.480"), "{}", read());
+
+    drop(updater);
+    let text = read();
+    assert!(text.contains("x500 = 0.000") && text.contains("x503 = 0.000") && text.contains("x505 = 0.5\n"), "{text}");
+    std::fs::remove_dir_all(&game).unwrap();
+}
+
+#[test]
+fn the_fog_follows_the_body_the_setting_and_the_lack_of_air() {
+    let game = game_folder("ground-tint-fog");
+    let mut settings = test_settings();
+    settings.game_graphics.planet_clouds = true;
+    settings.game_graphics.game_folder = game.display().to_string();
+    let read = || std::fs::read_to_string(game.join(PARAMS_FILE)).unwrap();
+    // 6 e: pure CO2, 804.6 Pa, 156.03 K, radius 564697 m, here at a strength of 72 %.
+    let six_e = six_e();
+    settings.game_graphics.planet_clouds_strength = 72;
+    let feed = Feed::new(&settings);
+    let mut updater = Updater::default();
+    *feed.place().lock().unwrap() = Place { body_name: "6 e".to_string(), bodies: vec![six_e, BodyScan { body_name: "Rock".to_string(), ..Default::default() }], ..Default::default() };
+    tick(&feed, &mut updater);
+    let text = read();
+    assert_eq!((value(&text, "x507"), value(&text, "w507")), (0.094, 564_697.0), "{text}");
+    assert!(text.contains("x503 = 0.") && value(&text, "x503") > 0.0, "{text}");
+
+    // The setting off: no density, the radius stays.
+    settings.game_graphics.planet_fog = false;
+    feed.set_settings(&settings);
+    tick(&feed, &mut updater);
+    assert_eq!((value(&read(), "x507"), value(&read(), "w507")), (0.0, 564_697.0), "{}", read());
+    settings.game_graphics.planet_fog = true;
+    feed.set_settings(&settings);
+    tick(&feed, &mut updater);
+    assert_eq!(value(&read(), "x507"), 0.094);
+
+    // An airless body: x503 and x507 go to 0, so the fog doesn't stay on it, and the radius and
+    // air are its own (its scan has no radius here: 0), not 6 e's.
+    feed.place().lock().unwrap().body_name = "Rock".to_string();
+    tick(&feed, &mut updater);
+    let text = read();
+    assert_eq!((value(&text, "x503"), value(&text, "x507"), value(&text, "w507")), (0.0, 0.0, 0.0), "{text}");
+    assert_eq!((value(&text, "z550"), value(&text, "y502")), (0.0, 0.0), "{text}");
+
+    drop(updater);
+    std::fs::remove_dir_all(&game).unwrap();
+}
+
+#[test]
+fn the_look_settings_start_at_what_the_shader_looked_right_with_on_6_e() {
+    let mut g = GameGraphicsSettings { planet_clouds: true, planet_clouds_strength: 72, ..Default::default() };
+    let get = |g: &GameGraphicsSettings, name: &str| {
+        clouds_at(g, Some(&six_e())).clouds.assignments().into_iter().find(|(n, _)| *n == name).unwrap().1
+    };
+    let all = |g: &GameGraphicsSettings, names: [&str; 4]| names.map(|n| get(g, n));
+    assert_eq!(all(&g, ["x507", "z505", "y507", "x508"]), ["0.094", "0.100", "800", "0.500"]);
+    assert_eq!(get(&g, "x509"), "1.000");
+
+    g.planet_fog_density = 200;
+    assert_eq!(get(&g, "x507"), "0.188");
+    g.planet_fog_density = 0;
+    assert_eq!(get(&g, "x507"), "0.000");
+    g.planet_fog_density = 100;
+
+    g.planet_fog_depth = 1500;
+    assert_eq!(get(&g, "y507"), "1500");
+    // Out of range values from an edited settings file are held to the range.
+    g.planet_fog_depth = 5;
+    assert_eq!(get(&g, "y507"), "100");
+    g.planet_fog_depth = 9999;
+    assert_eq!(get(&g, "y507"), "3000");
+    // The depth is written with the fog off too: only the density goes.
+    g.planet_fog = false;
+    assert_eq!((get(&g, "x507"), get(&g, "y507")), ("0.000".to_string(), "3000".to_string()));
+    g.planet_fog = true;
+    g.planet_fog_depth = 800;
+
+    g.planet_cloud_thickness = 300;
+    assert_eq!(get(&g, "z505"), "0.300");
+    g.planet_cloud_thickness = 0;
+    assert_eq!(get(&g, "z505"), "0.000");
+    g.planet_cloud_thickness = 100;
+
+    g.planet_cloud_softness = 200;
+    assert_eq!(get(&g, "x508"), "1.000");
+    // 0 would be the shader's own 0.5, so 0 % writes the least instead.
+    g.planet_cloud_softness = 0;
+    assert_eq!(get(&g, "x508"), "0.010");
+    g.planet_cloud_softness = 9999;
+    assert_eq!(get(&g, "x508"), "1.500", "held to 300 %");
+
+    g.planet_canopy_frost_strength = 50;
+    assert_eq!(get(&g, "x509"), "0.500");
+    g.planet_canopy_frost_strength = 300;
+    assert_eq!(get(&g, "x509"), "3.000");
+    g.planet_canopy_frost_strength = 9999;
+    assert_eq!(get(&g, "x509"), "3.000", "held to 300 %");
+    // The shader reads 0 as its default 1, so 0 % and the toggle off write the least instead.
+    g.planet_canopy_frost_strength = 0;
+    assert_eq!(get(&g, "x509"), "0.001");
+    g.planet_canopy_frost_strength = 100;
+    g.planet_canopy_frost = false;
+    assert_eq!(get(&g, "x509"), "0.001");
+    g.planet_canopy_frost = true;
+    assert_eq!(get(&g, "x509"), "1.000");
+
+    // Without a body nothing of it is written but the switches and the body's rows at 0.
+    let none = clouds_at(&g, None).clouds.assignments();
+    assert_eq!(none.iter().map(|(n, _)| *n).collect::<Vec<_>>(), ["x503", "x507", "x521", "y502", "x550", "y550", "z550", "w550", "w507", "x522"]);
+}
+
+#[test]
+fn changing_a_look_setting_rewrites_the_file() {
+    let game = game_folder("ground-tint-look");
+    let mut settings = test_settings();
+    settings.game_graphics.planet_clouds = true;
+    settings.game_graphics.planet_clouds_strength = 72;
+    settings.game_graphics.game_folder = game.display().to_string();
+    let read = || std::fs::read_to_string(game.join(PARAMS_FILE)).unwrap();
+    let feed = Feed::new(&settings);
+    let mut updater = Updater::default();
+    *feed.place().lock().unwrap() = Place { body_name: "6 e".to_string(), bodies: vec![six_e()], ..Default::default() };
+    tick(&feed, &mut updater);
+    let text = read();
+    assert_eq!((value(&text, "x507"), value(&text, "z505"), value(&text, "y507"), value(&text, "x508")), (0.094, 0.1, 800.0, 0.5), "{text}");
+    assert_eq!(value(&text, "x509"), 1.0, "{text}");
+
+    for (change, name, wanted) in [
+        (&|g: &mut GameGraphicsSettings| g.planet_fog_density = 200, "x507", 0.188),
+        (&|g: &mut GameGraphicsSettings| g.planet_fog_depth = 1500, "y507", 1500.0),
+        (&|g: &mut GameGraphicsSettings| g.planet_cloud_thickness = 200, "z505", 0.2),
+        (&|g: &mut GameGraphicsSettings| g.planet_cloud_softness = 0, "x508", 0.01),
+        (&|g: &mut GameGraphicsSettings| g.planet_canopy_frost_strength = 50, "x509", 0.5),
+        (&|g: &mut GameGraphicsSettings| g.planet_canopy_frost = false, "x509", 0.001),
+        (&|g: &mut GameGraphicsSettings| {
+            g.planet_canopy_frost = true;
+            g.planet_canopy_frost_strength = 0;
+        }, "x509", 0.001),
+        (&|g: &mut GameGraphicsSettings| g.planet_canopy_frost_strength = 200, "x509", 2.0),
+    ] as [(&dyn Fn(&mut GameGraphicsSettings), &str, f32); 8]
+    {
+        change(&mut settings.game_graphics);
+        feed.set_settings(&settings);
+        tick(&feed, &mut updater);
+        assert_eq!(value(&read(), name), wanted, "{name}: {}", read());
+    }
+    // The earlier changes stay in the later writes.
+    let text = read();
+    assert_eq!((value(&text, "x507"), value(&text, "y507"), value(&text, "z505"), value(&text, "x508")), (0.188, 1500.0, 0.2, 0.01), "{text}");
+    assert_eq!(value(&text, "x509"), 2.0, "{text}");
+
+    drop(updater);
+    std::fs::remove_dir_all(&game).unwrap();
+}
+
+#[test]
+fn a_fixed_colour_keeps_the_ground_light_and_stays_after_closing() {
+    let ice = fixed((0xa8, 0xc8, 0xff), 0.7);
+    let brightness = 0.299 * ice.colour[0] + 0.587 * ice.colour[1] + 0.114 * ice.colour[2];
+    assert!((brightness - 1.0).abs() < 1e-5, "{ice:?}");
+    assert!(ice.colour[2] > ice.colour[0]);
+    assert_eq!(fixed((0, 0, 0), 0.7), Tint::NONE);
+
+    let game = game_folder("ground-tint-fixed");
+    let mut settings = test_settings();
+    settings.game_graphics.ground_tint = true;
+    settings.game_graphics.ground_tint_mode = TintMode::Fixed;
+    settings.game_graphics.game_folder = game.display().to_string();
+    let feed = Feed::new(&settings); // at no body: a fixed colour doesn't care
+    let mut updater = Updater::default();
+    tick(&feed, &mut updater);
+    drop(updater);
+    let text = std::fs::read_to_string(game.join(PARAMS_FILE)).unwrap();
+    assert!(text.contains("x500 = 0.700"), "{text}");
+    std::fs::remove_dir_all(&game).unwrap();
+}
+
+#[test]
+fn the_game_folder_is_found_from_a_proton_journal_folder() {
+    let tmp = std::env::temp_dir().join(format!("edcas-ground-tint-{}", std::process::id()));
+    let steamapps = tmp.join("steamapps");
+    let journal = steamapps.join("compatdata/359320/pfx/drive_c/users/steamuser/Saved Games/Frontier Developments/Elite Dangerous");
+    let game = steamapps.join("common/Elite Dangerous/Products/elite-dangerous-odyssey-64");
+    std::fs::create_dir_all(&journal).unwrap();
+    std::fs::create_dir_all(&game).unwrap();
+    let mut settings = test_settings();
+    settings.journal_reader.journal_directory = journal.display().to_string();
+    assert_eq!(game_dir(&settings), Some(game.clone()));
+    settings.game_graphics.game_folder = "/elsewhere".to_string();
+    assert_eq!(game_dir(&settings), Some(PathBuf::from("/elsewhere")));
+    std::fs::remove_dir_all(&tmp).unwrap();
+}
+
+#[test]
+fn the_writer_writes_the_wanted_values_when_they_change_without_any_gui() {
+    let game = game_folder("ground-tint-writes");
+    let mut settings = test_settings();
+    settings.game_graphics.planet_clouds = true;
+    settings.game_graphics.game_folder = game.display().to_string();
+    let read = || std::fs::read_to_string(game.join(PARAMS_FILE)).unwrap();
+
+    // Only the feed: no App, no GUI frame anywhere.
+    let feed = Feed::new(&settings);
+    let mut updater = Updater::default();
+    tick(&feed, &mut updater);
+    assert_eq!(value(&read(), "x503"), 0.0, "written as soon as the writer runs");
+
+    // The journal reader publishes the arrival at the planet: the values are there at
+    // once, in full, for 3DMigoto to fade to.
+    *feed.place().lock().unwrap() = Place { body_name: "Cold N2".to_string(), bodies: vec![cold_n2()], ..Default::default() };
+    tick(&feed, &mut updater);
+    let text = read();
+    assert_eq!(value(&text, "x503"), 0.173, "{text}");
+    assert_eq!(value(&text, "y503"), 8.0, "{text}");
+    assert_eq!(value(&text, "x504"), 0.336, "the slab: {text}");
+    assert_eq!(value(&text, "z505"), 0.1, "{text}");
+
+    // Leaving writes x503 = 0 and leaves the clouds' look as it was: only the coverage fades out.
+    *feed.place().lock().unwrap() = Place::default();
+    tick(&feed, &mut updater);
+    let text = read();
+    assert_eq!(value(&text, "x503"), 0.0, "{text}");
+    assert_eq!(value(&text, "y503"), 8.0, "{text}");
+    assert_eq!(value(&text, "x504"), 0.336, "{text}");
+
+    // A settings change is written too.
+    *feed.place().lock().unwrap() = Place { body_name: "Cold N2".to_string(), bodies: vec![cold_n2()], ..Default::default() };
+    settings.game_graphics.planet_clouds_strength = 100;
+    feed.set_settings(&settings);
+    tick(&feed, &mut updater);
+    assert_eq!(value(&read(), "x504"), 0.48, "full strength: {}", read());
+
+    // Switching the slab off writes the thin shell: z505 = 0 and the thin opacity.
+    settings.game_graphics.planet_clouds_volumetric = false;
+    feed.set_settings(&settings);
+    tick(&feed, &mut updater);
+    assert_eq!(value(&read(), "z505"), 0.0, "thin shell: {}", read());
+    assert_eq!(value(&read(), "x504"), 0.144, "thin shell: {}", read());
+    settings.game_graphics.planet_clouds_volumetric = true;
+    feed.set_settings(&settings);
+    tick(&feed, &mut updater);
+    assert_eq!(value(&read(), "z505"), 0.1, "slab again: {}", read());
+
+    // The file isn't rewritten while nothing changed (3DMigoto would re-read it for nothing).
+    let before = std::fs::metadata(game.join(PARAMS_FILE)).unwrap().modified().unwrap();
+    thread::sleep(Duration::from_millis(30));
+    tick(&feed, &mut updater);
+    assert_eq!(std::fs::metadata(game.join(PARAMS_FILE)).unwrap().modified().unwrap(), before);
+
+    drop(updater);
+    assert_eq!(value(&read(), "x503"), 0.0);
+    std::fs::remove_dir_all(&game).unwrap();
+}
+
+#[test]
+fn the_writer_thread_follows_the_journal_reader_and_the_settings_by_itself() {
+    let game = game_folder("ground-tint-thread");
+    let mut settings = test_settings();
+    settings.game_graphics.ground_tint = true;
+    settings.game_graphics.ground_tint_mode = TintMode::Fixed;
+    settings.game_graphics.game_folder = game.display().to_string();
+    let read = || std::fs::read_to_string(game.join(PARAMS_FILE)).unwrap_or_default();
+    let wait_for = |what: &str, ok: &dyn Fn(&str) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !ok(&read()) {
+            assert!(Instant::now() < deadline, "{what}: {}", read());
+            thread::sleep(Duration::from_millis(20));
+        }
+    };
+
+    // Nothing here draws a frame or drains a channel: the thread alone gets the values
+    // from the place the reader fills and from the settings handed over.
+    let tint = GroundTint::start(&settings);
+    wait_for("first write", &|t| t.contains("x500 = 0.700"));
+    settings.game_graphics.ground_tint = false;
+    tint.sync(&settings);
+    wait_for("settings change", &|t| value_below(t, "x500", 0.7));
+    settings.game_graphics.ground_tint = true;
+    settings.game_graphics.ground_tint_mode = TintMode::PerPlanet;
+    tint.sync(&settings);
+    *tint.place().lock().unwrap() = Place {
+        body_name: "Ice ball".to_string(),
+        bodies: vec![BodyScan { body_name: "Ice ball".to_string(), planet_class: "Icy body".to_string(), ..Default::default() }],
+        ..Default::default()
+    };
+    wait_for("arrival", &|t| t.contains("y500 = 1.094"));
+
+    drop(tint);
+    assert!(read().contains("x500 = 0.000"), "reset when the thread ends: {}", read());
+    std::fs::remove_dir_all(&game).unwrap();
+}
+
+fn value_below(text: &str, name: &str, limit: f32) -> bool {
+    text.lines().any(|l| l.strip_prefix(&format!("{name} = ")).and_then(|v| v.trim().parse::<f32>().ok()).is_some_and(|v| v < limit))
+}
