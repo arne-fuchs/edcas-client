@@ -915,7 +915,7 @@ float leeShelter(Dust d, int2 pixel, bool alt, float groundM, float metresPerDep
 	if (!terrainPlane(pixel, alt, groundM, metresPerDepth, slope, slopeX, slopeY, reach, true, plane))
 		return 1;
 	// Into the planet's frame, as a view ray is (viewRay), and facing up.
-	float3 n = plane.x * cb1[277].xyz + plane.y * cb1[278].xyz + plane.z * cb1[279].xyz;
+	float3 n = plane.x * cb1[276].xyz + plane.y * cb1[277].xyz + plane.z * cb1[278].xyz;
 	n = float3(dot(cb1[19].xyz, n), dot(cb1[20].xyz, n), dot(cb1[21].xyz, n));
 	float upward = dot(n, d.up);
 	// The fall along the wind, metres a metre: a surface that rises h' along the wind has its normal along (-h', 1).
@@ -950,7 +950,7 @@ float4 groundDust(float3 v0, float3 v1, Ray ray)
 	float pixelAngle = max(length(ddx(dir)), length(ddy(dir)));
 	// For the picture's pixels round this one (the dust's light, below): the length along a ray
 	// per metre of view depth, how it changes from texel to texel, and the picture's pixels a texel.
-	float alongPerDepth = length(v1) / dot(v1, cb1[279].xyz);
+	float alongPerDepth = length(v1) / dot(v1, cb1[278].xyz);
 	float2 alongStep = float2(ddx(alongPerDepth), ddy(alongPerDepth));
 	// The depth's pixels a texel of this pass, from the picture's place itself: taken as the step from
 	// one texel's depth pixel to the next (a whole number cut off) it was right only where the depth is
@@ -968,7 +968,7 @@ float4 groundDust(float3 v0, float3 v1, Ray ray)
 	float2 pixelsPerTexel = max(abs(float2(ddx(place.x), ddy(place.y))) * float2(depthWidth, depthHeight), 0.25);
 	// And for pixels any distance off (groundLightDisc): the ray over its view depth, across and up
 	// the view. It changes by the same amount from pixel to pixel all over the picture.
-	float2 slope = float2(dot(v1, cb1[277].xyz), dot(v1, cb1[278].xyz)) / dot(v1, cb1[279].xyz);
+	float2 slope = float2(dot(v1, cb1[276].xyz), dot(v1, cb1[277].xyz)) / dot(v1, cb1[278].xyz);
 	float2 slopeX = ddx(slope) / pixelsPerTexel.x, slopeY = ddy(slope) / pixelsPerTexel.y;
 	float3 rel = dir * ground;
 	float3 normal = normalize(cross(ddx(rel), ddy(rel)) + 1e-30);

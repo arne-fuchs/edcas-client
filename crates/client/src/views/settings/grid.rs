@@ -276,6 +276,20 @@ impl SettingsView {
                         ],
                     },
                 ]);
+                // The draw distance lives in the game's Custom file, not the override file: its own switch.
+                let lod = g.options.get(game_graphics::DRAW_DISTANCE.id);
+                let (lod_status, lod_warning) = self.draw_status.clone().unwrap_or_default();
+                rows.extend([
+                    GridRow { cells: vec![CellType::Header(game_graphics::DRAW_DISTANCE.group)] },
+                    GridRow {
+                        cells: vec![
+                            CellType::Label(game_graphics::DRAW_DISTANCE.label.to_string()),
+                            CellType::BoolValue(lod.is_some_and(|c| c.enabled)),
+                            CellType::StringValue(lod.map(|c| c.value.clone()).unwrap_or_default()),
+                        ],
+                    },
+                    GridRow { cells: vec![CellType::Info(lod_status, lod_warning)] },
+                ]);
                 let mut group = "";
                 for o in game_graphics::OPTIONS {
                     if o.group != group {
@@ -502,7 +516,7 @@ impl SettingsView {
                 rows.push(GridRow { cells });
                 rows.push(info(text, false));
                 if old_runtime {
-                    rows.push(info("A newer 3DMigoto build is ready: it keeps the compiled shaders, so the game no longer compiles them at every start (30 to 50 s), it reads every line of EDHM's settings (EDHM's cockpit lighting needs it), and it can run the Temporal Anti-Aliasing (beta). Press Update (close the game first on Windows).".to_string(), false));
+                    rows.push(info("A newer 3DMigoto build is ready: it keeps the compiled shaders, so the game no longer compiles them at every start (30 to 50 s), it reads every line of EDHM's settings (EDHM's cockpit lighting needs it), and it can run the Temporal Anti-Aliasing (beta) and keeps it steady through fast turns. Press Update (close the game first on Windows).".to_string(), false));
                 }
                 if !damage.is_empty() {
                     rows.push(info("⚠ Another installer changed the game folder (most often EDHM's, or what EDHM left behind: uninstalling EDHM keeps its d3d11.dll). Press Repair (close the game first on Windows); EDCAS also repairs it by itself when the game closes.".to_string(), true));

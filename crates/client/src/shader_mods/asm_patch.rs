@@ -50,7 +50,7 @@ pub fn tint(asm: &str) -> Result<String, String> {
 /// strength; 1 + (colour − 1) × strength, so an unset row changes nothing; `x527` blends it into
 /// the witch-space rainbow, see [`tint_block`]). `source` is the
 /// register the shader reads the colour from (`cb2[40]` in the sun pass, `cb1[8]` in the sky
-/// pass, `cb1[293]` in the forward shaders: rings, glass, effects); every read of it becomes
+/// pass, `cb1[292]` in the forward shaders: rings, glass, effects); every read of it becomes
 /// the tinted register, worked out once after the declarations. A constant register is only
 /// ever a source operand, so the op does not matter. Proven in the RenderDoc replay before the
 /// game ran it (`ed-captures/star-light/`, 2026-11-09).
@@ -333,14 +333,14 @@ pub(super) fn colour_move(line: &str) -> Option<&str> {
 /// The declaration of IniParams, the texture 3DMigoto binds at `t120`.
 pub(super) const T120_DECL: &str = "dcl_resource_texture1d (float,float,float,float) t120";
 
-/// `dp3 rX.y, rN.xyzx, cb1[277].xyzx`: the normal's encoding: its line and N, the normal before it
+/// `dp3 rX.y, rN.xyzx, cb1[276].xyzx`: the normal's encoding: its line and N, the normal before it
 /// is encoded.
 pub(super) fn encode_of(lines: &[String]) -> Option<(usize, String)> {
     lines.iter().enumerate().find_map(|(i, l)| {
         let rest = l.strip_prefix("dp3 ")?;
         let parts: Vec<&str> = rest.split(", ").collect();
         let [dest, normal, light] = parts.as_slice() else { return None };
-        (dest.strip_suffix(".y").is_some_and(is_register) && *light == "cb1[277].xyzx").then_some(())?;
+        (dest.strip_suffix(".y").is_some_and(is_register) && *light == "cb1[276].xyzx").then_some(())?;
         normal.strip_suffix(".xyzx").filter(|r| is_register(r)).map(|r| (i, r.to_string()))
     })
 }
@@ -355,7 +355,7 @@ pub(super) fn changes_colour(l: &str, src: &str) -> bool {
 /// The ground shader's `tint` with the ground detail on top: layers of colour and relief from
 /// the textures of `ground_detail`, picked by the ground type (`x514`). `asm` is a tinted ground
 /// shader ([`tint`]'s result); the block from [`GROUND_DETAIL`] goes in just before the normal
-/// is encoded (`dp3 rN.y, rM.xyzx, cb1[277].xyzx`). Port of `ground_tint.detail`, whose
+/// is encoded (`dp3 rN.y, rM.xyzx, cb1[276].xyzx`). Port of `ground_tint.detail`, whose
 /// docstring says how it works.
 pub fn detail(asm: &str) -> Result<String, String> {
     const MARKER: &str = "// EDCAS planet ground tint";
@@ -568,7 +568,7 @@ pub fn gloss(asm: &str) -> Result<String, String> {
         let r = l.strip_prefix("max o0.x, ")?.strip_suffix(".w, l(0.001000)")?;
         is_register(r).then(|| r.to_string())
     });
-    // `mov o2.xyzw, rK.xyzw` or `.xywz`: K.xy is the F0 (50fd337fd22daec6, 695ededf10e98696); the
+    // `mov o2.xyzw, rK.xyzw` or `.xywz`: K.xy is the F0 (d02d950e3f3134c6, 333d2d35355b0a99); the
     // other shader writes o2.xy itself.
     let copy = lines.iter().find_map(|l| {
         let r = l.strip_prefix("mov o2.xyzw, ")?;

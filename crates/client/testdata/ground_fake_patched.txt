@@ -1,7 +1,7 @@
 ps_5_0
 dcl_globalFlags refactoringAllowed
 dcl_constantbuffer CB0[12], immediateIndexed
-dcl_constantbuffer CB1[294], immediateIndexed
+dcl_constantbuffer CB1[293], immediateIndexed
 dcl_constantbuffer CB2[59], immediateIndexed
 dcl_constantbuffer CB11[43], immediateIndexed
 dcl_sampler s0, mode_default
@@ -5047,7 +5047,7 @@ and r34.x, r34.x, r34.y
 movc r1.xyz, r34.xxxx, l(1.000000, 1.000000, 1.000000, 0.000000), r1.xyzx
 eq r34.x, r33.y, l(8.000000)
 movc r1.xyz, r34.xxxx, r32.wwww, r1.xyzx
-dp3 r2.y, r0.xyzx, cb1[277].xyzx
+dp3 r2.y, r0.xyzx, cb1[276].xyzx
 mov o0.xyzw, r0.xyzw
 mov o2.xyzw, r3.xywz
 mov o1.xyzw, r1.xyzw

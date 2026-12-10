@@ -338,6 +338,7 @@ impl SettingsView {
                         info!("Updated game graphics folder: '{}'", value.trim());
                         settings.game_graphics.folder = value.trim().to_string();
                         self.sync_graphics(settings);
+                        self.sync_draw_distance(settings);
                     }
                     Some(label) => {
                         if let Some(o) = game_graphics::option_by_label(label) {
@@ -346,7 +347,11 @@ impl SettingsView {
                                 Ok(v) => {
                                     info!("Game graphics override {}: {}", o.id, v);
                                     settings.game_graphics.options.insert(o.id.to_string(), OverrideChoice { enabled: true, value: v });
-                                    self.sync_graphics(settings);
+                                    if o.id == game_graphics::DRAW_DISTANCE.id {
+                                        self.sync_draw_distance(settings);
+                                    } else {
+                                        self.sync_graphics(settings);
+                                    }
                                 }
                                 Err(e) => self.feedback = Some(e),
                             }
@@ -508,6 +513,25 @@ impl SettingsView {
                         }
                     }
                     self.sync_graphics(settings);
+                }
+                Some(label) if label == game_graphics::DRAW_DISTANCE.label => {
+                    let o = &game_graphics::DRAW_DISTANCE;
+                    let choice = settings
+                        .game_graphics
+                        .options
+                        .entry(o.id.to_string())
+                        .or_insert_with(|| OverrideChoice { enabled: false, value: o.suggested.to_string() });
+                    choice.enabled = !choice.enabled;
+                    if choice.enabled {
+                        // A value the player set in the file by hand is kept, not replaced by the suggestion.
+                        if let Some(own) = game_graphics::graphics_dir(settings).and_then(|d| crate::draw_distance::hand_set(&d)) {
+                            info!("Model draw distance: took {own} from the game's file");
+                            settings.game_graphics.options.insert(o.id.to_string(), OverrideChoice { enabled: true, value: own });
+                        }
+                    }
+                    let choice = &settings.game_graphics.options[o.id];
+                    info!("Toggled model draw distance: {} ({})", choice.enabled, choice.value);
+                    self.sync_draw_distance(settings);
                 }
                 Some(label) => {
                     if let Some(o) = game_graphics::option_by_label(label) {

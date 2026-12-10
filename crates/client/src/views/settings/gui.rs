@@ -135,7 +135,10 @@ fn topic_hint(ui: &mut Ui, topic: &str) {
              game's own, beyond what the in-game menu offers. With Manage on, EDCAS writes the overrides you \
              switch on into every quality level, removes the ones you switch off, and leaves everything else in \
              the file alone. Your original file is kept next to it (.edcas-original); Restore puts it back. \
-             Restart the game after a change.",
+             Restart the game after a change. Model Draw Distance is not in that file: the game keeps it in \
+             Custom.x.y.fxcfg beside it and writes that file itself, so EDCAS changes its one line only while \
+             the game is closed, sets it again at its start and when this page opens if the game put its own \
+             back, keeps the original as .edcas-original and puts its value back when you switch it off.",
         _ => return,
     };
     ui.add_space(6.0);

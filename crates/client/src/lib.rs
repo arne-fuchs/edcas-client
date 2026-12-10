@@ -13,7 +13,7 @@
 //! - **Game graphics:** `shader_mods` (installs the 3DMigoto mods), `ground_tint` (writes the
 //!   values the shaders read), `ground_detail`, `planet_clouds`, `planet_dust`, `post_effects`,
 //!   `star_light`, `black_hole`, `info_panel`, `game_graphics` (the game's graphics XML),
-//!   `diagnostics`.
+//!   `draw_distance` (the game's `LODDistanceScale` in its Custom fxcfg), `diagnostics`.
 //! - **Settings and updates:** `settings` (the settings file), `updater` (self-update with the
 //!   signature check), `build_info`.
 
@@ -29,6 +29,7 @@ pub mod cartography;
 pub mod diagnostics;
 pub mod direct_upload;
 pub mod download;
+pub mod draw_distance;
 pub mod eddn;
 pub mod game_graphics;
 pub mod ground_detail;

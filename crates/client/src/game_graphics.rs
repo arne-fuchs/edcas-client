@@ -22,6 +22,8 @@ pub const BACKUP_SUFFIX: &str = ".edcas-original";
 pub enum Kind {
     Int { min: i64, max: i64 },
     Float { min: f32, max: f32 },
+    /// A number the game keeps with six decimals (`1.999999`), shown with as many as it has.
+    Scale { min: f32, max: f32 },
     /// A row of the HUD colour matrix: three numbers.
     Row,
 }
@@ -520,8 +522,29 @@ pub const OPTIONS: &[GraphicsOption] = &[
     },
 ];
 
+/// Elite's model draw distance, `LODDistanceScale`. Not an override: the game keeps it per player in
+/// `Custom.<major>.<minor>.fxcfg` beside the override file and has no such key in its
+/// `GraphicsConfiguration.xml`, so [`crate::draw_distance`] writes it there; it has no sections or levels.
+/// The game's presets (`OptionDefaults/*.fxcfg`) hold 0.55 (Low) to 1.0 (Ultra), the in-game slider's
+/// range; above it only by hand, 1.999999 the highest a player here has run (2026-12, RX 6900 XT).
+pub const DRAW_DISTANCE: GraphicsOption = GraphicsOption {
+    id: "lod_distance_scale",
+    group: "Draw Distance",
+    label: "Model Draw Distance",
+    help: "How far away Elite draws models in full detail, and small ones at all: plants on the ground (bacteria) show from about 1 km at 1.999999. The in-game slider ends at 1. EDCAS writes it into the game's Custom.x.y.fxcfg while the game is closed, and again when the game puts its own value back (a menu change, a game update). Off puts the file's original value back.",
+    cost: "GPU: more models drawn, in more detail, farther away. No frame rate lost on an RX 6900 XT at 1.999999 (a player's report, not measured); unknown on weaker cards. VRAM: more models kept in detail; not measured.",
+    sections: &[],
+    levels: &[],
+    key: "LODDistanceScale",
+    game: "1.0",
+    suggested: "1.999999",
+    choices: &["1.0", "1.25", "1.5", "1.75", "1.999999"],
+    kind: Kind::Scale { min: 0.55, max: 1.999999 },
+};
+
+/// An override, or the draw distance, by the label the settings show.
 pub fn option_by_label(label: &str) -> Option<&'static GraphicsOption> {
-    OPTIONS.iter().find(|o| o.label == label)
+    OPTIONS.iter().chain(std::iter::once(&DRAW_DISTANCE)).find(|o| o.label == label)
 }
 
 impl Kind {
@@ -536,6 +559,10 @@ impl Kind {
             Kind::Float { min, max } => match input.replace(',', ".").parse::<f32>() {
                 Ok(x) if (min..=max).contains(&x) => Ok(number(x)),
                 _ => Err(format!("Must be a number {}–{}", number(min), number(max))),
+            },
+            Kind::Scale { min, max } => match input.replace(',', ".").parse::<f32>() {
+                Ok(x) if (min..=max).contains(&x) => Ok(scale(x)),
+                _ => Err(format!("Must be a number {}–{}", scale(min), scale(max))),
             },
             Kind::Row => {
                 let parts: Vec<Result<f32, _>> = input.split([',', ';', ' ']).filter(|p| !p.is_empty()).map(str::parse).collect();
@@ -554,6 +581,7 @@ impl Kind {
         match self {
             Kind::Int { min, max } => format!("{}–{}", group_thousands(min), group_thousands(max)),
             Kind::Float { min, max } => format!("{}–{}", number(min), number(max)),
+            Kind::Scale { min, max } => format!("{}–{}", scale(min), scale(max)),
             Kind::Row => "red, green, blue".to_string(),
         }
     }
@@ -564,6 +592,12 @@ fn number(x: f32) -> String {
     let s = format!("{x:.4}");
     let s = s.trim_end_matches('0').trim_end_matches('.');
     if s == "-0" { "0".to_string() } else { s.to_string() }
+}
+
+/// `1.999999`, `1.5`, `1`: up to the six decimals the game keeps.
+pub fn scale(x: f32) -> String {
+    let s = format!("{x:.6}");
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
 // ─── Where the file is ───────────────────────────────────────────────────────

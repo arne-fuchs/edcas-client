@@ -10,7 +10,7 @@
 
 cbuffer cb1 : register(b1)
 {
-	float4 cb1[334];
+	float4 cb1[333];
 }
 
 Texture1D<float4> IniParams : register(t120);

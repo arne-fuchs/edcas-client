@@ -1,6 +1,6 @@
 [package]
 name = "edcas-client"
-version = "0.43.360"
+version = "0.43.370"
 edition = "2021"
 rust-version = "1.95"
 readme = "../../README.md"
@@ -18,8 +18,9 @@ crate-type = ["rlib"]
 # daemon for optional voice alerts. The window's OpenGL/EGL and X11/Wayland libraries
 # are loaded at runtime (dlopen), so `$auto` can't see them and they're listed here.
 [target.'cfg(windows)'.dependencies]
-# Hide the console window Windows opens for a console binary started by double-click.
-windows-sys = { version = "0.61", features = ["Win32_System_Console"] }
+# Hide the console window Windows opens for a console binary started by double-click; ToolHelp:
+# whether Elite runs before the draw distance is written (`draw_distance::game_running`).
+windows-sys = { version = "0.61", features = ["Win32_System_Console", "Win32_Foundation", "Win32_System_Diagnostics_ToolHelp"] }
 
 [package.metadata.deb]
 maintainer = "Arne Fuchs <arne-fuchs@users.noreply.github.com>"

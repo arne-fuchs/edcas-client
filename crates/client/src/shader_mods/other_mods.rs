@@ -222,10 +222,36 @@ pub(super) fn is_edcas_dll(bytes: &[u8]) -> bool {
 /// compiled shaders (`cache_custom_shaders`, 2026-11-27; the game then compiles every custom
 /// shader at each start, 30 to 50 s for the cloud pass), or from before it knew the bitwise
 /// operators of EDHM's 3DMigoto ([`knows_edhm_operators`], 2026-12-07), or from before it could shift the camera for
-/// the temporal anti-aliasing ([`can_shift_camera`], 2026-12-07). An update the client runs by itself brings no new
-/// dll (that is a download), so Settings offers Update while this holds.
+/// the temporal anti-aliasing ([`can_shift_camera`], 2026-12-07), or from before it kept the scene's camera through
+/// fast turns ([`keeps_camera_in_fast_turns`], 0.43.364), or from before Elite's build 27235210 moved the camera's
+/// rows ([`reads_new_camera_rows`], 0.43.367). An update the client runs by itself brings no new dll (that
+/// is a download), so Settings offers Update while this holds. Only an offer: the temporal anti-aliasing's gate
+/// ([`taa_gate`]) asks for the camera's shift and the new camera rows, and runs on a dll without the fast turns' fix.
 pub fn runtime_outdated(dir: &Path) -> bool {
-    migoto_dll(dir).and_then(|name| fs::read(dir.join(name)).ok()).is_some_and(|b| is_edcas_dll(&b) && !(keeps_bytecode(&b) && knows_edhm_operators(&b) && can_shift_camera(&b)))
+    migoto_dll(dir).and_then(|name| fs::read(dir.join(name)).ok()).is_some_and(|b| {
+        is_edcas_dll(&b) && !(keeps_bytecode(&b) && knows_edhm_operators(&b) && can_shift_camera(&b) && keeps_camera_in_fast_turns(&b) && reads_new_camera_rows(&b))
+    })
+}
+
+/// The text EDCAS's 3DMigoto carries since it keeps the scene's camera through fast turns (0.43.364,
+/// `params-file.patch` `EdcasSceneCamera`, `edcas_fast_turn_marker`; it logs it at the start). Before, a turn that
+/// moved the view further than the dll's check allows left the temporal anti-aliasing a frame's wrong look back.
+pub const FAST_TURN_DLL_MARK: &[u8] = b"EDCAS scene camera: kept through fast turns";
+
+/// Whether a `d3d11.dll` keeps the scene's camera through fast turns ([`FAST_TURN_DLL_MARK`]).
+pub(super) fn keeps_camera_in_fast_turns(bytes: &[u8]) -> bool {
+    bytes.windows(FAST_TURN_DLL_MARK.len()).any(|w| w == FAST_TURN_DLL_MARK)
+}
+
+/// The text EDCAS's 3DMigoto carries since it reads the scene's camera where Elite's build 27235210 (2026-12-09)
+/// keeps it: that build removed one row of the frame constants (cb1) below the camera, so the view-projection moved
+/// from rows 270 to 273 to rows 269 to 272 and the camera's place from 275 to 274 (0.43.367, `params-file.patch`
+/// `edcas_camera_rows_marker`). An older dll reads its look back from the wrong rows.
+pub const CAMERA_ROWS_DLL_MARK: &[u8] = b"EDCAS camera rows: cb1 269 to 274 (game build 27235210)";
+
+/// Whether a `d3d11.dll` reads the camera from Elite's rows since build 27235210 ([`CAMERA_ROWS_DLL_MARK`]).
+pub(super) fn reads_new_camera_rows(bytes: &[u8]) -> bool {
+    bytes.windows(CAMERA_ROWS_DLL_MARK.len()).any(|w| w == CAMERA_ROWS_DLL_MARK)
 }
 
 /// Whether a `d3d11.dll` knows the operators `&`, `|`, `^`, `~`, `<<` and `>>` in its ini
@@ -264,7 +290,7 @@ pub(super) fn can_shift_camera(bytes: &[u8]) -> bool {
 }
 
 /// Whether EDCAS's temporal anti-aliasing may run in the game in `dir` ([`crate::post_effects::TaaGate`]): EDCAS's
-/// 3DMigoto that can shift the camera, without ED-UP's own temporal anti-aliasing, not in VR. The client writes its
+/// 3DMigoto that can shift the camera and reads it from the game's current rows, without ED-UP's own temporal anti-aliasing, not in VR. The client writes its
 /// switch on only then; besides, the ini's passes wait for a moment only that DLL names (`y699`), so with an older or
 /// another DLL nothing would run even with the switch on. Reads the DLL (megabytes): callers keep the answer a while.
 pub fn taa_gate(dir: &Path) -> crate::post_effects::TaaGate {
@@ -278,7 +304,7 @@ pub fn taa_gate(dir: &Path) -> crate::post_effects::TaaGate {
     if !is_edcas_dll(&bytes) {
         return TaaGate::OtherDll;
     }
-    if !can_shift_camera(&bytes) {
+    if !can_shift_camera(&bytes) || !reads_new_camera_rows(&bytes) {
         return TaaGate::OldDll;
     }
     if edup_temporal_aa(dir) {

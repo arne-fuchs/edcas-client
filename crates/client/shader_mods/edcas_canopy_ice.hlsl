@@ -1,5 +1,5 @@
 // Ice on the canopy while the ship flies through cloud or fog (edcas.ini runs it right after
-// Elite's cockpit glass, pixel shader 953f692f27531387, on its geometry).
+// Elite's cockpit glass, pixel shader 9f53cec2b6cf7736, on its geometry).
 //
 // Frost: the glass is cold (thin air takes little heat away, and it radiates into a cold sky), so
 // the cloud's crystals freeze onto it, first along the frame, and the frost creeps inwards the
@@ -22,7 +22,7 @@ ByteAddressBuffer GlassLights : register(t1);
 
 cbuffer cb1 : register(b1)
 {
-	float4 cb1[327];
+	float4 cb1[326];
 }
 
 #include "edcas_lamps.hlsl"
@@ -78,7 +78,7 @@ float3 cockpitLight(float2 pixel)
 float3 frostLight(float3 normal, float3 position)
 {
 	float3 n = normalize(normal);
-	float3x3 toView = float3x3(cb1[277].xyz, cb1[278].xyz, cb1[279].xyz);
+	float3x3 toView = float3x3(cb1[276].xyz, cb1[277].xyz, cb1[278].xyz);
 	float3 sunColour = asfloat(GlassLights.Load3(0)) * starLightTint();
 	float3 sunTravel = normalize(asfloat(GlassLights.Load3(16)));
 	float3 e = sunColour * (0.35 + 0.65 * abs(dot(normalize(mul(toView, n)), sunTravel)));

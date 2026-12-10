@@ -17,7 +17,7 @@ Texture1D<float4> IniParams : register(t120);
 
 cbuffer cb1 : register(b1)
 {
-	float4 cb1[334];
+	float4 cb1[333];
 }
 
 void main(float4 pos : SV_Position, out float4 o0 : SV_Target0)

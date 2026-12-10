@@ -9,7 +9,7 @@ use super::*;
 /// takes the HUD's colour and draws the gauges in colours of their own. This one shades the
 /// panels by the cockpit's shadow maps; it drew every panel of `ed_frame171605`. `HUD_SHADER`
 /// in `hud.py`.
-pub const HUD_SHADER: &str = "b4523c39a461fd35";
+pub const HUD_SHADER: &str = "3e934d97cbcd7307";
 
 /// The panel shaders a HUD needs copies of: [`HUD_SHADER`], and the same paste without the shadow
 /// maps, which the game drew the panels with instead in a session of 2026-11-17 (a ship landed
@@ -23,7 +23,7 @@ pub const HUD_PANEL_SHADERS: [&str; 2] = [HUD_SHADER, "5f6c54ac955ba85a"];
 /// shadow maps with a ghost trail of 2 samples instead of 8 (`e32e69ee30c36af6`), which drew every
 /// panel of the RX 5700 XT test game on 2026-12-07 (a lower graphics setting). `HUD_PANEL_EXTRA` in
 /// `hud.py`.
-pub const HUD_PANEL_EXTRA: [&str; 3] = ["77622058d555360f", "d563d13a3cb00855", "e32e69ee30c36af6"];
+pub const HUD_PANEL_EXTRA: [&str; 3] = ["d342807ea4fbaa15", "b658b568d7f0c055", "e32e69ee30c36af6"];
 
 /// Whether `hash` is one of the panel shaders ([`HUD_PANEL_SHADERS`], [`HUD_PANEL_EXTRA`]).
 pub(super) fn is_panel_shader(hash: &str) -> bool {
@@ -37,7 +37,7 @@ pub(super) fn is_panel_shader(hash: &str) -> bool {
 /// shaders and keep Elite's colours. And two more of the radar, which draw its rings and lines in
 /// supercruise after a jump (`ed_frame311038`, 2026-11-18: the radar orange under a white setting,
 /// drawn by these two). `HUD_COLOUR_SHADERS` in `hud.py`.
-pub const HUD_COLOUR_SHADERS: [&str; 8] = ["1a696e8bae6eec02", "4a533b975e4998bf", "c96ccbcb35950166", "0f80d300a37639f3", "97e6b9ff825cb157", HUD_CONTACT_SHADERS[0], HUD_CONTACT_SHADERS[1], HUD_CONTACT_SHADERS[2]];
+pub const HUD_COLOUR_SHADERS: [&str; 8] = ["1a696e8bae6eec02", "d1acf9cb9a382c30", "c96ccbcb35950166", "0f80d300a37639f3", "97e6b9ff825cb157", HUD_CONTACT_SHADERS[0], HUD_CONTACT_SHADERS[1], HUD_CONTACT_SHADERS[2]];
 
 /// The radar's contacts (`ed_frame311038`, 2026-11-19, each shader replayed alone with its colours
 /// swapped): the own ship's marker, a contact's icon, a body's glyph and its stalk. They take the
@@ -70,9 +70,9 @@ pub const HUD_OWN_ROWS: [u32; 8] = [545, 546, 546, 546, 546, 546, 546, 546];
 /// with `fade` reads it ([`hud`]). `HUD_FADE_AFTER` in `hud.py`.
 pub const HUD_FADE_AFTER: u32 = 3;
 
-/// `cb1[332].zw`: one over the picture's width and height in pixels (the radar's disc reads a
+/// `cb1[331].zw`: one over the picture's width and height in pixels (the radar's disc reads a
 /// texture of the picture at the pixel's place times it). `SCREEN` in `hud.py`.
-pub(super) const HUD_SCREEN: u32 = 332;
+pub(super) const HUD_SCREEN: u32 = 331;
 
 /// Which part of the HUD the shader `hash` draws, in the order of
 /// [`crate::settings::game_graphics::HudParts::list`]: the panels, the head-up lines, the radar.
@@ -105,7 +105,7 @@ pub struct Hologram {
 
 /// The holograms, as `HOLOGRAMS` in `hud.py`: the ship's, right of the radar, and the target's,
 /// left of it.
-pub const HOLOGRAMS: [Hologram; 2] = [Hologram { name: "ship", shader: "c4f04894e3f6ae79", row: 540 }, Hologram { name: "target", shader: "9798f7cba8194a6c", row: 541 }];
+pub const HOLOGRAMS: [Hologram; 2] = [Hologram { name: "ship", shader: "c99fe0e26fb7d976", row: 540 }, Hologram { name: "target", shader: "b8091a679addbe1b", row: 541 }];
 
 /// The first words of the blocks [`hud`] and [`hologram`] add: how EDCAS's copy of a HUD shader is
 /// told from another mod's file of the same name (EDHM replaces all of them with its own).

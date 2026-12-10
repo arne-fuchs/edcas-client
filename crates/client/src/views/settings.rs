@@ -419,6 +419,9 @@ pub struct SettingsView {
     bulk_upload_progress: Option<BulkUploadProgress>,
     /// What the game graphics section last found or wrote: (message, is_warning).
     graphics_status: Option<(String, bool)>,
+    /// What the model draw distance in the game's Custom file last came to ([`crate::draw_distance`]):
+    /// (message, is_warning).
+    draw_status: Option<(String, bool)>,
     /// What the clouds of the planet the commander is at come to, kept by the app.
     pub cloud_status: String,
     /// What the black hole effects do where the commander is (`GroundTint::black_hole_status`).
@@ -460,6 +463,7 @@ impl SettingsView {
             bulk_upload_rx: None,
             bulk_upload_progress: None,
             graphics_status: None,
+            draw_status: None,
             cloud_status: String::new(),
             black_hole_status: String::new(),
             shader_rx: None,
@@ -617,6 +621,8 @@ impl SettingsView {
     fn reset_content_position(&mut self, settings: &Settings) {
         if self.section == SettingsSection::GameGraphics {
             self.refresh_graphics_status(settings);
+            // The page opened: the game may have put its own draw distance back since.
+            self.sync_draw_distance(settings);
         }
         self.row = 0;
         self.col = 0;
@@ -916,6 +922,29 @@ impl SettingsView {
             }
             Some(_) => ("⚠ That folder doesn't exist".to_string(), true),
             None => ("⚠ The game's Options/Graphics folder wasn't found next to the journal folder — set it above".to_string(), true),
+        });
+    }
+
+    /// Brings the model draw distance in the game's Custom file to the player's choice when the game
+    /// is closed (the original value back when it is off), and says what the file holds or why it
+    /// waits.
+    pub(super) fn sync_draw_distance(&mut self, settings: &Settings) {
+        let Some(dir) = game_graphics::graphics_dir(settings) else {
+            self.draw_status = Some(("⚠ The game's Options/Graphics folder wasn't found next to the journal folder — set Graphics Folder above".to_string(), true));
+            return;
+        };
+        let result = crate::draw_distance::wanted(&settings.game_graphics).and_then(|want| crate::draw_distance::sync(&dir, want.as_deref(), crate::draw_distance::game_running()));
+        self.draw_status = Some(match result {
+            Ok(o) => {
+                if o.changed() {
+                    info!("Draw distance: {}", o.message().0);
+                }
+                o.message()
+            }
+            Err(e) => {
+                warn!("Draw distance: {e}");
+                (format!("⚠ {e}"), true)
+            }
         });
     }
 

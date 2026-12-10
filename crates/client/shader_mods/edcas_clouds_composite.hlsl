@@ -12,7 +12,7 @@
 
 cbuffer cb1 : register(b1)
 {
-	float4 cb1[334];
+	float4 cb1[333];
 }
 
 Texture2D<float4> Depth : register(t0);

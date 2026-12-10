@@ -91,7 +91,7 @@ const PARAMS_FADE: &str = "4";
 const INCLUDE: &str = "ShaderFixes\\edcas.ini";
 
 /// The game's ground shaders (game version 2026.09.03), as `scripts/ed-shader/ground_tint.py`.
-pub const GROUND_SHADERS: [&str; 3] = ["7ce82fabb300f52e", "50fd337fd22daec6", "695ededf10e98696"];
+pub const GROUND_SHADERS: [&str; 3] = ["8d4f6f85ad025132", "d02d950e3f3134c6", "333d2d35355b0a99"];
 
 /// The game's deferred sun pass (game version 2026.11.09) in its two forms: open space and
 /// airless ground, and over a planet with an atmosphere. Both take the sun's colour from
@@ -100,10 +100,10 @@ pub const SUN_SHADERS: [&str; 2] = ["e569985b041c66db", "968737c608cc1c08"];
 
 /// The game's sky pass and its two head-look variants: the sunlight the atmosphere scatters is
 /// `cb1[8]` there, a constant whatever the star; [`star_light`] tints it.
-pub const ATMOSPHERE_SHADERS: [&str; 3] = ["236d6421041d3892", "7932556525410d85", "8c9b2131f7ef329f"];
+pub const ATMOSPHERE_SHADERS: [&str; 3] = ["6d2780a156a2854c", "5ca67dee77091aed", "a8aa850ab55e1479"];
 
-/// The game's forward-lit shaders that take the sun's colour from the frame constant `cb1[293]`
-/// (the same value as the sun pass's `cb2[40]`; `cb1[291]` is the light's direction): the
+/// The game's forward-lit shaders that take the sun's colour from the frame constant `cb1[292]`
+/// (the same value as the sun pass's `cb2[40]`; `cb1[290]` is the light's direction): the
 /// planetary rings (`5884b7af`, `0f9b6dd4`, found by pixel history on a ring, 2026-11-09) and
 /// the others of the ShaderCache that read it, bar the three ground shaders (they read it once
 /// in the G-buffer pass and carry the ground patch; still open). Then the nine exported inside a
@@ -111,36 +111,36 @@ pub const ATMOSPHERE_SHADERS: [&str; 3] = ["236d6421041d3892", "7932556525410d85
 /// reads the row three times: luminance, self-dot, multiply) and the ring's asteroid materials.
 /// Every cached pixel shader reading the row is here; [`star_light`] tints each read.
 pub const FORWARD_SHADERS: [&str; 21] = [
-    "5884b7af49750195",
-    "0f9b6dd47e012780",
-    "ba1c9d5a60b02eb0",
-    "d7e5ff175bc127a8",
-    "f5938f31368af521",
-    "024a16df97355112",
-    "19d5a1562d5dc57a",
-    "1aaeb7a5c0a72063",
-    "3c3c269ed361e6a3",
-    "585da4349c0b97d9",
-    "62c11e6c13cb8434",
-    "c82fa6c0e4d3eb98",
-    "bfdd0b8425d4e069",
-    "19bd8b0ae8ef2f90",
-    "5726c31ce6eb0586",
-    "dfe746f9b1af9d84",
-    "733d90eac46d25c3",
-    "ed8e230ed3175188",
-    "f39c637091a03c6b",
-    "898e00b2b6f63c80",
-    "8a60a7639589a64b",
+    "24302478a270dafb",
+    "93609b5830fdda38",
+    "c24befcffa7d7554",
+    "023f4f54de7335ca",
+    "360eb4701dbc483e",
+    "d896ae3b33b021db",
+    "d6b600a2255d240a",
+    "dd743c93a49c1c86",
+    "38bcbc726a1bf6ee",
+    "23dbadda84dbf80f",
+    "3e2290ed5f59a580",
+    "243105e10a48216a",
+    "62d1d969a161916e",
+    "bdf563332bb96285",
+    "acb8d3b16051ec6d",
+    "c09dfdc1f5ce032d",
+    "0f0f41960b78cac2",
+    "88696337780f3bf4",
+    "7d3a569adbf95b56",
+    "8c3b279ceff80569",
+    "f1ed1ca5839d542f",
 ];
 
 /// The game's shaders that take the sun from a light list instead of a constant: the cockpit
 /// glass (`953f692f`, `README-ELITE.md`: a raw buffer at `t1`, 48-byte records, the colour at byte
 /// 0 and the direction at byte 16, record 0 the sun; the colour load of each record is followed by
-/// the direction's), and `3aa99569d49e7e14`, a 5984-line forward shader with the same list seen
+/// the direction's), and `07660c766bfff349`, a 5984-line forward shader with the same list seen
 /// at a parked ship's canopy from outside (`ed_frame511315`, events 3216 and 3218).
 /// [`star_light_list`] tints each colour load.
-pub const LIGHT_LIST_SHADERS: [&str; 2] = ["953f692f27531387", "3aa99569d49e7e14"];
+pub const LIGHT_LIST_SHADERS: [&str; 2] = ["9f53cec2b6cf7736", "07660c766bfff349"];
 
 /// Where one of Elite's shaders takes the sun's colour from, for [`star_light_shaders`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -181,7 +181,7 @@ pub const GROUND_DETAIL: &str = include_str!("../shader_mods/edcas_ground_detail
 /// player's) and for three (`cb1[74]` to `cb1[76]`, a reporter's game at a black hole with one hole and no other
 /// lens, README.md "Black holes", 2026-12-07; what makes the game pick one or the other is not known). The game makes
 /// them only in a system with a black hole. In the order of [`STAR_FORMS`].
-pub const STAR_VS: [&str; 2] = ["6add85f7c9adc0b0", "2800a1f8462cc4ed"];
+pub const STAR_VS: [&str; 2] = ["ab7e8fbee0fdb6d1", "2800a1f8462cc4ed"];
 /// Elite's skybox pixel shader that bends the sky round a black hole, which `[ShaderOverrideEdcasBlackHole]` replaces
 /// (README-ELITE.md, "Black holes"), in its two forms like [`STAR_VS`]: one lensing body (`cb2[18]`, `cb2[21]`) and
 /// three (`cb2[18]` to `cb2[20]`, `cb2[21]` to `cb2[23]`, the first the same rows; `[ShaderOverrideEdcasBlackHole3]`).
@@ -251,7 +251,7 @@ pub fn star_lens(asm: &str) -> Result<String, String> {
     }
     out.extend([
         "// EDCAS star lens: the image in place of Elite's, hidden behind the camera when not drawn".to_string(),
-        format!("mad {h}.xyz, -cb1[279].xyzx, l(10.000000, 10.000000, 10.000000, 0.000000), cb1[275].xyzx"),
+        format!("mad {h}.xyz, -cb1[278].xyzx, l(10.000000, 10.000000, 10.000000, 0.000000), cb1[274].xyzx"),
         format!("movc r0.xyz, {d}.wwww, {d}.xyzx, {h}.xyzx"),
         format!("mov {}, {d}.w", form.drawn),
     ]);
@@ -464,7 +464,7 @@ const OLD_TEXTURES: [&str; 4] = ["edcas_ground_detail.dds", "edcas_ground_relief
 
 /// Every shader `edcas.ini` runs or they include, as `SKY_SHADERS` in `install.py` (a test
 /// checks they are the same list).
-pub const SKY_SHADERS: [(&str, &str); 53] = [
+pub const SKY_SHADERS: [(&str, &str); 56] = [
     ("edcas_noise.hlsl", include_str!("../shader_mods/edcas_noise.hlsl")),
     ("edcas_clouds.hlsl", include_str!("../shader_mods/edcas_clouds.hlsl")),
     ("edcas_clouds_final.hlsl", include_str!("../shader_mods/edcas_clouds_final.hlsl")),
@@ -518,6 +518,9 @@ pub const SKY_SHADERS: [(&str, &str); 53] = [
     ("edcas_taa.hlsl", include_str!("../shader_mods/edcas_taa.hlsl")),
     ("edcas_taa_move.hlsl", include_str!("../shader_mods/edcas_taa_move.hlsl")),
     ("edcas_taa_sharp.hlsl", include_str!("../shader_mods/edcas_taa_sharp.hlsl")),
+    ("edcas_taa_ship_vs.hlsl", include_str!("../shader_mods/edcas_taa_ship_vs.hlsl")),
+    ("edcas_taa_ship.hlsl", include_str!("../shader_mods/edcas_taa_ship.hlsl")),
+    ("edcas_taa_way.hlsl", include_str!("../shader_mods/edcas_taa_way.hlsl")),
 ];
 
 /// SMAA's lookup textures for the post effects' anti-aliasing (`scripts/ed-shader/smaa_textures.py`, from SMAA's
@@ -532,7 +535,7 @@ pub const SMAA_TEXTURES: [(&str, &[u8]); 2] = [
 /// after an install or update compiles nothing. The cloud pass alone took 87 s there (the owner, 2026-12-02).
 /// 3DMigoto loads one only when its key is that of the text beside it ([`cache_key`]), so a wrong one costs a
 /// compile and nothing else; a test holds each to the embedded text.
-pub const SHADER_CACHES: [(&str, &[u8]); 41] = [
+pub const SHADER_CACHES: [(&str, &[u8]); 44] = [
     ("edcas_black_hole.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_black_hole.ps_5_0.8000.cache")),
     ("edcas_canopy_contact.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_canopy_contact.ps_5_0.8000.cache")),
     ("edcas_canopy_frost.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_canopy_frost.ps_5_0.8000.cache")),
@@ -574,6 +577,9 @@ pub const SHADER_CACHES: [(&str, &[u8]); 41] = [
     ("edcas_taa.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_taa.ps_5_0.8000.cache")),
     ("edcas_taa_move.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_taa_move.ps_5_0.8000.cache")),
     ("edcas_taa_sharp.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_taa_sharp.ps_5_0.8000.cache")),
+    ("edcas_taa_ship.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_taa_ship.ps_5_0.8000.cache")),
+    ("edcas_taa_ship_vs.vs_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_taa_ship_vs.vs_5_0.8000.cache")),
+    ("edcas_taa_way.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_taa_way.ps_5_0.8000.cache")),
 ];
 
 /// The key EDCAS's 3DMigoto gives the compile of `name` (`CustomShaderCacheKey` in `ShaderCache.cpp` of
@@ -662,7 +668,7 @@ fn star_light_shaders() -> impl Iterator<Item = (&'static str, SunSource)> {
         .iter()
         .map(|h| (*h, SunSource::Row("cb2[40]")))
         .chain(ATMOSPHERE_SHADERS.iter().map(|h| (*h, SunSource::Row("cb1[8]"))))
-        .chain(FORWARD_SHADERS.iter().map(|h| (*h, SunSource::Row("cb1[293]"))))
+        .chain(FORWARD_SHADERS.iter().map(|h| (*h, SunSource::Row("cb1[292]"))))
         .chain(LIGHT_LIST_SHADERS.iter().map(|h| (*h, SunSource::List("t1"))))
 }
 

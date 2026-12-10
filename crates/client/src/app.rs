@@ -185,6 +185,8 @@ impl App {
         crate::updater::init();
         crate::shader_mods::set_journal_dir(std::path::Path::new(&settings.journal_reader.journal_directory));
         crate::shader_mods::maintain(&settings);
+        // The game may have put its own draw distance back (a menu change, an update).
+        crate::draw_distance::maintain(&settings);
         crate::theme::set_accent(&settings.appearance.color);
 
         let journal_dir = if !settings.journal_reader.journal_directory.is_empty() {

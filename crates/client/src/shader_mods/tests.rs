@@ -1,13 +1,13 @@
 use super::*;
 
 /// A small made-up pixel shader in 3DMigoto's asm shape: one colour output `o1`, and the
-/// normal's encoding (`dp3 r2.y, r0.xyzx, cb1[277].xyzx`) that the detail goes in front of.
+/// normal's encoding (`dp3 r2.y, r0.xyzx, cb1[276].xyzx`) that the detail goes in front of.
 const GROUND: &str = include_str!("../../testdata/ground_fake_ps.txt");
 
 const TINTED: &str = "ps_5_0\n\
 dcl_globalFlags refactoringAllowed\n\
 dcl_constantbuffer CB0[12], immediateIndexed\n\
-dcl_constantbuffer CB1[294], immediateIndexed\n\
+dcl_constantbuffer CB1[293], immediateIndexed\n\
 dcl_constantbuffer CB2[59], immediateIndexed\n\
 dcl_sampler s0, mode_default\n\
 dcl_resource_texture2d (float,float,float,float) t0\n\
@@ -36,7 +36,7 @@ mul r5.xyz, r5.wwww, r4.yzwy\n\
 min r5.xyz, r5.xyzx, l(1.000000, 1.000000, 1.000000, 0.000000)\n\
 add r5.xyz, r5.xyzx, -r1.xyzx\n\
 mad r1.xyz, r4.xxxx, r5.xyzx, r1.xyzx\n\
-dp3 r2.y, r0.xyzx, cb1[277].xyzx\n\
+dp3 r2.y, r0.xyzx, cb1[276].xyzx\n\
 mov o0.xyzw, r0.xyzw\n\
 mov o2.xyzw, r3.xywz\n\
 mov o1.xyzw, r1.xyzw\n\
@@ -140,8 +140,8 @@ fn gloss_blends_the_roughness_and_f0_of_ice_before_the_normal_is_encoded() {
     assert_eq!(lines[end + 26], "ld_indexable(texture1d)(float,float,float,float) r33.xyzw, l(511, 0, 0, 0), t120.xyzw");
     assert_eq!(lines[end + 30], "movc r1.xyz, r34.xxxx, l(1.000000, 1.000000, 1.000000, 0.000000), r1.xyzx");
     assert_eq!(lines[end + 32], "movc r1.xyz, r34.xxxx, r32.wwww, r1.xyzx");
-    assert_eq!(lines[end + 33], "dp3 r2.y, r0.xyzx, cb1[277].xyzx");
-    // The shader that writes o2.xy itself (7ce82fabb300f52e): both writes go to a spare register,
+    assert_eq!(lines[end + 33], "dp3 r2.y, r0.xyzx, cb1[276].xyzx");
+    // The shader that writes o2.xy itself (8d4f6f85ad025132): both writes go to a spare register,
     // the block blends from it into o2.xy.
     let own = detailed
         .replace("mov o2.xyzw, r3.xywz\n", "")
@@ -162,7 +162,7 @@ fn gloss_refuses_what_it_does_not_know() {
     assert!(gloss(&tint(GROUND).unwrap()).is_ok(), "it needs only the tint");
     assert!(gloss(GROUND).unwrap_err().contains("gloss goes on"), "untinted");
     assert!(gloss(&detailed.replace("max o0.x, r1.w, l(0.001000)\n", "")).unwrap_err().contains("gloss goes on"), "no roughness");
-    assert!(gloss(&detailed.replace("dp3 r2.y, r0.xyzx, cb1[277].xyzx\n", "")).unwrap_err().contains("gloss goes on"), "no encoding");
+    assert!(gloss(&detailed.replace("dp3 r2.y, r0.xyzx, cb1[276].xyzx\n", "")).unwrap_err().contains("gloss goes on"), "no encoding");
 }
 
 #[test]
@@ -209,8 +209,8 @@ fn the_mask_refuses_what_it_does_not_know() {
 fn detail_goes_before_the_normal_is_encoded_with_its_textures_and_registers() {
     let out = detail(&tint(GROUND).unwrap()).unwrap();
     let at = |needle: &str| out.find(needle).unwrap_or_else(|| panic!("{needle} missing"));
-    assert!(at("// EDCAS ground detail") < at("dp3 r2.y, r0.xyzx, cb1[277].xyzx"));
-    assert!(at("// EDCAS planet ground tint") < at("// EDCAS ground detail") && at("// EDCAS ground detail") < at("dp3 r2.y, r0.xyzx, cb1[277].xyzx"));
+    assert!(at("// EDCAS ground detail") < at("dp3 r2.y, r0.xyzx, cb1[276].xyzx"));
+    assert!(at("// EDCAS planet ground tint") < at("// EDCAS ground detail") && at("// EDCAS ground detail") < at("dp3 r2.y, r0.xyzx, cb1[276].xyzx"));
     // Scratch registers from r6 (the tint took r4, r5; r18 holds the crust's mask; r19 to r27 are the hex-tiling's, r28 the parallax's), counted in dcl_temps; no placeholder left.
     assert!(out.contains("dcl_temps 29\n"));
     assert!(!out.contains('{') && !out.contains('}'));
@@ -334,7 +334,7 @@ fn detail_refuses_what_it_does_not_know() {
     let tinted = tint(GROUND).unwrap();
     let untinted = detail(GROUND).unwrap_err();
     assert!(untinted.contains("tinted"), "{untinted}");
-    let no_encode = tinted.replace("dp3 r2.y, r0.xyzx, cb1[277].xyzx\n", "");
+    let no_encode = tinted.replace("dp3 r2.y, r0.xyzx, cb1[276].xyzx\n", "");
     assert!(detail(&no_encode).unwrap_err().contains("tinted"));
     let colour_changes = tinted.replace("mov o0.xyzw, r0.xyzw\n", "mov o0.xyzw, r0.xyzw\nmul r1.xyz, r1.xyzx, r0.xxxx\n");
     assert!(detail(&colour_changes).unwrap_err().contains("changes after the normal is encoded"));
@@ -435,7 +435,7 @@ fn the_embedded_caches_are_of_the_embedded_shaders() {
 // ---- the star lens
 
 /// A stand-in for Elite's star vertex shader: its temporaries, the anchor and the lines round it.
-const STAR_VS_SAMPLE: &str = "vs_5_0\ndcl_constantbuffer CB1[280], immediateIndexed\ndcl_temps 4\nadd r1.w, r1.w, v2.w\nmov r1.xy, l(0,1.000000,0,0)\ndp3 r2.x, cb1[64].xyzx, r0.xyzx\nmul o1.xyz, v3.xyzx, cb1[72].wwww\nret\n";
+const STAR_VS_SAMPLE: &str = "vs_5_0\ndcl_constantbuffer CB1[279], immediateIndexed\ndcl_temps 4\nadd r1.w, r1.w, v2.w\nmov r1.xy, l(0,1.000000,0,0)\ndp3 r2.x, cb1[64].xyzx, r0.xyzx\nmul o1.xyz, v3.xyzx, cb1[72].wwww\nret\n";
 
 #[test]
 fn star_lens_goes_in_before_the_anchor_with_registers_of_its_own() {
@@ -469,7 +469,7 @@ fn star_lens_goes_in_before_the_anchor_with_registers_of_its_own() {
 /// A stand-in for the star vertex shader's form for three lensing bodies (the reporter's 2800a1f8462cc4ed): the
 /// magnitude in r1.x, the mirror image's fade in r0.w, the drawn flag in r2.y, the lens strengths in r3.x, r5.x
 /// and r7.x, read after the anchor.
-const STAR_VS3_SAMPLE: &str = "vs_5_0\ndcl_constantbuffer CB1[280], immediateIndexed\ndcl_temps 8\nadd r1.x, r1.x, v2.w\nmov r0.w, l(0)\nmov r2.y, l(1.000000)\ndp3 r4.x, cb1[64].xyzx, r0.xyzx\nadd r1.x, r3.x, r5.x\nadd r1.x, r7.x, r1.x\nmul o1.w, r0.w, r2.y\nret\n";
+const STAR_VS3_SAMPLE: &str = "vs_5_0\ndcl_constantbuffer CB1[279], immediateIndexed\ndcl_temps 8\nadd r1.x, r1.x, v2.w\nmov r0.w, l(0)\nmov r2.y, l(1.000000)\ndp3 r4.x, cb1[64].xyzx, r0.xyzx\nadd r1.x, r3.x, r5.x\nadd r1.x, r7.x, r1.x\nmul o1.w, r0.w, r2.y\nret\n";
 
 #[test]
 fn star_lens_goes_into_the_form_for_three_lenses_with_its_registers() {
@@ -1007,7 +1007,7 @@ fn export_star_light_shaders(dir: &Path) {
 /// A small made-up glass shader: the sun's record read outside a loop, every record's inside one.
 const GLASS: &str = "ps_5_0\n\
 dcl_globalFlags refactoringAllowed\n\
-dcl_constantbuffer CB1[246], immediateIndexed\n\
+dcl_constantbuffer CB1[245], immediateIndexed\n\
 dcl_resource_raw t1\n\
 dcl_resource_texture2d (float,float,float,float) t3\n\
 dcl_input_ps linear v0.xy\n\
@@ -1018,7 +1018,7 @@ ld_raw_indexable(raw_buffer)(mixed,mixed,mixed,mixed) r1.xyz, l(16), t1.xyzx\n\
 mov r2.xyz, r0.xyzx\n\
 mov r3.w, l(1)\n\
 loop\n\
-  uge r4.w, r3.w, cb1[245].y\n\
+  uge r4.w, r3.w, cb1[244].y\n\
   breakc_nz r4.w\n\
   imul null, r4.w, r3.w, l(48)\n\
   ld_raw_indexable(raw_buffer)(mixed,mixed,mixed,mixed) r4.xyz, r4.w, t1.xyzx\n\
@@ -1094,7 +1094,7 @@ fn star_light_py_patches_as_the_port_does() {
 /// empty pixel, the output times the HUD's brightness.
 const HUD: &str = "ps_5_0\n\
 dcl_globalFlags refactoringAllowed\n\
-dcl_constantbuffer CB1[327], dynamicIndexed\n\
+dcl_constantbuffer CB1[326], dynamicIndexed\n\
 dcl_constantbuffer CB2[13], immediateIndexed\n\
 dcl_sampler s0, mode_default\n\
 dcl_sampler s1, mode_default\n\
@@ -1235,18 +1235,18 @@ fn a_fading_copy_takes_the_pixels_place_and_the_plain_one_does_not() {
     // picture's size, one register more (and the accents' four), and the fade's row read after the own colour's.
     let fading = hud(HUD_LINES, HUD_COLOUR_ROWS[0], HUD_OWN_ROWS[0], true).unwrap();
     assert!(fading.contains("dcl_input_ps linear v1.xy\ndcl_input_ps_siv linear noperspective v2.xy, position\n"), "{fading}");
-    assert!(fading.contains("dcl_constantbuffer CB1[333], immediateIndexed") && fading.contains("dcl_temps 10\n"), "{fading}");
+    assert!(fading.contains("dcl_constantbuffer CB1[332], immediateIndexed") && fading.contains("dcl_temps 10\n"), "{fading}");
     let (own, fade) = (fading.find("l(545, 0, 0, 0)").unwrap(), fading.find("l(548, 0, 0, 0)").unwrap());
-    assert!(own < fade && fading.contains("mul r5.yz, v2.xxyx, cb1[332].zzwz"), "{fading}");
+    assert!(own < fade && fading.contains("mul r5.yz, v2.xxyx, cb1[331].zzwz"), "{fading}");
     // A panel shader keeps its six registers, and a larger cb1 its size.
     let panel = hud(HUD, HUD_ROW, HUD_OWN_ROW, true).unwrap();
-    assert!(panel.contains("dcl_input_ps_siv linear noperspective v5.xy, position") && panel.contains("dcl_constantbuffer CB1[333], dynamicIndexed") && panel.contains("l(547, 0, 0, 0)"), "{panel}");
+    assert!(panel.contains("dcl_input_ps_siv linear noperspective v5.xy, position") && panel.contains("dcl_constantbuffer CB1[332], dynamicIndexed") && panel.contains("l(547, 0, 0, 0)"), "{panel}");
     assert_eq!(panel.lines().find(|l| l.starts_with("dcl_temps")), hud(HUD, HUD_ROW, HUD_OWN_ROW, false).unwrap().lines().find(|l| l.starts_with("dcl_temps")));
     // A shader that takes the place already keeps its input.
     let with_place = HUD_LINES.replace("dcl_input_ps linear v1.xy\n", "dcl_input_ps linear v1.xy\ndcl_input_ps_siv linear noperspective v2.xy, position\n");
     let kept = hud(&with_place, HUD_COLOUR_ROWS[1], HUD_OWN_ROWS[1], true).unwrap();
     assert_eq!(kept.matches("position").count(), 1, "{kept}");
-    assert!(kept.contains("mul r5.yz, v2.xxyx, cb1[332].zzwz"), "{kept}");
+    assert!(kept.contains("mul r5.yz, v2.xxyx, cb1[331].zzwz"), "{kept}");
     // The parts' shaders: the panels' are part 0, the lines' 1, the radar's two 2.
     assert_eq!([HUD_PANEL_SHADERS[1], HUD_PANEL_EXTRA[0], HUD_COLOUR_SHADERS[0], HUD_COLOUR_SHADERS[1], HUD_COLOUR_SHADERS[2], HUD_COLOUR_SHADERS[3], HUD_COLOUR_SHADERS[4], HUD_CONTACT_SHADERS[2]].map(hud_part), [0, 0, 1, 2, 2, 2, 2, 2]);
     // Only a part in one colour with a second colour set asks for the fading copy.
@@ -1306,7 +1306,7 @@ fn hud_py_patches_as_the_port_does() {
     assert!(py.contains(&format!("\nACCENT_ROWS = ({}, {}, {})\n", ACCENT_ROWS[0], ACCENT_ROWS[1], ACCENT_ROWS[2])), "the accents' rows in shader_mods.rs and hud.py differ");
     assert!(py.contains(&format!("\nMARKER = '{HUD_MARKER}'")) && py.contains(&format!("OLD_MARKER = '{OLD_HUD_MARKER}'")), "the markers in shader_mods.rs and hud.py differ");
     // The made-up shaders, and the game's own when their dumps are at hand.
-    let dumps = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ed-captures/shaders-cache-2026-11-09");
+    let dumps = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ed-captures/shaders-cache-27235210");
     let mut shaders = vec![(0, HUD_ROW, HUD_OWN_ROW, false, false, HUD.to_string()), (0, HUD_ROW, HUD_OWN_ROW, true, false, HUD.to_string()), (0, HUD_COLOUR_ROWS[0], HUD_OWN_ROWS[0], false, false, HUD_LINES.to_string()), (0, HUD_COLOUR_ROWS[0], HUD_OWN_ROWS[0], true, false, HUD_LINES.to_string()), (0, HUD_COLOUR_ROWS[1], HUD_OWN_ROWS[1], false, true, HUD_LINES.to_string()), (0, HUD_COLOUR_ROWS[1], HUD_OWN_ROWS[1], true, true, HUD_LINES.to_string()), (HOLOGRAMS[0].row, 0, 0, false, false, HUD_LINES.to_string())];
     for fade in [false, true] {
         shaders.extend(HudWanted::COLOUR.every().iter().filter_map(|h| fs::read_to_string(dumps.join(format!("{h}-ps.txt"))).ok().map(|asm| (0, hud_colour_row(h), hud_own_row(h), fade, HUD_CONTACT_SHADERS.contains(h), asm))));
@@ -1471,13 +1471,13 @@ fn star_light_takes_any_number_of_reads_and_refuses_a_shader_without_one() {
     assert!(star_light(SUN, "cb1[8]").unwrap_err().contains("no read of cb1[8]"));
 }
 
-/// The real shaders, when the game's exports are at hand (`ed-captures/shaders-cache-2026-11-09`,
+/// The real shaders, when the game's exports are at hand (`ed-captures/shaders-cache-27235210`, game build 27235210,
 /// git-ignored): every one patches, and the copies go to `target/star-light/` for
 /// `scripts/ed-shader/renderdoc/dxbc2spv.py` to assemble and the replay to run.
 #[test]
 fn star_light_patches_the_games_own_shaders_when_their_dumps_are_at_hand() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let dumps = [repo.join("ed-captures/shaders-cache-2026-11-09"), repo.join("ed-captures/shaders-cache-2026-11-09-ring")];
+    let dumps = [repo.join("ed-captures/shaders-cache-27235210")];
     if !dumps[0].is_dir() {
         eprintln!("skipped: {} is not here", dumps[0].display());
         return;
@@ -1734,8 +1734,35 @@ fn an_edcas_dll_from_before_the_kept_bytecode_is_outdated() {
     assert!(runtime_outdated(&dir), "a dll without the temporal anti-aliasing's shift is outdated");
     let mut new = operators;
     new.extend(TAA_DLL_MARK);
+    fs::write(dir.join("d3d11.dll"), &new).unwrap();
+    // The build of 0.43.363 shifts the camera, but loses the scene's camera in a fast turn.
+    assert!(runtime_outdated(&dir), "a dll without the fast turns' fix is outdated");
+    new.extend(FAST_TURN_DLL_MARK);
+    fs::write(dir.join("d3d11.dll"), &new).unwrap();
+    // The build of 0.43.366 reads the camera from the rows of Elite's build before 27235210.
+    assert!(runtime_outdated(&dir), "a dll reading the old camera rows is outdated");
+    new.extend(CAMERA_ROWS_DLL_MARK);
     fs::write(dir.join("d3d11.dll"), new).unwrap();
     assert!(!runtime_outdated(&dir));
+}
+
+#[test]
+fn a_dll_without_the_fast_turns_fix_is_offered_an_update_but_still_runs_the_anti_aliasing() {
+    use crate::post_effects::TaaGate;
+    let dir = game("taa-fast-turn");
+    fs::write(dir.join("d3d11.dll"), STOCK_DLL).unwrap();
+    install(&dir, &bundle(&taa_dll()), "1.0.0", Wanted::ALL, |_| {}).unwrap();
+    assert!(!runtime_outdated(&dir), "all marks: nothing offered");
+    assert_eq!(taa_gate(&dir), TaaGate::Ready);
+    // 0.43.363's dll: every mark but the fast turns' one.
+    let old: Vec<u8> = {
+        let all = taa_dll();
+        let at = all.windows(FAST_TURN_DLL_MARK.len()).position(|w| w == FAST_TURN_DLL_MARK).unwrap();
+        [&all[..at], &all[at + FAST_TURN_DLL_MARK.len()..]].concat()
+    };
+    fs::write(dir.join("d3d11.dll"), old).unwrap();
+    assert!(runtime_outdated(&dir), "Update offered");
+    assert_eq!(taa_gate(&dir), TaaGate::Ready, "the filter still runs");
 }
 
 /// EDCAS's dll of this version: the params file, the kept bytecode, EDHM's operators, the camera's shift.
@@ -1744,7 +1771,27 @@ fn taa_dll() -> Vec<u8> {
     dll.extend("cache_custom_shaders".encode_utf16().flat_map(u16::to_le_bytes));
     dll.extend(b"EDCAS expression operators: & | ^ ~ << >> (as XXMI)");
     dll.extend(TAA_DLL_MARK);
+    dll.extend(FAST_TURN_DLL_MARK);
+    dll.extend(CAMERA_ROWS_DLL_MARK);
     dll
+}
+
+#[test]
+fn a_dll_reading_the_camera_rows_of_the_game_build_before_does_not_run_the_anti_aliasing() {
+    use crate::post_effects::TaaGate;
+    let dir = game("taa-camera-rows");
+    fs::write(dir.join("d3d11.dll"), STOCK_DLL).unwrap();
+    install(&dir, &bundle(&taa_dll()), "1.0.0", Wanted::ALL, |_| {}).unwrap();
+    assert_eq!(taa_gate(&dir), TaaGate::Ready);
+    // 0.43.366's dll: every mark but the camera rows' one; its look back would come from the wrong rows.
+    let old: Vec<u8> = {
+        let all = taa_dll();
+        let at = all.windows(CAMERA_ROWS_DLL_MARK.len()).position(|w| w == CAMERA_ROWS_DLL_MARK).unwrap();
+        [&all[..at], &all[at + CAMERA_ROWS_DLL_MARK.len()..]].concat()
+    };
+    fs::write(dir.join("d3d11.dll"), old).unwrap();
+    assert!(runtime_outdated(&dir), "Update offered");
+    assert_eq!(taa_gate(&dir), TaaGate::OldDll, "the filter waits for the new dll");
 }
 
 #[test]
@@ -1806,7 +1853,7 @@ fn the_dll_patch_shifts_nothing_while_its_switch_is_off() {
     let patch = patch.as_str();
     let mark = std::str::from_utf8(TAA_DLL_MARK).unwrap();
     assert!(patch.contains(&format!("+static const char edcas_taa_marker[] = \"{mark} (IniParams x685, 690 to 699)\";")));
-    assert!(patch.contains("+\treturn G->iniParams.size() > 699 && G->iniParams[685].x > 0;"), "the switch is x685");
+    assert!(patch.contains("+\treturn G->iniParams.size() > 699 && G->iniParams[685].x > 0 && !edcasLayoutBad;"), "the switch is x685, and off with a cb1 of another layout");
     // Every way into the shift and the filter's moment asks the switch first.
     for hook in [
         "+\tif (EdcasTaaOn()) {\n+\t\tedcasTaaWasOn = true;",
@@ -1839,9 +1886,9 @@ fn every_hash_edhm_hooks_too_allows_the_duplicate() {
     // as well. 3DMigoto runs both sections either way, but a pair without allow_duplicate_hash
     // is logged as a mod conflict at every config load: a beep at the game's start and on
     // EDHM's F11 (a player's report, 2026-12-07).
-    // eba3769e6d3f45e3 (the maps' tonemap) and 4a533b975e4998bf (a HUD shader) since the temporal
+    // eba3769e6d3f45e3 (the maps' tonemap) and d1acf9cb9a382c30 (a HUD shader) since the temporal
     // anti-aliasing's sections (2026-12-07; EDHM's d3dx.ini of a player's diagnostics of 2026-12-02).
-    const EDHM_ALSO: [&str; 6] = ["100375782ec8164b", "20e0f44142f16cb3", "6cb8a82f6d4ba4b8", "c4f04894e3f6ae79", "eba3769e6d3f45e3", "4a533b975e4998bf"];
+    const EDHM_ALSO: [&str; 6] = ["100375782ec8164b", "20e0f44142f16cb3", "6cb8a82f6d4ba4b8", "c99fe0e26fb7d976", "eba3769e6d3f45e3", "d1acf9cb9a382c30"];
     for hash in EDHM_ALSO {
         let sections: Vec<&str> = EDCAS_INI.split("\n[").filter(|s| s.lines().any(|l| l.trim() == format!("hash = {hash}"))).collect();
         assert!(!sections.is_empty(), "{hash} is no longer hooked: drop it here");

@@ -4,6 +4,10 @@
 // shift, rows 690 to 699); edcas.ini runs it only while the client's switch ($taa) is on.
 // 0.43.349: in the near zone the filter takes the marking pass's block decision (Move.y 66: rides with the camera,
 // compare unmoved; 64: moved) instead of its per-pixel guess, when the camera turned more than half a pixel (trial 36).
+// 0.43.361 handed near blocks their own way, found in the picture; 0.43.363 took that out again: while the camera turns,
+// the near zone now keeps nothing that does not fit (see "0.43.363" at the end).
+// 0.43.365: while the camera turns, the cockpit is read back along its own way, from the ship's record (edcas_taa_way.hlsl);
+// 0.43.363's near zone stays as the fallback where that way does not hold.
 // 0.43.351: while the camera moves, the weak marks no longer switch off the widening of the hold by the frame
 // before; in every camera turn they had, and thin lines crawled with this frame's shift (trial 38, addon38).
 // 0.43.352: at rest, the test whether the 3 x 3 changed counts what the kept range held over the last eight frames
@@ -28,6 +32,9 @@ Texture2D<float4> RunHi : register(t115);
 Texture2D<float4> DepthWas : register(t116);
 // Trial 17: how each block of 8 x 8 pixels moved on its own (edcas_aa_trial_move.hlsl), in its middle pixel.
 Texture2D<float4> Move : register(t117);
+// 0.43.365: the cockpit's way back (edcas_taa_way.hlsl): texels 0 to 3 a 4 x 4 like rows 695 to 698, texel 4 x 1 when
+// it holds this frame.
+Texture2D<float4> ShipWay : register(t119);
 Texture1D<float4> IniParams : register(t120);
 
 // Trial 10: the filter works on the scene's HDR picture, before the HUD. A mean of raw HDR values lets one very
@@ -72,6 +79,38 @@ float3 nowAt(float2 px, int2 size)
 	int2 a = clamp(i, 0, size - 1), b = clamp(i + 1, 0, size - 1);
 	return lerp(lerp(press(Now.Load(int3(a.x, a.y, 0)).rgb), press(Now.Load(int3(b.x, a.y, 0)).rgb), t.x),
 	            lerp(press(Now.Load(int3(a.x, b.y, 0)).rgb), press(Now.Load(int3(b.x, b.y, 0)).rgb), t.x), t.y);
+}
+
+// A block's entry in Move. Move is an eighth of the scene each way since 0.43.361, a pixel per block of 8 x 8
+// (before: the scene's size, the entry in the block's middle).
+float4 moveAt(int2 b)
+{
+	uint mw, mh;
+	Move.GetDimensions(mw, mh);
+	return Move.Load(int3(clamp(b, 0, int2(mw, mh) - 1), 0));
+}
+
+// 0.43.363: the camera's turn at a pixel (pixels a frame) from which the near zone counts as turning, and by which it
+// does fully: the cockpit moves about half that, so a kept picture riding with the camera is a twentieth of a pixel
+// to a fifth off at TURN0 to TURN1.
+static const float TURN0 = 0.1;
+static const float TURN1 = 0.4;
+// 0.43.365: the cockpit's lighting while it turns (see the end): a change over SHADE takes at most SHADE_SHARE kept.
+static const float SHADE = 0.02;
+static const float SHADE_SHARE = 0.3;
+
+float4 shipWay(int i)
+{
+	uint kw, kh;
+	ShipWay.GetDimensions(kw, kh);
+	return kw >= 5 ? ShipWay.Load(int3(i, 0, 0)) : 0;
+}
+
+bool moveFits(uint w, uint h)
+{
+	uint mw, mh;
+	Move.GetDimensions(mw, mh);
+	return mw * 8 + 8 > w && mw * 8 < w + 8 && mh * 8 + 8 > h && mh * 8 < h + 8;
 }
 
 void main(float4 at : SV_Position, out float4 o0 : SV_Target0, out float4 o1 : SV_Target1, out float4 o2 : SV_Target2)
@@ -144,15 +183,37 @@ void main(float4 at : SV_Position, out float4 o0 : SV_Target0, out float4 o1 : S
 	// moved by the camera's turn (y 65): the scene rides with the camera, as a rotating station's inside does seen
 	// from its pad (the owner at Legions Point: the whole picture shook). The kept picture is read unmoved there.
 	if (looked && !(metres < sw.w)) {
-		uint fw, fh;
-		Move.GetDimensions(fw, fh);
-		if (fw == w && fh == h) {
-			int2 fb = clamp((p.xy & ~7) + 4, int2(4, 4), int2(w, h) - 4);
-			if (Move.Load(int3(fb, 0)).y > 64.5) {
+		if (moveFits(w, h)) {
+			if (moveAt(p.xy >> 3).y > 64.5) {
 				before = pos.xy;
 				inside = true;
 			}
 		}
+	}
+	// 0.43.363: the camera's turn at this pixel in pixels a frame (rows 692 to 694), from TURN0 to TURN1 smoothly; 0 at rest.
+	float turned = 0;
+	if (r0.w > 0.5) {
+		float3 t3 = float3(dot(r0.xyz, ndc), dot(r1.xyz, ndc), dot(r2.xyz, ndc));
+		turned = t3.z > 0 ? length(float2(t3.x / t3.z * 0.5 + 0.5, 0.5 - ys * t3.y / t3.z * 0.5) * size - pos.xy) : 1e3;
+	}
+	float moving = smoothstep(TURN0, TURN1, turned);
+	// 0.43.365: while the camera turns, the ship round it is read back along the ship's own way: the game places the
+	// cockpit by its instance record, and edcas_taa_way.hlsl turned this frame's and the last frame's records into a 4 x 4
+	// (to 0.03 px against the cockpit's vertices, captures 45207 to 45209). At rest nothing changes (moving 0). Where the
+	// way does not hold (no record, on foot, another view: see edcas_taa_way.hlsl) 0.43.363's near zone below takes over.
+	bool ship = false;
+	if (looked && metres < sw.w && moving > 0 && shipWay(4).x > 0.5) {
+		float4 c = float4(ndc.xy, z, 1);
+		float4 was = float4(dot(shipWay(0), c), dot(shipWay(1), c), dot(shipWay(2), c), dot(shipWay(3), c));
+		float2 uvWas = float2(was.x / was.w * 0.5 + 0.5, 0.5 - ys * was.y / was.w * 0.5);
+		inside = was.w > 0 && all(uvWas >= 0) && all(uvWas <= 1);
+		before = uvWas * size;
+		ship = true;
+	}
+	if (sw.y > 7.5 && sw.y < 8.5) {
+		// y690 8: red where the ship's way is used, green the camera's turn weight.
+		o0 = float4(ship ? 1 : 0, moving, 0, 1);
+		return;
 	}
 	if (sw.y > 3.5 && sw.y < 4.5) {
 		// y690 4: how far the look back reaches, red and green a pixel each way at 1/8, blue where it leaves the picture.
@@ -162,18 +223,16 @@ void main(float4 at : SV_Position, out float4 o0 : SV_Target0, out float4 o1 : S
 	// Trial 17: what moved on its own (a door's leaf sliding in its plane). The pixel's block and the four next
 	// to it each name a way (a leaf's edge runs through blocks); the pixel takes the one at which its own
 	// 3 x 3 fits the frame before clearly better than without, and is looked back to from there.
-	uint mw, mh;
-	Move.GetDimensions(mw, mh);
 	float2 own = 0;
 	// trial 21: a block that does not fit the frame before, or one next to it: the hold is not widened there
 	bool rough = false;
-	if (inside && mw == w && mh == h && !(looked && metres < sw.w)) {
-		int2 bc = (p.xy & ~7) + 4;
+	if (inside && moveFits(w, h) && !(looked && metres < sw.w)) {
+		int2 bc = p.xy >> 3;
 		bool some = false;
-		bool weak = Move.Load(int3(clamp(bc, int2(4, 4), int2(w, h) - 4), 0)).z > 0.25;
+		bool weak = moveAt(bc).z > 0.25;
 		for (int my = -2; my <= 2; my++) {
 			for (int mx = -2; mx <= 2; mx++) {
-				float mz = Move.Load(int3(clamp(bc + int2(mx, my) * 8, int2(4, 4), int2(w, h) - 4), 0)).z;
+				float mz = moveAt(bc + int2(mx, my)).z;
 				bool nextTo = max(abs(mx), abs(my)) < 2;
 				some = some || (mz > 0.75 && (weak || nextTo));
 				rough = rough || (mz > 0.25 && nextTo);
@@ -201,19 +260,16 @@ void main(float4 at : SV_Position, out float4 o0 : SV_Target0, out float4 o1 : S
 	// by its turn (y 64), from the kept picture; the per-pixel guess below only where it could not (no kept picture
 	// yet, or no camera move: y 64 with nothing to choose).
 	int near36 = 0;
-	if (looked && metres < sw.w) {
-		uint gw, gh;
-		Move.GetDimensions(gw, gh);
-		if (gw == w && gh == h && any(abs(before - pos.xy) > 0.5)) {
-			float g = Move.Load(int3(clamp((p.xy & ~7) + 4, int2(4, 4), int2(w, h) - 4), 0)).y;
-			near36 = g > 65.5 ? 2 : 1;
+	if (looked && metres < sw.w && !ship) {
+		if (moveFits(w, h) && any(abs(before - pos.xy) > 0.5)) {
+			near36 = moveAt(p.xy >> 3).y > 65.5 ? 2 : 1;
 		}
 	}
 	if (near36 == 2) {
 		kept = keptAt(pos.xy, int2(w, h));
 		before = pos.xy;
 		inside = true;
-	} else if (near36 == 0 && looked && metres < sw.w) {
+	} else if (near36 == 0 && looked && metres < sw.w && !ship) {
 		float4 stay = keptAt(pos.xy, int2(w, h));
 		float3 offA = kept.rgb - clamp(kept.rgb, lo, hi), offB = stay.rgb - clamp(stay.rgb, lo, hi);
 		float errA = (inside && kept.a > 0.5 ? dot(abs(offA), 1) + 0.25 * dot(abs(kept.rgb - now), 1) : 1e9);
@@ -385,5 +441,33 @@ void main(float4 at : SV_Position, out float4 o0 : SV_Target0, out float4 o1 : S
 	// camera moved, and a thin edge in the new frame jumps with its shift: in the owner's capture of a turn (30028, 18 px a
 	// frame) 85 % of the pixels changing by over 8 of 255 had kept their value whole; holding 0.95 takes 36 % of them away.
 	float share = kept.a > 0.5 && inside ? 0.95 : 0;
+	// 0.43.363: the near zone while the camera turns. The cockpit then moves neither with the camera nor with the
+	// world: Elite's camera follows the ship's turn late, and the cockpit's pixels move an uneven part of the turn
+	// (captures 45207 to 45209: a quarter to nine tenths of it, and off its direction by 1.4 pixels). No way found in
+	// the picture hits that closely enough: a kept picture read a quarter to half a pixel off, held at 0.95 for some
+	// twenty frames, puts the cockpit's edges where they are not and bends them (0.43.360 and 0.43.361 both, against
+	// the frame as drawn: half the cockpit's patches moved over 0.25 px, the edges rougher; the user: "the form of it
+	// changes weirdly"). So, by the camera's turn at this pixel in pixels a frame (rows 692 to 694), from TURN0 to
+	// TURN1 smoothly: a block that rides with the camera (y 66) gives up its kept picture, and a block read at the full
+	// look-back (y 64, right for a parked ship while the head turns) keeps it only where it fits this frame's 3 x 3 as
+	// it is, without the clamp. Turning, the cockpit in flight shows the frame as drawn, never worse than the filter
+	// off; at rest nothing changes (the weight is 0). 0.43.365: this is the fallback; where the ship's way holds, see below.
+	bool fits = all(abs(clamp(kept.rgb, lo, hi) - kept.rgb) <= 0.02);
+	if (near36 > 0 && r0.w > 0.5)
+		share *= 1 - moving * (near36 == 2 || !fits ? 1 : 0);
+	// 0.43.365: read along the ship's own way, the kept picture is in place; it is held to this frame's 3 x 3 like the world's,
+	// and where it does not fit that as it is (lighting that changed as the ship turned against the sun, a part that moves
+	// on its own, as the stick and throttle do) the pixel shows the frame as drawn: never worse than the filter off.
+	// A kept value that still fits but differs from this frame by over SHADE (pressed, about 5 of 255) is lighting on its
+	// way, not an edge's stair step: it takes at most SHADE_SHARE of the kept picture, so a highlight follows within two
+	// frames (twin, capture 45208 from a clean start: the cockpit's changed highlights keep 26 % of their old value a frame,
+	// the world's 94 %; the edges' roughness 0.130 against 0.126 without it, 0.150 for 0.43.363 and 0.163 for the frame
+	// as drawn).
+	if (ship) {
+		share *= 1 - moving * (fits ? 0 : 1);
+		float3 change = abs(kept.rgb - now);
+		if (max(change.r, max(change.g, change.b)) > SHADE)
+			share = min(share, lerp(share, SHADE_SHARE, moving));
+	}
 	o0 = float4(unpress(lerp(now, clamp(kept.rgb, lo, hi), share)), 1);
 }

@@ -1,7 +1,7 @@
 // EDCAS cloud layer for the sky of landable atmospheric planets (3DMigoto custom shader).
 //
 // Where it runs. Elite draws the sky and the haze over the ground in one pass, pixel shader
-// 236d6421041d3892 or one of its variants 7932556525410d85 and 8c9b2131f7ef329f (head look).
+// 6d2780a156a2854c or one of its variants 5ca67dee77091aed and a8aa850ab55e1479 (head look).
 // edcas.ini runs this shader once a frame after Elite's last full-size draw of that pass, into a
 // half-size buffer (edcas_clouds_final.hlsl, which adds the ground fog of edcas_fog.hlsl), and
 // edcas_clouds_composite.hlsl lays that over the picture. In a frame without a full-size draw
@@ -76,7 +76,7 @@
 
 cbuffer cb1 : register(EDCAS_CB1_SLOT)
 {
-	float4 cb1[334];
+	float4 cb1[333];
 }
 
 
@@ -1057,7 +1057,7 @@ float viewRay(float3 v0, float3 v1, out float3 dir, out int2 pixel)
 		float cd = dot(c, dir), cc = dot(c, c);
 		float disc = cd * cd - cc + 1;
 		float t = disc > 0 ? -cd + sqrt(disc) : 0;
-		own = t > 0 ? t / length(cb1[19].xyz) * dot(normalize(v1), cb1[279].xyz) : 1e16;
+		own = t > 0 ? t / length(cb1[19].xyz) * dot(normalize(v1), cb1[278].xyz) : 1e16;
 	}
 	if (depth >= own)
 		return -1;
@@ -1067,7 +1067,7 @@ float viewRay(float3 v0, float3 v1, out float3 dir, out int2 pixel)
 	// that shift as the camera moves: the dust's streamers, some centimetres wide, were drawn as
 	// chains of offset blocks (the owner's clip of 2026-11-17, 16:03: "pixelated stripes which move
 	// with the camera"; `ed_frame29156.rdc`: beaded streamers, smooth lines with this).
-	return length(v1 / dot(v1, cb1[279].xyz) * depth) * length(cb1[19].xyz);
+	return length(v1 / dot(v1, cb1[278].xyz) * depth) * length(cb1[19].xyz);
 }
 
 // A pixel's view ray as viewRay gives it. The frame's one cloud pass (edcas_clouds_final.hlsl) works it out

@@ -765,7 +765,7 @@ mod tests {
             "body here: Test 1 a",
             "cloud status: Clouds: water ice",
             "black hole status: Test 1: EDCAS's lens",
-            "black hole shaders: the game's sky aa79b1b7c92b01ac not exported, 9a46ec18c031f1de not exported, its stars 6add85f7c9adc0b0 not exported, 2800a1f8462cc4ed not exported; EDCAS's copy of the stars' shader and the sky's check: Missing",
+            "black hole shaders: the game's sky aa79b1b7c92b01ac not exported, 9a46ec18c031f1de not exported, its stars ab7e8fbee0fdb6d1 not exported, 2800a1f8462cc4ed not exported; EDCAS's copy of the stars' shader and the sky's check: Missing",
             "Options/Graphics/binary.xml: left out, not a text file",
             "game crash dumps: 1, the newest ",
             "d3d11_log.txt: last written ",

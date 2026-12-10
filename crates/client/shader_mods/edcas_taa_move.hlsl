@@ -13,6 +13,8 @@
 // 0.43.349: in the near zone (under w690 metres, the cockpit rule) this pass now decides per block whether the scene
 // rides with the camera (y 66) or moved by its turn (y 64), the same kept-picture test, and marks nothing there; the
 // filter follows that instead of its per-pixel guess (trial 36, ed-captures/aa-trial/addon36).
+// 0.43.361 searched a near block's own way in the picture (w 2); 0.43.363 took that out again (it bent the cockpit's
+// edges, see edcas_taa.hlsl "0.43.363"): the near zone is back to trial 36's two codes. Move stays a pixel per block.
 // TRIAL 23 (2026-12-07): no strong mark where the block equals the frame 8 back (see "Trial 23"
 // below; a still carrier's thin lines flickered). TRIAL 22: the marking pass. A block whose pixels differ from the frame
 // 8 back (drawn with this frame's shift, see "Trial 22" below) is marked weakly (z 0.5): the filter does not
@@ -84,9 +86,11 @@ float keptFit(int2 c, float2 shift, float2 way)
 
 void main(float4 at : SV_Position, out float4 o0 : SV_Target0)
 {
-	int2 ip = int2(at.xy);
-	if ((ip.x & 7) != 4 || (ip.y & 7) != 4)
-		discard;
+	// 0.43.361: Move is an eighth of the scene each way, a pixel per block. Drawn over the scene's size with
+	// all but each block's middle pixel thrown away, 63 of a wave's 64 lanes idled: this pass took 6.4 ms of
+	// capture 45208 on the RX 6900 XT (the filter 0.9 ms).
+	int2 ip = int2(at.xy) * 8 + 4;
+	at.xy = ip + 0.5;
 	o0 = float4(64, 64, 0, 1);
 	float flag = 64;
 	uint w, h, pw, ph;
@@ -144,7 +148,6 @@ void main(float4 at : SV_Position, out float4 o0 : SV_Target0)
 		History.GetDimensions(hw, hh);
 		float4 moved = IniParams.Load(int2(691, 0));
 		float2 shift = moved.z > 0 ? moved.xy * float2(w, h) / moved.zw : 0;
-		bool ride = hw == w && hh == h ? keptFit(ip, shift, 0) < keptFit(ip, shift, way) : stay < still;
 		// Trial 36 (motion round 2, 2026-12-07): the near zone too. In a ship parked in a hangar (captures 30301 to
 		// 30303) 56 % of the picture is nearer than w690 (30 m), the hangar included. The filter's own guess there
 		// (both places, per pixel, by how far each kept colour lies outside this frame's 3 x 3) flips from pixel to
@@ -154,6 +157,7 @@ void main(float4 at : SV_Position, out float4 o0 : SV_Target0)
 				o0 = float4(64, keptFit(ip, shift, 0) < keptFit(ip, shift, way) ? 66 : 64, 0, 1);
 			return;
 		}
+		bool ride = hw == w && hh == h ? keptFit(ip, shift, 0) < keptFit(ip, shift, way) : stay < still;
 		if (ride) {
 			still = stay;
 			base = 0;
