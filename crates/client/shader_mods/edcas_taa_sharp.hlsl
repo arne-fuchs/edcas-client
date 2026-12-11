@@ -7,6 +7,10 @@
 // only shows it: the middle pixel pushed away from the mean of its four neighbours, and held inside what the
 // five of them span, so no edge gets a bright or dark rim it did not have. On values pressed into 0..1, as the
 // filter's.
+// 0.43.371 (2026-12-11): strength 0.25 (0.7 before). The filter now reads both pictures by a Lanczos curve and keeps
+// them at 16 bits, so it is far less soft; at 0.7 a fine pattern overshot to 1.13 of the true picture (offline bench,
+// ed-captures/aa-trial/night). The filter writes the kept picture into its own target now, and this pass is the only
+// one that writes the scene's: the game gets the sharpened picture, the next frame keeps the unsharpened one.
 Texture2D<float4> Kept : register(t110);
 
 float3 press(float3 c) { c = max(c, 0); return c / (1 + max(c.r, max(c.g, c.b))); }
@@ -22,5 +26,5 @@ void main(float4 pos : SV_Position, out float4 o0 : SV_Target0)
 	float3 n = press(Kept.Load(p + int3(0, -1, 0)).rgb), s = press(Kept.Load(p + int3(0, 1, 0)).rgb);
 	float3 e = press(Kept.Load(p + int3(1, 0, 0)).rgb), v = press(Kept.Load(p + int3(-1, 0, 0)).rgb);
 	float3 lo = min(c, min(min(n, s), min(e, v))), hi = max(c, max(max(n, s), max(e, v)));
-	o0 = float4(unpress(clamp(c + 0.7 * (c - 0.25 * (n + s + e + v)), lo, hi)), 1);
+	o0 = float4(unpress(clamp(c + 0.25 * (c - 0.25 * (n + s + e + v)), lo, hi)), 1);
 }

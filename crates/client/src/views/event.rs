@@ -10,6 +10,8 @@ pub enum ViewEvent {
     SaveDiagnostics,
     /// Ask the server for its newest client build now (Settings > Update, "Check now").
     CheckForUpdates,
+    /// Open the "What's new" window with every release (Settings > Update).
+    ShowWhatsNew,
     OpenFactions(String),
     /// Show a system on the galaxy map (from the Search tab's Systems).
     OpenSystem { address: i64, name: String },

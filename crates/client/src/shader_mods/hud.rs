@@ -37,13 +37,14 @@ pub(super) fn is_panel_shader(hash: &str) -> bool {
 /// shaders and keep Elite's colours. And two more of the radar, which draw its rings and lines in
 /// supercruise after a jump (`ed_frame311038`, 2026-11-18: the radar orange under a white setting,
 /// drawn by these two). `HUD_COLOUR_SHADERS` in `hud.py`.
-pub const HUD_COLOUR_SHADERS: [&str; 8] = ["1a696e8bae6eec02", "d1acf9cb9a382c30", "c96ccbcb35950166", "0f80d300a37639f3", "97e6b9ff825cb157", HUD_CONTACT_SHADERS[0], HUD_CONTACT_SHADERS[1], HUD_CONTACT_SHADERS[2]];
+/// The radar's six are game 4.5.0.0's hashes since client 0.43.383 (`hud.py` names the old ones).
+pub const HUD_COLOUR_SHADERS: [&str; 8] = ["1a696e8bae6eec02", "d1acf9cb9a382c30", "ea7ceb2349174cb3", "bbe4f816b6316498", "b4453046bcdf14b0", HUD_CONTACT_SHADERS[0], HUD_CONTACT_SHADERS[1], HUD_CONTACT_SHADERS[2]];
 
 /// The radar's contacts (`ed_frame311038`, 2026-11-19, each shader replayed alone with its colours
 /// swapped): the own ship's marker, a contact's icon, a body's glyph and its stalk. They take the
 /// radar's colour too, except where Elite draws a contact red, its mark of a hostile ship: there the
 /// copy keeps Elite's colour ([`HOSTILE_RED`]). `HUD_CONTACT_SHADERS` in `hud.py`.
-pub const HUD_CONTACT_SHADERS: [&str; 3] = ["b1f29dc866cb17fa", "2b803276d219086b", "89c697b237594f04"];
+pub const HUD_CONTACT_SHADERS: [&str; 3] = ["7719080073339c77", "ca600f282e155320", "98538e0a393531a5"];
 
 /// A contact is Elite's hostile red where its green and blue are both under this share of its red.
 /// The neutral orange of `ed_frame311038`'s contacts has green at 0.134 of red; a hostile's red is
@@ -156,14 +157,14 @@ pub const GAUGE_FADE_ROWS: [u32; 6] = [554, 555, 556, 557, 558, 559];
 pub const GAUGE_FADE_END_AFTER: u32 = 38;
 
 /// The gauges, as `GAUGES` in `hud.py`: the fuel (the main tank's bar and the reservoir's thin
-/// one above it; red at the empty end), the heat (the arc left of the radar, with its number's
+/// one above it, under the fuel's text since game 4.5.0.0; red at the empty end), the heat (the arc left of the radar, with its number's
 /// percent sign; red at the hot end, the top), the speed (the arc right of the radar with its
 /// number; red at the slow end, the bottom; the percent sign of the heat and the compass are cut
 /// out), the shields (the three rings around the ship's hologram and their number), the hull
 /// (the blocks of its health under the hologram; red at the 0 % end, violet at 100 %) and the power
 /// distributor (its three columns and their pips; red at the bottom).
 pub const GAUGES: [Gauge; 6] = [
-    Gauge { name: "fuel", row: 533, inside: &[[463.0, 460.0, 714.0, 486.0]], outside: &[], red: (465.0, 474.0), violet: (712.0, 474.0), pale: true },
+    Gauge { name: "fuel", row: 533, inside: &[[480.0, 493.0, 694.0, 511.0]], outside: &[], red: (482.0, 503.0), violet: (692.0, 503.0), pale: true },
     Gauge { name: "heat", row: 535, inside: &[[0.0, 0.0, 232.0, 346.0], [232.0, 0.0, 268.0, 46.0]], outside: &[], red: (12.0, 4.0), violet: (205.0, 337.0), pale: false },
     Gauge {
         name: "speed",
@@ -175,7 +176,17 @@ pub const GAUGES: [Gauge; 6] = [
         pale: true,
     },
     Gauge { name: "shields", row: 537, inside: &[[466.0, 0.0, 764.0, 290.0]], outside: &[], red: (479.0, 143.0), violet: (750.0, 143.0), pale: false },
-    Gauge { name: "hull", row: 538, inside: &[[240.0, 347.0, 462.0, 594.0]], outside: &[], red: (440.0, 580.0), violet: (262.0, 358.0), pale: false },
+    // The target's hull arc, (241,470)-(421,708), lies left of this gauge's lower half and keeps the
+    // HUD's colour: the lower rectangle starts at x 340 (`ed_frame53734`, 2026-12-11; hud.py).
+    Gauge {
+        name: "hull",
+        row: 538,
+        inside: &[[240.0, 347.0, 462.0, 464.0], [340.0, 464.0, 462.0, 594.0]],
+        outside: &[],
+        red: (440.0, 580.0),
+        violet: (262.0, 358.0),
+        pale: false,
+    },
     Gauge { name: "distributor", row: 539, inside: &[[240.0, 716.0, 446.0, 903.0]], outside: &[], red: (340.0, 899.0), violet: (340.0, 724.0), pale: false },
 ];
 
@@ -452,7 +463,7 @@ impl HudPlaces {
         let lines = unpatched_lines(asm)?;
         let outs: Vec<(usize, String, String)> = lines.iter().enumerate().filter_map(|(i, l)| hud_output(l).map(|(reg, swizzle)| (i, reg.to_string(), swizzle.to_string()))).collect();
         // IniParams' declaration goes after the last resource, or, in a shader without any (the radar's
-        // 97e6b9ff825cb157), after its constant buffers and samplers, where a resource would stand.
+        // b4453046bcdf14b0), after its constant buffers and samplers, where a resource would stand.
         let last_resource = lines.iter().rposition(|l| l.starts_with("dcl_resource_") || l.starts_with("dcl_sampler") || l.starts_with("dcl_constantbuffer"));
         let (Some((temps_line, temps)), [(out, reg, swizzle)], Some(last_resource)) = (dcl_temps(&lines), outs.as_slice(), last_resource) else {
             return Err("this doesn't look like a HUD shader EDCAS knows (no single colour output times cb1[90].y); the game may have changed it".into());

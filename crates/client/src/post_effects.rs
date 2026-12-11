@@ -100,7 +100,10 @@ pub const DOWNSCALE_ABOUT: &str = "Smoother, steadier edges with supersampling a
 /// EDCAS's temporal anti-aliasing (beta, client 0.43.344; `edcas_taa*.hlsl`, README.md "Temporal anti-aliasing"):
 /// its switch and its description. EDCAS's own filter, grown in the anti-aliasing trial of 2026-12-02 to 07.
 pub const TAA_LABEL: &str = "Temporal Anti-Aliasing (beta)";
-pub const TAA_ABOUT: &str = "Smooths edges over several frames: the camera moves by a part of a pixel each frame and the frames are blended. \
+pub const TAA_ABOUT: &str = "Smooths edges over several frames. Best with Elite's own anti-aliasing off";
+/// The whole description, shown when the pointer rests on the switch. One line beside the switch since
+/// 0.43.372: the three sentences ran out of a window 1920 wide.
+pub const TAA_DETAILS: &str = "Smooths edges over several frames: the camera moves by a part of a pixel each frame and the frames are blended. \
     Beta, not fully tested: thin lines still flicker while the view moves, and some scenes are not checked yet (lifts, screens). \
     Works best with Elite's own anti-aliasing off. Needs EDCAS's 3DMigoto file of this version (press Update under Shader Mods).";
 
@@ -162,6 +165,11 @@ pub fn about(label: &str) -> Option<&'static str> {
         return Some(TAA_ABOUT);
     }
     EFFECTS.iter().find(|e| e.label == label).map(|e| e.about)
+}
+
+/// The text for the switch's tooltip: the longer description where there is one, else the line beside it.
+pub fn details(label: &str) -> Option<&'static str> {
+    if label == TAA_LABEL { Some(TAA_DETAILS) } else { about(label) }
 }
 
 /// The range of a lift, gamma or gain value (SweetFX's).
@@ -376,14 +384,17 @@ mod tests {
     #[test]
     fn the_temporal_anti_aliasing_names_no_other_vendors_filter() {
         let (ready, _) = taa_status(true, TaaGate::Ready);
-        for text in [TAA_LABEL, TAA_ABOUT, ready.as_str()] {
+        for text in [TAA_LABEL, TAA_ABOUT, TAA_DETAILS, ready.as_str()] {
             for word in ["FSR", "AMD", "FidelityFX", "DLSS"] {
                 assert!(!text.contains(word), "EDCAS's own filter: {text}");
             }
         }
         assert!(TAA_LABEL.contains("(beta)"));
-        assert!(TAA_ABOUT.contains("Beta, not fully tested") && TAA_ABOUT.contains("anti-aliasing off") && TAA_ABOUT.contains("Update"));
+        assert!(TAA_DETAILS.contains("Beta, not fully tested") && TAA_DETAILS.contains("anti-aliasing off") && TAA_DETAILS.contains("Update"));
+        assert!(TAA_ABOUT.len() <= 80 && TAA_ABOUT.contains("anti-aliasing off"), "one short line beside the switch, as the others");
         assert_eq!(about(TAA_LABEL), Some(TAA_ABOUT));
+        assert_eq!(details(TAA_LABEL), Some(TAA_DETAILS));
+        assert_eq!(details(DOWNSCALE_LABEL), Some(DOWNSCALE_ABOUT));
     }
 
     #[test]

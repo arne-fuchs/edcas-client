@@ -143,6 +143,7 @@ impl eframe::App for GuiApp {
 
         self.toasts(&ctx);
         self.help(&ctx);
+        self.whats_new(&ctx);
     }
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
@@ -364,6 +365,56 @@ impl GuiApp {
             });
         if let Some(i) = dismiss {
             self.app.active_toasts.remove(i);
+        }
+    }
+
+    /// The "What's new" window ([`crate::whats_new`]): after an update by itself, from
+    /// Settings > Update on request. Not modal: the status bar's restart stays clickable.
+    fn whats_new(&mut self, ctx: &egui::Context) {
+        let Some(open) = &self.app.whats_new else { return };
+        let mut keep = true;
+        let mut close = false;
+        let screen = ctx.content_rect();
+        let (width, height) = ((screen.width() * 0.55).clamp(480.0_f32.min(screen.width()), 1000.0), (screen.height() * 0.55).max(200.0));
+        // The build number is what the rest of the client shows; the version is what the sections are headed by.
+        let title = format!("WHAT'S NEW IN EDCAS · BUILD {} ({})", crate::build_info::BUILD, crate::whats_new::running());
+        egui::Window::new(egui::RichText::new(title).font(theme::head_bold(12.0)).color(accent_hi()))
+            .open(&mut keep)
+            .collapsible(false)
+            .resizable(false)
+            // Roomy: about half the picture, so several releases read without hunting, and the list scrolls.
+            .default_width(width)
+            .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                ui.set_width(width - 24.0);
+                egui::ScrollArea::vertical().min_scrolled_height(height).max_height(height).auto_shrink([false, false]).show(ui, |ui| {
+                    for (i, section) in open.sections.iter().enumerate() {
+                        if i > 0 {
+                            ui.add_space(14.0);
+                        }
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(section.version.to_string()).font(theme::head_bold(16.0)).color(accent_hi()));
+                            ui.label(egui::RichText::new(&section.date).font(theme::body(14.0)).color(TEXT_DIM));
+                        });
+                        ui.add_space(2.0);
+                        for line in &section.lines {
+                            ui.horizontal_top(|ui| {
+                                ui.label(egui::RichText::new("•").font(theme::body(17.0)).color(accent()));
+                                ui.add(egui::Label::new(egui::RichText::new(line).font(theme::body(17.0)).color(TEXT)).wrap());
+                            });
+                        }
+                    }
+                });
+                ui.add_space(8.0);
+                ui.allocate_ui_with_layout(vec2(ui.available_width(), 28.0), Layout::right_to_left(Align::Center), |ui| {
+                    if widgets::hud_button(ui, "Close").clicked() {
+                        close = true;
+                    }
+                });
+            });
+        if close || !keep {
+            self.app.close_whats_new();
         }
     }
 

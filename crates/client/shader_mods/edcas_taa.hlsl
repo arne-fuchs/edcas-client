@@ -13,6 +13,9 @@
 // 0.43.352: at rest, the test whether the 3 x 3 changed counts what the kept range held over the last eight frames
 // as unchanged; a dot or an edge thinner than a pixel no longer drops the kept value at every shift (trial 43).
 // 0.43.353: the kept picture's share stays at 0.95 while the camera moves (it fell to 0.85 with the move), trial 44a.
+// 0.43.371 (2026-12-11): both pictures read by a Lanczos curve, the kept picture at 16 bits in its own target (o0 is
+// ResourceEdcasTaaKept now, the sharpening writes the scene), the share 0.85 off the pixel grid, and blocks with their
+// own way from the marking pass (a station turning by itself). Measured: ed-captures/aa-trial/night, design "cand8".
 // Trial (2026-12-02): a temporal filter over the finished frame. The scene is drawn from a camera shifted by
 // a part of a pixel, another one each frame (the trial dll, x690); this keeps a running mean of the frames,
 // so an edge's pixels end up with the share of the edge that covers them. The kept picture is read where the
@@ -43,42 +46,89 @@ Texture1D<float4> IniParams : register(t120);
 float3 press(float3 c) { c = max(c, 0); return c / (1 + max(c.r, max(c.g, c.b))); }
 float3 unpress(float3 c) { return c / max(1 - max(c.r, max(c.g, c.b)), 1e-4); }
 
-// The kept picture at a place between pixels, by a Catmull-Rom curve through the 4 x 4 pixels round it. With
-// the straight mix of the 2 x 2 nearest, every frame of a turn softened the kept picture a little more, and
-// what moved across the screen blurred (the test game's free camera rolling, the owner's fleet carrier while
-// rolling, 2026-12-03); the curve keeps what the straight mix loses.
+// 0.43.371 (2026-12-11): both pictures are read between pixels by a Lanczos curve of radius 3 (the 6 x 6 pixels
+// round the place), the weights normalised to sum 1. Measured over the offline bench (ed-captures/aa-trial/night):
+// the new frame read straight between its 2 x 2 nearest pixels kept fine detail at 0.56 of the true picture at rest,
+// and the kept picture read by a Catmull-Rom curve every frame at a place off the grid drifted further from the
+// truth than the filter off in a slow move (0.1 to 0.3 px a frame). The weights are computed per axis (6 + 6) and
+// multiplied: the same as the 36 products of the two-dimensional kernel.
+float lanczos(float x)
+{
+	x = abs(x);
+	if (x < 1e-4)
+		return 1;
+	if (x >= 3)
+		return 0;
+	float a = 3.14159265 * x;
+	return 3 * sin(a) * sin(a / 3) / (a * a);
+}
+
+void lanczosWeights(float2 t, out float wx[6], out float wy[6])
+{
+	for (int k = 0; k < 6; k++) {
+		wx[k] = lanczos(k - 2 - t.x);
+		wy[k] = lanczos(k - 2 - t.y);
+	}
+}
+
+// The kept picture. 0.43.371: kept in an own R16G16B16A16_FLOAT target (edcas.ini [ResourceEdcasTaaKept]); in the
+// scene's R11G11B10 (6 bits of mantissa) an update of 5 % often did not change the stored value at all, and the
+// kept picture stalled (pixels over 4 of 255 off the truth at rest: 11 % before, 5 % in the own target). Its alpha
+// is now a real channel: the filter writes 1, an empty (first frame's) target reads 0 and keeps nothing.
 float4 keptLoad(int2 i, int2 size)
 {
 	float4 k = History.Load(int3(clamp(i, 0, size - 1), 0));
 	return float4(press(k.rgb), k.a);
 }
 
+// The kept picture at a place between pixels. 0.43.371: Lanczos (above) instead of the Catmull-Rom curve through
+// the 4 x 4 (since 2026-12-03); a place on the pixel grid (a camera at rest, a block riding with it) is loaded as it
+// is, so the kept picture is not resampled at all there.
 float4 keptAt(float2 px, int2 size)
 {
 	float2 f = px - 0.5;
 	int2 i = int2(floor(f));
 	float2 t = f - i;
-	float2 w0 = t * (-0.5 + t * (1 - 0.5 * t));
-	float2 w1 = 1 + t * t * (-2.5 + 1.5 * t);
-	float2 w2 = t * (0.5 + t * (2 - 1.5 * t));
-	float2 w3 = t * t * (-0.5 + 0.5 * t);
-	float wx[4] = { w0.x, w1.x, w2.x, w3.x }, wy[4] = { w0.y, w1.y, w2.y, w3.y };
+	if (all(abs(t) < 0.004))
+		return keptLoad(i, size);
+	float wx[6], wy[6];
+	lanczosWeights(t, wx, wy);
 	float4 sum = 0;
-	for (int y = 0; y < 4; y++)
-		for (int x = 0; x < 4; x++)
-			sum += wx[x] * wy[y] * keptLoad(i + int2(x - 1, y - 1), size);
+	float ws = 0;
+	for (int y = 0; y < 6; y++)
+		for (int x = 0; x < 6; x++) {
+			float k = wx[x] * wy[y];
+			sum += k * keptLoad(i + int2(x - 2, y - 2), size);
+			ws += k;
+		}
+	sum /= ws;
 	return float4(saturate(sum.rgb), sum.a);
 }
 
-// The new frame at a place between pixels.
+// The new frame at a place between pixels. 0.43.371: Lanczos instead of the straight mix of the 2 x 2 nearest
+// (fine detail 0.56 of the true picture at rest with that); the caller clamps it to its own 3 x 3's range, so the
+// curve's ringing never leaves what the pixels round it hold.
+float3 nowLoad(int2 i, int2 size)
+{
+	return press(Now.Load(int3(clamp(i, 0, size - 1), 0)).rgb);
+}
+
 float3 nowAt(float2 px, int2 size)
 {
 	float2 f = px - 0.5;
 	int2 i = int2(floor(f));
 	float2 t = f - i;
-	int2 a = clamp(i, 0, size - 1), b = clamp(i + 1, 0, size - 1);
-	return lerp(lerp(press(Now.Load(int3(a.x, a.y, 0)).rgb), press(Now.Load(int3(b.x, a.y, 0)).rgb), t.x),
-	            lerp(press(Now.Load(int3(a.x, b.y, 0)).rgb), press(Now.Load(int3(b.x, b.y, 0)).rgb), t.x), t.y);
+	float wx[6], wy[6];
+	lanczosWeights(t, wx, wy);
+	float3 sum = 0;
+	float ws = 0;
+	for (int y = 0; y < 6; y++)
+		for (int x = 0; x < 6; x++) {
+			float k = wx[x] * wy[y];
+			sum += k * nowLoad(i + int2(x - 2, y - 2), size);
+			ws += k;
+		}
+	return sum / ws;
 }
 
 // A block's entry in Move. Move is an eighth of the scene each way since 0.43.361, a pixel per block of 8 x 8
@@ -130,8 +180,7 @@ void main(float4 at : SV_Position, out float4 o0 : SV_Target0, out float4 o1 : S
 	// pixel, so the place read lies inside the 3 x 3 the hold is taken from.
 	float4 moved = IniParams.Load(int2(691, 0));
 	float2 shift = moved.z > 0 ? moved.xy * size / moved.zw : 0;
-	float3 now = nowAt(pos.xy + shift, int2(w, h));
-	float3 lo = now, hi = now;
+	float3 lo = 1, hi = 0;
 	float3 near9[9];
 	for (int y = -1; y <= 1; y++) {
 		for (int x = -1; x <= 1; x++) {
@@ -141,6 +190,8 @@ void main(float4 at : SV_Position, out float4 o0 : SV_Target0, out float4 o1 : S
 			hi = max(hi, c);
 		}
 	}
+	// 0.43.371: read by the Lanczos curve and clamped to this pixel's 3 x 3 range (taken first, above)
+	float3 now = clamp(nowAt(pos.xy + shift, int2(w, h)), lo, hi);
 	o1 = float4(lo, 1);
 	o2 = float4(hi, 1);
 	float4 sw = IniParams.Load(int2(690, 0));
@@ -184,9 +235,13 @@ void main(float4 at : SV_Position, out float4 o0 : SV_Target0, out float4 o1 : S
 	// from its pad (the owner at Legions Point: the whole picture shook). The kept picture is read unmoved there.
 	if (looked && !(metres < sw.w)) {
 		if (moveFits(w, h)) {
-			if (moveAt(p.xy >> 3).y > 64.5) {
-				before = pos.xy;
-				inside = true;
+			float4 mb = moveAt(p.xy >> 3);
+			if (mb.y > 64.5) {
+				// 0.43.371: x 64, the block rides with the camera; any other x is the block's own way (x and w, in
+				// pixels a frame) that the marking pass found against the frame eight back: a station turning by
+				// itself while the camera's rows say it stands (captures 57586, 26808, 74172: half a pixel a frame).
+				before = pos.xy + (mb.x != 64 ? float2(mb.x, mb.w) : 0);
+				inside = all(before >= 0) && all(before <= size);
 			}
 		}
 	}
@@ -441,6 +496,11 @@ void main(float4 at : SV_Position, out float4 o0 : SV_Target0, out float4 o1 : S
 	// camera moved, and a thin edge in the new frame jumps with its shift: in the owner's capture of a turn (30028, 18 px a
 	// frame) 85 % of the pixels changing by over 8 of 255 had kept their value whole; holding 0.95 takes 36 % of them away.
 	float share = kept.a > 0.5 && inside ? 0.95 : 0;
+	// 0.43.371: the share falls from 0.95 to 0.85 as the place read leaves the pixel grid (a quarter pixel off and more):
+	// a kept picture read between pixels every frame is resampled every frame, and the new frame's part keeps it true.
+	float2 offGrid = frac(before - 0.5);
+	offGrid = min(offGrid, 1 - offGrid);
+	share *= lerp(1, 0.85 / 0.95, saturate(max(offGrid.x, offGrid.y) * 4));
 	// 0.43.363: the near zone while the camera turns. The cockpit then moves neither with the camera nor with the
 	// world: Elite's camera follows the ship's turn late, and the cockpit's pixels move an uneven part of the turn
 	// (captures 45207 to 45209: a quarter to nine tenths of it, and off its direction by 1.4 pixels). No way found in

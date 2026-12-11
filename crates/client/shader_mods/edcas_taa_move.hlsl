@@ -10,6 +10,10 @@
 // 0.43.347: that test is made against the kept picture (unshifted) instead of the frame before as drawn: in a plain
 // camera pan a quarter of the blocks were flagged by the frames' different shifts and blurred (README.md, the
 // motion entry of 2026-12-07; trial 34, ed-captures/aa-trial/addon34).
+// 0.43.371 (2026-12-11): a block that fits neither the camera's place nor unmoved gets its own way, searched against
+// the frame eight back (below, "0.43.371"): outside a station the station turns by itself, about half a pixel a frame,
+// while the camera's rows say it stands, and the kept picture was read half a pixel off every frame (the main cause of
+// "sharper with the filter off": fine detail 0.10 of the true picture, error 18.7 of 255 against 8.7 with it off).
 // 0.43.349: in the near zone (under w690 metres, the cockpit rule) this pass now decides per block whether the scene
 // rides with the camera (y 66) or moved by its turn (y 64), the same kept-picture test, and marks nothing there; the
 // filter follows that instead of its per-pixel guess (trial 36, ed-captures/aa-trial/addon36).
@@ -38,6 +42,8 @@ Texture2D<float4> History : register(t111);
 Texture2D<float4> Depth : register(t112);
 Texture2D<float4> Prev : register(t113);
 Texture2D<float4> Old : register(t118);
+// 0.43.371: this pass's own target of the frame before (a copy, ResourceEdcasTaaMoveWas), for the search's start
+Texture2D<float4> MoveWas : register(t117);
 Texture1D<float4> IniParams : register(t120);
 
 float3 press(float3 c) { c = max(c, 0); return c / (1 + max(c.r, max(c.g, c.b))); }
@@ -84,6 +90,24 @@ float keptFit(int2 c, float2 shift, float2 way)
 	return sum / 64;
 }
 
+// 0.43.371: the block's 16 x 16 surround in this frame, 32 places in a chequer of every second pixel (main() fills it
+// once), and how far it is from the frame eight back moved by d whole pixels. That frame was drawn with this frame's
+// shift (the dll's run of eight), so the shift does not enter the comparison; d is eight frames' way.
+static float3 tap[32];
+float sadOld(int2 c, int2 d)
+{
+	float s = 0;
+	for (int ty = 0; ty < 8; ty++)
+		for (int tx = 0; tx < 4; tx++)
+			s += dot(abs(tap[ty * 4 + tx] - press(Old.Load(int3(c + int2(tx * 4 + (ty & 1) * 2, ty * 2) - 8 + d, 0)).rgb)), 1);
+	return s / 32;
+}
+
+// 0.43.371: the dll's run of eight shifts (row 691.xy, in pixels), in its order: the index of this frame's shift picks
+// which eighth of the blocks searches fully this frame (below)
+static const float2 ROUND8[8] = { float2(0.375, 0.0556), float2(-0.4375, 0.3889), float2(0, -0.1667), float2(-0.25, 0.1667),
+                                  float2(0.25, -0.3889), float2(-0.375, -0.0556), float2(0.125, 0.2778), float2(-0.125, -0.2778) };
+
 void main(float4 at : SV_Position, out float4 o0 : SV_Target0)
 {
 	// 0.43.361: Move is an eighth of the scene each way, a pixel per block. Drawn over the scene's size with
@@ -111,6 +135,16 @@ void main(float4 at : SV_Position, out float4 o0 : SV_Target0)
 	// the ship round the camera has its own rule in the filter (trial 36: this pass still tells it whether the block
 	// rides with the camera, below, and marks nothing there)
 	bool near = metres < sw.w;
+	// 0.43.371: the block's depth for the look-back is the nearest of 16 places across it that is not the near zone,
+	// so a block on a station's edge moves with the station and not with the stars behind it
+	if (!near && dw > 0) {
+		for (int yz = -3; yz <= 3; yz += 2)
+			for (int xz = -3; xz <= 3; xz += 2) {
+				float zz = Depth.Load(int3((at.xy + float2(xz, yz)) / float2(w, h) * float2(dw, dh), 0)).r;
+				if (zz > z && IniParams.Load(int2(699, 0)).x / zz >= sw.w)
+					z = zz;
+			}
+	}
 	if (sw.z > 1.5 && IniParams.Load(int2(694, 0)).w > 0.5 && dw > 0) {
 		float4 c = float4(uv.x * 2 - 1, 1 - uv.y * 2, z, 1);
 		float4 was = float4(dot(IniParams.Load(int2(695, 0)), c), dot(IniParams.Load(int2(696, 0)), c),
@@ -132,12 +166,107 @@ void main(float4 at : SV_Position, out float4 o0 : SV_Target0)
 	for (int yo = -3; yo <= 3; yo += 2)
 		for (int xo = -3; xo <= 3; xo += 2)
 			older += dot(abs(press(Now.Load(int3(ip + int2(xo, yo), 0)).rgb) - press(Old.Load(int3(ip + int2(xo, yo), 0)).rgb)), 1);
+	// 0.43.371: the block's own way. Searched only off the near zone, with the camera's way under a pixel a frame and the
+	// frame eight back of this size, 24 pixels clear of the picture's edge (the surround and the search stay inside).
+	// Measured first: how well the surround fits the frame eight back at the camera's exact place (sCam); only a
+	// block that does not fit there (over 0.004) is searched. Camera way under a quarter pixel a frame: every whole
+	// pixel within 6 of the camera's place (13 x 13); up to a pixel a frame only one place, unmoved on the screen (a
+	// station seen while the camera drifts with it). The best place is taken only if it fits clearly better than the camera's (0.7 of it) and the kept picture
+	// agrees (keptFit, read with this frame's shift); then a parabola through it and its four neighbours places it
+	// between pixels (at most half a pixel). The way per frame goes into Move.x and Move.w (x 64: none), flagged y 65,
+	// and the filter reads the kept picture there. Up to 5.4k loads a block where it is searched.
+	float ox = 64, oa = 1;
+	bool own = false;
+	if (!near && dot(way, way) < 1 && ow == w && oh == h && ip.x >= 24 && ip.y >= 24 && ip.x < int(w) - 24 && ip.y < int(h) - 24) {
+		for (int ty = 0; ty < 8; ty++)
+			for (int tx = 0; tx < 4; tx++)
+				tap[ty * 4 + tx] = press(Now.Load(int3(ip + int2(tx * 4 + (ty & 1) * 2, ty * 2) - 8, 0)).rgb);
+		// the camera's own answer, at its exact place eight frames back
+		float sCam = 0;
+		for (int cy = 0; cy < 8; cy++)
+			for (int cx = 0; cx < 4; cx++)
+				sCam += dot(abs(tap[cy * 4 + cx] - bilin(Old, ip + int2(cx * 4 + (cy & 1) * 2, cy * 2) - 8 + 0.5 + 8 * way)), 1);
+		sCam /= 32;
+		if (sCam > 0.004) {
+			float best = 1e9;
+			int2 bd = 0;
+			// a camera that stands or drifts (under a quarter pixel a frame): the whole search; faster: only "unmoved"
+			int r = dot(way, way) < 0.0625 ? 6 : 0;
+			int2 c8 = r > 0 ? int2(round(8 * way)) : 0;
+			bool tracked = false;
+			// 0.43.371: the search starts where this block or one of its four neighbours found its own way in the frame
+			// before (MoveWas), if one of those fits the frame eight back better than the camera's place. The 13 x 13
+			// reaches 6 px over eight frames, 0.75 px a frame; a station's ring close by turns faster (offline at 1 and
+			// 2 px a frame: error 14.4 and 15.8 of 255 without this, 6.2 and 5.9 with it). MoveWas is empty in the first
+			// frame and after a size change: its size then does not fit and this step is left out.
+			uint mw, mh;
+			MoveWas.GetDimensions(mw, mh);
+			if (r > 0 && mw * 8 == w && mh * 8 == h && ip.x >= 64 && ip.y >= 64 && ip.x < int(w) - 64 && ip.y < int(h) - 64) {
+				float sBest = sadOld(ip, c8);
+				tracked = false;
+				static const int2 SIDE[5] = { int2(0, 0), int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1) };
+				for (int q = 0; q < 5; q++) {
+					float4 mq = MoveWas.Load(int3(clamp((ip >> 3) + SIDE[q], 0, int2(mw, mh) - 1), 0));
+					if (mq.x != 64 && max(abs(mq.x), abs(mq.w)) < 4) {
+						int2 cq = int2(round(8 * float2(mq.x, mq.w)));
+						float sq = sadOld(ip, cq);
+						if (sq < sBest) {
+							sBest = sq;
+							c8 = cq;
+							tracked = true;
+						}
+					}
+				}
+			}
+			// 0.43.371: the whole 13 x 13 only for every eighth block a frame, ((bx + 3 by + j) & 7) == 0 with j the index of
+			// this frame's shift in the dll's run, so each block searches fully once in eight frames; the others search
+			// 5 x 5 round the place tracked from the frame before (their own or a neighbour's), or with nothing tracked
+			// keep the camera's place. With all blocks searching fully the pass took 3.5 ms at 3440 x 1440 (RX 6900 XT,
+			// capture 57586; 0.44 ms before); offline the error at 0.2 to 2 px a frame stays within 0.4 of 255 of that.
+			if (r > 0) {
+				float2 sx = IniParams.Load(int2(691, 0)).xy;
+				int j8 = 0;
+				for (int q8 = 1; q8 < 8; q8++)
+					if (abs(ROUND8[q8].x - sx.x) < abs(ROUND8[j8].x - sx.x))
+						j8 = q8;
+				if ((((ip.x >> 3) + 3 * (ip.y >> 3) + j8) & 7) != 0)
+					r = tracked ? 2 : 0;
+			}
+			for (int dy = -r; dy <= r; dy++)
+				for (int dx = -r; dx <= r; dx++) {
+					float s = sadOld(ip, c8 + int2(dx, dy)) + 0.0005 * (abs(dx) + abs(dy));
+					if (s < best) {
+						best = s;
+						bd = c8 + int2(dx, dy);
+					}
+				}
+			uint kw, kh;
+			History.GetDimensions(kw, kh);
+			float4 mv8 = IniParams.Load(int2(691, 0));
+			float2 sh8 = mv8.z > 0 ? mv8.xy * float2(w, h) / mv8.zw : 0;
+			if (best < 0.7 * sCam && kw == w && kh == h && keptFit(ip, sh8, float2(bd) / 8) <= keptFit(ip, sh8, way)) {
+				float sc = sadOld(ip, bd);
+				float sl = sadOld(ip, bd + int2(-1, 0)), sr = sadOld(ip, bd + int2(1, 0));
+				float su = sadOld(ip, bd + int2(0, -1)), sd = sadOld(ip, bd + int2(0, 1));
+				float2 off = float2(sl - sr, su - sd) / max(2 * (float2(max(sl, sr), max(su, sd)) - sc), 1e-5);
+				// a place that fits already has no part of a pixel to find (a still picture: sc is nothing, and its two sides are uneven)
+				off = sc > 0.004 ? clamp(off, -0.5, 0.5) : 0;
+				way = (bd + off) / 8;
+				base = int2(round(way));
+				own = true;
+				flag = 65;
+				ox = way.x;
+				oa = way.y;
+				o0 = float4(ox, flag, 0, oa);
+			}
+		}
+	}
 	float still = fit(ip, base);
 	// The scene riding with the camera (a rotating station's inside, seen from its pad): the block fits the frame
 	// before where it is better than where the camera's turn puts it. Then it is compared there, and the filter
 	// is told (y 65) to read the kept picture there. Stars and the far side seen through the station's slot move
 	// by the turn and keep the moved place.
-	if (any(base != 0)) {
+	if (any(base != 0) && !own) {
 		float stay = fit(ip, 0);
 		// Trial 34: decided against the kept picture, unshifted. The frame before as drawn fitted unmoved as well as
 		// moved on many blocks of a plain lens pan (the shift's change is as large as a slow pan's step): 27 % of
@@ -162,13 +291,13 @@ void main(float4 at : SV_Position, out float4 o0 : SV_Target0)
 			still = stay;
 			base = 0;
 			flag = 65;
-			o0 = float4(64, flag, 0, 1);
+			o0 = float4(ox, flag, 0, oa);
 		}
 	}
 	if (near)
 		return;
 	if (ow != w || oh != h || older / 16 >= 0.02)
-		o0 = float4(64, flag, 0.5, 1);
+		o0 = float4(ox, flag, 0.5, oa);
 	// what the frames' different shifts do to a still block stays under this
 	if (still < 0.02)
 		return;
@@ -225,5 +354,5 @@ void main(float4 at : SV_Position, out float4 o0 : SV_Target0)
 			return;
 	}
 	// trial 19: no search for the way; the block is marked as moving and the filter shows the frame as it is
-	o0 = float4(64, flag, 1, 1);
+	o0 = float4(ox, flag, 1, oa);
 }

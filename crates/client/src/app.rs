@@ -159,6 +159,8 @@ pub struct App {
     ground_tint: crate::ground_tint::GroundTint,
     /// Whether the keyboard-reference window (`?`) is showing.
     pub(crate) help_open: bool,
+    /// The "What's new" window, while it shows ([`crate::whats_new`]).
+    pub(crate) whats_new: Option<crate::whats_new::Open>,
 }
 
 /// An alert currently shown as an on-screen toast, with the time it appeared.
@@ -179,8 +181,13 @@ pub(crate) fn toast_ttl(sev: Severity) -> std::time::Duration {
 
 impl App {
     pub fn new() -> Self {
+        // Before the settings load: on a fresh install that writes settings.json.
+        let cfg_dir = crate::settings::config_dir();
+        let settings_existed = cfg_dir.join("settings.json").exists();
         let settings = Settings::default();
         info!("Settings loaded");
+        let whats_new = crate::whats_new::on_start(&cfg_dir, settings_existed, crate::whats_new::all(), &crate::whats_new::running())
+            .map(|sections| crate::whats_new::Open { sections, after_update: true });
         crate::diagnostics::log_startup(&settings);
         crate::updater::init();
         crate::shader_mods::set_journal_dir(std::path::Path::new(&settings.journal_reader.journal_directory));
@@ -256,6 +263,7 @@ impl App {
             active_toasts: Vec::new(),
             ground_tint,
             help_open: false,
+            whats_new,
         };
         app.news.start_fetch(&app.api);
         if app.settings.updates.check {
@@ -530,6 +538,15 @@ impl App {
         }
     }
 
+    /// Closes the "What's new" window; after an update it is not shown again.
+    pub(crate) fn close_whats_new(&mut self) {
+        if let Some(open) = self.whats_new.take() {
+            if open.after_update {
+                crate::whats_new::seen(&crate::settings::config_dir(), &crate::whats_new::running());
+            }
+        }
+    }
+
     pub fn handle_key(&mut self, key: &KeyEvent) {
         // The help window takes no keys but the ones that close it.
         if self.help_open {
@@ -576,6 +593,12 @@ impl App {
             }
             ViewEvent::CheckForUpdates => {
                 self.refresh_client_version();
+                true
+            }
+            ViewEvent::ShowWhatsNew => {
+                // Every release; still stores the version on close if it opened after an update.
+                let after_update = self.whats_new.as_ref().is_some_and(|w| w.after_update);
+                self.whats_new = Some(crate::whats_new::Open { sections: crate::whats_new::all().iter().collect(), after_update });
                 true
             }
             ViewEvent::OpenFactions(name) => {

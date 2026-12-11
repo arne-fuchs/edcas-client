@@ -15,7 +15,8 @@
 //!   `star_light`, `black_hole`, `info_panel`, `game_graphics` (the game's graphics XML),
 //!   `draw_distance` (the game's `LODDistanceScale` in its Custom fxcfg), `diagnostics`.
 //! - **Settings and updates:** `settings` (the settings file), `updater` (self-update with the
-//!   signature check), `build_info`.
+//!   signature check), `build_info`, `whats_new` (the "What's new" window's text, `CHANGES.md`,
+//!   and the version the player last ran).
 
 pub mod activity;
 pub mod alert_service;
@@ -56,3 +57,4 @@ pub mod tts;
 pub mod wake;
 pub mod updater;
 pub mod views;
+pub mod whats_new;

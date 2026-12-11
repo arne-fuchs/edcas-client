@@ -799,7 +799,8 @@ impl SettingsView {
             },
             CellType::BoolValue(on) => {
                 let about = if self.section == SettingsSection::GameGraphics { crate::post_effects::about(label) } else { None };
-                let tip = about.map_or_else(|| "Click to toggle (space)".to_string(), |a| format!("{a} — click to toggle (space)"));
+                let details = about.and_then(|_| crate::post_effects::details(label));
+                let tip = details.map_or_else(|| "Click to toggle (space)".to_string(), |a| format!("{a} — click to toggle (space)"));
                 if switch(ui, on, cursor).on_hover_text(tip).clicked() {
                     keep(ev, self.press_cell(idx, col, settings));
                 }
@@ -1299,6 +1300,9 @@ fn update_ui(ui: &mut Ui, settings: &mut Settings, ev: &mut ViewEvent) {
             ui.label(RichText::new(format!("This EDCAS is build {}.", crate::build_info::BUILD)).color(TEXT).font(theme::body(15.0)));
             // The same control as in the status bar; its own page is already open.
             let _ = crate::gui::update::control(ui, &settings.api_url, theme::body_semi(15.0));
+            if widgets::hud_button(ui, "What's new").on_hover_text("What each release of EDCAS changed, the newest first.").clicked() {
+                *ev = ViewEvent::ShowWhatsNew;
+            }
         });
         if let crate::updater::Phase::Package { command, .. } = crate::updater::phase() {
             ui.horizontal_wrapped(|ui| {
