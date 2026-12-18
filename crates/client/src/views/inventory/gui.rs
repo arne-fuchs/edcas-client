@@ -39,6 +39,7 @@ impl InventoryView {
         });
         ui.add_space(8.0);
 
+        let mut event = ViewEvent::None;
         match self.tab {
             Tab::Materials => {
                 let cols = [
@@ -46,13 +47,23 @@ impl InventoryView {
                     ("Manufactured", &journal.materials_manufactured),
                     ("Encoded", &journal.materials_encoded),
                 ];
+                let mut trader: Option<&str> = None;
                 let max = columns(ui, cols.len(), |i, ui, scroll| {
                     let (label, items) = cols[i];
                     let total: i32 = items.iter().map(|it| it.count).sum();
                     let right = format!("{} types · {total}", items.len());
-                    widgets::hud_panel(ui, label, &right, |ui| materials_list(ui, label, items, scroll))
+                    widgets::hud_panel(ui, label, &right, |ui| {
+                        if trader_link(ui, label) {
+                            trader = Some(label);
+                        }
+                        materials_list(ui, label, items, scroll)
+                    })
                 }, &mut self.scroll);
                 self.scroll = self.scroll.min(max);
+                if let Some(category) = trader {
+                    let kind = edcas_common::material_trader::TraderType::parse(category);
+                    event = ViewEvent::OpenServiceSearch { service: "material-trader".into(), kind: Some(kind.code().to_string()) };
+                }
             }
             Tab::ShipLocker => {
                 let max = self.onfoot_columns(ui, &journal.shiplocker, true);
@@ -64,7 +75,7 @@ impl InventoryView {
             }
             Tab::Cargo => self.cargo(ui, journal),
         }
-        ViewEvent::None
+        event
     }
 
     /// Items / Components / Consumables / Data side by side; the ship locker also shows how
@@ -185,6 +196,18 @@ fn columns(ui: &mut Ui, n: usize, mut add: impl FnMut(usize, &mut Ui, &mut usize
     }
     ui.allocate_rect(full, Sense::hover());
     max
+}
+
+/// "Nearest Raw trader →" over a material category's list: true when clicked, to search the
+/// material traders of that kind nearest the commander.
+fn trader_link(ui: &mut Ui, category: &str) -> bool {
+    let text = egui::RichText::new(format!("Nearest {category} trader →")).font(theme::body(14.0)).color(theme::accent_hi());
+    let clicked = ui
+        .link(text)
+        .on_hover_text(format!("Search → Services: the material traders nearest you that trade {} materials", category.to_lowercase()))
+        .clicked();
+    ui.add_space(2.0);
+    clicked
 }
 
 /// The cap colour key shown beside the sub-tabs.

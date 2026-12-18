@@ -1,0 +1,2317 @@
+{
+ "generated_by": "scripts/tech-broker/build.py",
+ "purchases": 415,
+ "items": [
+  {
+   "key": "bobble_ship_thargoid",
+   "prices": [
+    {
+     "unlocks": [
+      "bobble_ship_thargoid"
+     ],
+     "broker_types": [
+      "human"
+     ],
+     "purchases": 5,
+     "first_seen": "2023-03-10",
+     "last_seen": "2026-12-07",
+     "commodities": [
+      {
+       "name": "metaalloys",
+       "count": 10
+      },
+      {
+       "name": "thargoidheart",
+       "count": 1
+      }
+     ],
+     "materials": []
+    }
+   ]
+  },
+  {
+   "key": "gdn_hybrid_fighter_v1",
+   "prices": [
+    {
+     "unlocks": [
+      "gdn_hybrid_fighter_v1"
+     ],
+     "broker_types": [
+      "guardian"
+     ],
+     "purchases": 2,
+     "first_seen": "2026-10-05",
+     "last_seen": "2026-10-29",
+     "commodities": [],
+     "materials": [
+      {
+       "name": "ancientculturaldata",
+       "count": 18,
+       "category": "Encoded"
+      },
+      {
+       "name": "ancienttechnologicaldata",
+       "count": 26,
+       "category": "Encoded"
+      },
+      {
+       "name": "guardian_powercell",
+       "count": 25,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_techcomponent",
+       "count": 25,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_vesselblueprint",
+       "count": 1,
+       "category": "Encoded"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "key": "gdn_hybrid_fighter_v2",
+   "prices": [
+    {
+     "unlocks": [
+      "gdn_hybrid_fighter_v2"
+     ],
+     "broker_types": [
+      "guardian"
+     ],
+     "purchases": 2,
+     "first_seen": "2026-10-29",
+     "last_seen": "2026-11-23",
+     "commodities": [],
+     "materials": [
+      {
+       "name": "ancienttechnologicaldata",
+       "count": 26,
+       "category": "Encoded"
+      },
+      {
+       "name": "guardian_powercell",
+       "count": 25,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_sentinel_wreckagecomponents",
+       "count": 18,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_techcomponent",
+       "count": 25,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_vesselblueprint",
+       "count": 1,
+       "category": "Encoded"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "key": "gdn_hybrid_fighter_v3",
+   "prices": [
+    {
+     "unlocks": [
+      "gdn_hybrid_fighter_v3"
+     ],
+     "broker_types": [
+      "guardian"
+     ],
+     "purchases": 4,
+     "first_seen": "2025-08-07",
+     "last_seen": "2026-10-29",
+     "commodities": [],
+     "materials": [
+      {
+       "name": "ancienttechnologicaldata",
+       "count": 26,
+       "category": "Encoded"
+      },
+      {
+       "name": "guardian_powercell",
+       "count": 25,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_sentinel_weaponparts",
+       "count": 18,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_techcomponent",
+       "count": 25,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_vesselblueprint",
+       "count": 1,
+       "category": "Encoded"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "key": "hpt_antiunknownshutdown_tiny_v2",
+   "prices": [
+    {
+     "unlocks": [
+      "hpt_antiunknownshutdown_tiny_v2"
+     ],
+     "broker_types": [
+      "rescue"
+     ],
+     "purchases": 1,
+     "first_seen": "2023-05-10",
+     "last_seen": "2023-05-10",
+     "commodities": [
+      {
+       "name": "ancientrelictg",
+       "count": 1
+      }
+     ],
+     "materials": [
+      {
+       "name": "tg_propulsionelement",
+       "count": 5,
+       "category": "Manufactured"
+      },
+      {
+       "name": "tg_shutdowndata",
+       "count": 5,
+       "category": "Encoded"
+      },
+      {
+       "name": "unknownenergysource",
+       "count": 5,
+       "category": "Manufactured"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "key": "hpt_atdumbfiremissile_fixed_medium",
+   "prices": [
+    {
+     "unlocks": [
+      "hpt_atdumbfiremissile_fixed_medium"
+     ],
+     "broker_types": [
+      "sirius"
+     ],
+     "purchases": 7,
+     "first_seen": "2022-12-30",
+     "last_seen": "2025-04-15",
+     "commodities": [],
+     "materials": [
+      {
+       "name": "heatdispersionplate",
+       "count": 6,
+       "category": "Manufactured"
+      },
+      {
+       "name": "highdensitycomposites",
+       "count": 5,
+       "category": "Manufactured"
+      },
+      {
+       "name": "mechanicalequipment",
+       "count": 12,
+       "category": "Manufactured"
+      },
+      {
+       "name": "militarysupercapacitors",
+       "count": 5,
+       "category": "Manufactured"
+      },
+      {
+       "name": "vanadium",
+       "count": 8,
+       "category": "Raw"
+      }
+     ]
+    }
+   ],
+   "pre_engineered": [
+    {
+     "blueprint": "Weapon_HighCapacity",
+     "level": 5,
+     "loadouts": 403
+    }
+   ]
+  },
+  {
+   "key": "hpt_atmulticannon_gimbal_large",
+   "prices": [
+    {
+     "unlocks": [
+      "hpt_atmulticannon_gimbal_large"
+     ],
+     "broker_types": [
+      "rescue"
+     ],
+     "purchases": 15,
+     "first_seen": "2023-07-21",
+     "last_seen": "2026-09-27",
+     "commodities": [],
+     "materials": [
+      {
+       "name": "iron",
+       "count": 11,
+       "category": "Raw"
+      },
+      {
+       "name": "tg_biomechanicalconduits",
+       "count": 9,
+       "category": "Manufactured"
+      },
+      {
+       "name": "tg_shipsystemsdata",
+       "count": 6,
+       "category": "Encoded"
+      },
+      {
+       "name": "tg_weaponparts",
+       "count": 17,
+       "category": "Manufactured"
+      },
+      {
+       "name": "tg_wreckagecomponents",
+       "count": 12,
+       "category": "Manufactured"
+      },
+      {
+       "name": "zirconium",
+       "count": 16,
+       "category": "Raw"
+      }
+     ]
+    }
+   ],
+   "pre_engineered": [
+    {
+     "blueprint": "Weapon_Overcharged",
+     "level": 5,
+     "loadouts": 2931
+    }
+   ]
+  },
+  {
+   "key": "hpt_atmulticannon_gimbal_medium",
+   "prices": [
+    {
+     "unlocks": [
+      "hpt_atmulticannon_gimbal_medium"
+     ],
+     "broker_types": [
+      "rescue"
+     ],
+     "purchases": 8,
+     "first_seen": "2023-07-29",
+     "last_seen": "2023-08-11",
+     "commodities": [],
+     "materials": [
+      {
+       "name": "iron",
+       "count": 9,
+       "category": "Raw"
+      },
+      {
+       "name": "tg_biomechanicalconduits",
+       "count": 6,
+       "category": "Manufactured"
+      },
+      {
+       "name": "tg_weaponparts",
+       "count": 14,
+       "category": "Manufactured"
+      },
+      {
+       "name": "tg_wreckagecomponents",
+       "count": 7,
+       "category": "Manufactured"
+      },
+      {
+       "name": "zirconium",
+       "count": 11,
+       "category": "Raw"
+      }
+     ]
+    }
+   ],
+   "pre_engineered": [
+    {
+     "blueprint": "Weapon_Overcharged",
+     "level": 5,
+     "loadouts": 370
+    }
+   ]
+  },
+  {
+   "key": "hpt_causticmissile_fixed_medium",
+   "prices": [
+    {
+     "unlocks": [
+      "hpt_causticmissile_fixed_medium"
+     ],
+     "broker_types": [
+      "sirius"
+     ],
+     "purchases": 1,
+     "first_seen": "2025-07-08",
+     "last_seen": "2025-07-08",
+     "commodities": [
+      {
+       "name": "radiationbaffle",
+       "count": 6
+      }
+     ],
+     "materials": [
+      {
+       "name": "molybdenum",
+       "count": 16,
+       "category": "Raw"
+      },
+      {
+       "name": "tungsten",
+       "count": 15,
+       "category": "Raw"
+      },
+      {
+       "name": "unknownenergycell",
+       "count": 16,
+       "category": "Manufactured"
+      },
+      {
+       "name": "unknownorganiccircuitry",
+       "count": 18,
+       "category": "Manufactured"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "key": "hpt_causticsinklauncher_turret_tiny",
+   "prices": [
+    {
+     "unlocks": [
+      "hpt_causticsinklauncher_turret_tiny"
+     ],
+     "broker_types": [
+      "rescue"
+     ],
+     "purchases": 5,
+     "first_seen": "2023-03-05",
+     "last_seen": "2023-05-03",
+     "commodities": [
+      {
+       "name": "thargoidgeneratortissuesample",
+       "count": 5
+      }
+     ],
+     "materials": [
+      {
+       "name": "chemicalstorageunits",
+       "count": 15,
+       "category": "Manufactured"
+      },
+      {
+       "name": "galvanisingalloys",
+       "count": 10,
+       "category": "Manufactured"
+      },
+      {
+       "name": "tg_causticgeneratorparts",
+       "count": 10,
+       "category": "Manufactured"
+      },
+      {
+       "name": "tg_causticshard",
+       "count": 20,
+       "category": "Manufactured"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "key": "hpt_flechettelauncher_fixed_medium",
+   "prices": [
+    {
+     "unlocks": [
+      "hpt_flechettelauncher_fixed_medium"
+     ],
+     "broker_types": [
+      "human"
+     ],
+     "purchases": 1,
+     "first_seen": "2026-12-03",
+     "last_seen": "2026-12-03",
+     "commodities": [
+      {
+       "name": "cmmcomposite",
+       "count": 8
+      }
+     ],
+     "materials": [
+      {
+       "name": "germanium",
+       "count": 26,
+       "category": "Raw"
+      },
+      {
+       "name": "iron",
+       "count": 30,
+       "category": "Raw"
+      },
+      {
+       "name": "molybdenum",
+       "count": 24,
+       "category": "Raw"
+      },
+      {
+       "name": "rhenium",
+       "count": 22,
+       "category": "Raw"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "key": "hpt_guardian_gausscannon_fixed_medium",
+   "prices": [
+    {
+     "unlocks": [
+      "hpt_guardian_gausscannon_fixed_medium"
+     ],
+     "broker_types": [
+      "guardian"
+     ],
+     "purchases": 19,
+     "first_seen": "2024-05-26",
+     "last_seen": "2026-11-12",
+     "commodities": [
+      {
+       "name": "magneticemittercoil",
+       "count": 6
+      }
+     ],
+     "materials": [
+      {
+       "name": "guardian_powercell",
+       "count": 18,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_techcomponent",
+       "count": 20,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_weaponblueprint",
+       "count": 1,
+       "category": "Encoded"
+      },
+      {
+       "name": "manganese",
+       "count": 15,
+       "category": "Raw"
+      }
+     ]
+    },
+    {
+     "unlocks": [
+      "hpt_guardian_gausscannon_fixed_medium"
+     ],
+     "broker_types": [
+      "salvation"
+     ],
+     "purchases": 16,
+     "first_seen": "2022-07-12",
+     "last_seen": "2022-07-12",
+     "commodities": [
+      {
+       "name": "thermalcoolingunits",
+       "count": 2
+      }
+     ],
+     "materials": [
+      {
+       "name": "guardian_powercell",
+       "count": 5,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_techcomponent",
+       "count": 5,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_weaponblueprint",
+       "count": 1,
+       "category": "Encoded"
+      },
+      {
+       "name": "niobium",
+       "count": 4,
+       "category": "Raw"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "key": "hpt_guardian_gausscannon_fixed_small",
+   "prices": [
+    {
+     "unlocks": [
+      "hpt_guardian_gausscannon_fixed_small"
+     ],
+     "broker_types": [
+      "guardian"
+     ],
+     "purchases": 1,
+     "first_seen": "2024-05-26",
+     "last_seen": "2024-05-26",
+     "commodities": [],
+     "materials": [
+      {
+       "name": "guardian_powerconduit",
+       "count": 12,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_sentinel_weaponparts",
+       "count": 15,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_sentinel_wreckagecomponents",
+       "count": 12,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_weaponblueprint",
+       "count": 1,
+       "category": "Encoded"
+      }
+     ]
+    },
+    {
+     "unlocks": [
+      "hpt_guardian_gausscannon_fixed_small"
+     ],
+     "broker_types": [
+      "salvation"
+     ],
+     "purchases": 10,
+     "first_seen": "2022-07-12",
+     "last_seen": "2022-12-27",
+     "commodities": [],
+     "materials": [
+      {
+       "name": "guardian_powerconduit",
+       "count": 3,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_sentinel_weaponparts",
+       "count": 4,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_sentinel_wreckagecomponents",
+       "count": 3,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_weaponblueprint",
+       "count": 1,
+       "category": "Encoded"
+      },
+      {
+       "name": "niobium",
+       "count": 2,
+       "category": "Raw"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "key": "hpt_guardian_plasmalauncher_fixed_large",
+   "prices": [
+    {
+     "unlocks": [
+      "hpt_guardian_plasmalauncher_fixed_large"
+     ],
+     "broker_types": [
+      "salvation"
+     ],
+     "purchases": 1,
+     "first_seen": "2022-12-25",
+     "last_seen": "2022-12-25",
+     "commodities": [
+      {
+       "name": "coolinghoses",
+       "count": 9
+      }
+     ],
+     "materials": [
+      {
+       "name": "chromium",
+       "count": 25,
+       "category": "Raw"
+      },
+      {
+       "name": "guardian_powerconduit",
+       "count": 25,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_sentinel_weaponparts",
+       "count": 18,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_weaponblueprint",
+       "count": 1,
+       "category": "Encoded"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "key": "hpt_guardian_plasmalauncher_fixed_medium",
+   "prices": [
+    {
+     "unlocks": [
+      "hpt_guardian_plasmalauncher_fixed_medium"
+     ],
+     "broker_types": [
+      "salvation"
+     ],
+     "purchases": 36,
+     "first_seen": "2022-12-27",
+     "last_seen": "2026-11-19",
+     "commodities": [
+      {
+       "name": "powertransferconduits",
+       "count": 2
+      }
+     ],
+     "materials": [
+      {
+       "name": "arsenic",
+       "count": 4,
+       "category": "Raw"
+      },
+      {
+       "name": "guardian_powerconduit",
+       "count": 5,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_sentinel_weaponparts",
+       "count": 5,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_weaponblueprint",
+       "count": 1,
+       "category": "Encoded"
+      }
+     ]
+    },
+    {
+     "unlocks": [
+      "hpt_guardian_plasmalauncher_fixed_medium"
+     ],
+     "broker_types": [
+      "salvation"
+     ],
+     "purchases": 1,
+     "first_seen": "2022-12-25",
+     "last_seen": "2022-12-25",
+     "commodities": [
+      {
+       "name": "coolinghoses",
+       "count": 7
+      }
+     ],
+     "materials": [
+      {
+       "name": "chromium",
+       "count": 13,
+       "category": "Raw"
+      },
+      {
+       "name": "guardian_powerconduit",
+       "count": 17,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_sentinel_weaponparts",
+       "count": 14,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_weaponblueprint",
+       "count": 1,
+       "category": "Encoded"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "key": "hpt_guardian_plasmalauncher_fixed_small",
+   "prices": [
+    {
+     "unlocks": [
+      "hpt_guardian_plasmalauncher_fixed_small"
+     ],
+     "broker_types": [
+      "salvation"
+     ],
+     "purchases": 6,
+     "first_seen": "2022-12-27",
+     "last_seen": "2024-09-29",
+     "commodities": [],
+     "materials": [
+      {
+       "name": "arsenic",
+       "count": 2,
+       "category": "Raw"
+      },
+      {
+       "name": "guardian_powercell",
+       "count": 3,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_sentinel_weaponparts",
+       "count": 3,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_techcomponent",
+       "count": 4,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_weaponblueprint",
+       "count": 1,
+       "category": "Encoded"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "key": "hpt_guardian_shardcannon_fixed_large",
+   "prices": [
+    {
+     "unlocks": [
+      "hpt_guardian_shardcannon_fixed_large"
+     ],
+     "broker_types": [
+      "guardian"
+     ],
+     "purchases": 2,
+     "first_seen": "2022-10-16",
+     "last_seen": "2022-10-16",
+     "commodities": [
+      {
+       "name": "microcontrollers",
+       "count": 18
+      }
+     ],
+     "materials": [
+      {
+       "name": "carbon",
+       "count": 20,
+       "category": "Raw"
+      },
+      {
+       "name": "guardian_sentinel_wreckagecomponents",
+       "count": 20,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_techcomponent",
+       "count": 28,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_weaponblueprint",
+       "count": 1,
+       "category": "Encoded"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "key": "hpt_guardian_shardcannon_fixed_medium",
+   "prices": [
+    {
+     "unlocks": [
+      "hpt_guardian_shardcannon_fixed_medium"
+     ],
+     "broker_types": [
+      "salvation"
+     ],
+     "purchases": 23,
+     "first_seen": "2022-12-27",
+     "last_seen": "2026-11-26",
+     "commodities": [
+      {
+       "name": "powerconverter",
+       "count": 2
+      }
+     ],
+     "materials": [
+      {
+       "name": "germanium",
+       "count": 4,
+       "category": "Raw"
+      },
+      {
+       "name": "guardian_sentinel_wreckagecomponents",
+       "count": 5,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_techcomponent",
+       "count": 5,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_weaponblueprint",
+       "count": 1,
+       "category": "Encoded"
+      }
+     ]
+    },
+    {
+     "unlocks": [
+      "hpt_guardian_shardcannon_fixed_medium"
+     ],
+     "broker_types": [
+      "guardian"
+     ],
+     "purchases": 1,
+     "first_seen": "2023-03-04",
+     "last_seen": "2023-03-04",
+     "commodities": [
+      {
+       "name": "powertransferconduits",
+       "count": 12
+      }
+     ],
+     "materials": [
+      {
+       "name": "carbon",
+       "count": 14,
+       "category": "Raw"
+      },
+      {
+       "name": "guardian_sentinel_wreckagecomponents",
+       "count": 20,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_techcomponent",
+       "count": 18,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_weaponblueprint",
+       "count": 1,
+       "category": "Encoded"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "key": "hpt_guardian_shardcannon_fixed_small",
+   "prices": [
+    {
+     "unlocks": [
+      "hpt_guardian_shardcannon_fixed_small"
+     ],
+     "broker_types": [
+      "salvation"
+     ],
+     "purchases": 10,
+     "first_seen": "2022-10-16",
+     "last_seen": "2024-09-29",
+     "commodities": [],
+     "materials": [
+      {
+       "name": "germanium",
+       "count": 2,
+       "category": "Raw"
+      },
+      {
+       "name": "guardian_powerconduit",
+       "count": 3,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_sentinel_weaponparts",
+       "count": 4,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_sentinel_wreckagecomponents",
+       "count": 3,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_weaponblueprint",
+       "count": 1,
+       "category": "Encoded"
+      }
+     ]
+    },
+    {
+     "unlocks": [
+      "hpt_guardian_shardcannon_fixed_small"
+     ],
+     "broker_types": [
+      "guardian"
+     ],
+     "purchases": 1,
+     "first_seen": "2022-12-27",
+     "last_seen": "2022-12-27",
+     "commodities": [],
+     "materials": [
+      {
+       "name": "guardian_powerconduit",
+       "count": 12,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_sentinel_weaponparts",
+       "count": 15,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_techcomponent",
+       "count": 12,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_weaponblueprint",
+       "count": 1,
+       "category": "Encoded"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "key": "hpt_guardian_shardcannon_turret_large",
+   "prices": [
+    {
+     "unlocks": [
+      "hpt_guardian_shardcannon_turret_large"
+     ],
+     "broker_types": [
+      "guardian"
+     ],
+     "purchases": 7,
+     "first_seen": "2022-09-06",
+     "last_seen": "2022-10-16",
+     "commodities": [
+      {
+       "name": "microcontrollers",
+       "count": 12
+      }
+     ],
+     "materials": [
+      {
+       "name": "carbon",
+       "count": 28,
+       "category": "Raw"
+      },
+      {
+       "name": "guardian_sentinel_wreckagecomponents",
+       "count": 20,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_techcomponent",
+       "count": 26,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_weaponblueprint",
+       "count": 2,
+       "category": "Encoded"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "key": "hpt_guardian_shardcannon_turret_medium",
+   "prices": [
+    {
+     "unlocks": [
+      "hpt_guardian_shardcannon_turret_medium"
+     ],
+     "broker_types": [
+      "guardian"
+     ],
+     "purchases": 5,
+     "first_seen": "2022-09-06",
+     "last_seen": "2022-09-06",
+     "commodities": [
+      {
+       "name": "microcontrollers",
+       "count": 12
+      }
+     ],
+     "materials": [
+      {
+       "name": "carbon",
+       "count": 15,
+       "category": "Raw"
+      },
+      {
+       "name": "guardian_sentinel_wreckagecomponents",
+       "count": 16,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_techcomponent",
+       "count": 20,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_weaponblueprint",
+       "count": 2,
+       "category": "Encoded"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "key": "hpt_guardian_shardcannon_turret_small",
+   "prices": [
+    {
+     "unlocks": [
+      "hpt_guardian_shardcannon_turret_small"
+     ],
+     "broker_types": [
+      "guardian"
+     ],
+     "purchases": 1,
+     "first_seen": "2022-12-27",
+     "last_seen": "2022-12-27",
+     "commodities": [],
+     "materials": [
+      {
+       "name": "guardian_powerconduit",
+       "count": 12,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_sentinel_weaponparts",
+       "count": 12,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_techcomponent",
+       "count": 15,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_weaponblueprint",
+       "count": 1,
+       "category": "Encoded"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "key": "hpt_heatsinklauncher_turret_tiny",
+   "prices": [
+    {
+     "unlocks": [
+      "hpt_heatsinklauncher_turret_tiny"
+     ],
+     "broker_types": [
+      "sirius"
+     ],
+     "purchases": 35,
+     "first_seen": "2022-12-08",
+     "last_seen": "2026-12-09",
+     "commodities": [],
+     "materials": [
+      {
+       "name": "mechanicalcomponents",
+       "count": 5,
+       "category": "Manufactured"
+      },
+      {
+       "name": "mechanicalscrap",
+       "count": 8,
+       "category": "Manufactured"
+      },
+      {
+       "name": "niobium",
+       "count": 6,
+       "category": "Raw"
+      },
+      {
+       "name": "vanadium",
+       "count": 6,
+       "category": "Raw"
+      }
+     ]
+    }
+   ],
+   "pre_engineered": [
+    {
+     "blueprint": "Misc_HeatSinkCapacity",
+     "level": 1,
+     "loadouts": 17392
+    }
+   ]
+  },
+  {
+   "key": "hpt_mininglaser_fixed_small",
+   "prices": [
+    {
+     "unlocks": [
+      "hpt_mininglaser_fixed_small"
+     ],
+     "broker_types": [
+      "torvalmining"
+     ],
+     "purchases": 8,
+     "first_seen": "2023-05-24",
+     "last_seen": "2025-02-07",
+     "commodities": [
+      {
+       "name": "osmium",
+       "count": 16
+      }
+     ],
+     "materials": [
+      {
+       "name": "arsenic",
+       "count": 20,
+       "category": "Raw"
+      },
+      {
+       "name": "phosphorus",
+       "count": 28,
+       "category": "Raw"
+      },
+      {
+       "name": "rhenium",
+       "count": 24,
+       "category": "Raw"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "key": "hpt_plasmashockcannon_fixed_large",
+   "prices": [
+    {
+     "unlocks": [
+      "hpt_plasmashockcannon_fixed_large"
+     ],
+     "broker_types": [
+      "human",
+      "sirius"
+     ],
+     "purchases": 6,
+     "first_seen": "2022-09-06",
+     "last_seen": "2025-10-31",
+     "commodities": [
+      {
+       "name": "powerconverter",
+       "count": 8
+      }
+     ],
+     "materials": [
+      {
+       "name": "rhenium",
+       "count": 24,
+       "category": "Raw"
+      },
+      {
+       "name": "technetium",
+       "count": 26,
+       "category": "Raw"
+      },
+      {
+       "name": "tungsten",
+       "count": 26,
+       "category": "Raw"
+      },
+      {
+       "name": "vanadium",
+       "count": 28,
+       "category": "Raw"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "key": "hpt_plasmashockcannon_fixed_medium",
+   "prices": [
+    {
+     "unlocks": [
+      "hpt_plasmashockcannon_fixed_medium"
+     ],
+     "broker_types": [
+      "sirius"
+     ],
+     "purchases": 1,
+     "first_seen": "2025-10-31",
+     "last_seen": "2025-10-31",
+     "commodities": [
+      {
+       "name": "iondistributor",
+       "count": 6
+      }
+     ],
+     "materials": [
+      {
+       "name": "rhenium",
+       "count": 20,
+       "category": "Raw"
+      },
+      {
+       "name": "technetium",
+       "count": 28,
+       "category": "Raw"
+      },
+      {
+       "name": "tungsten",
+       "count": 22,
+       "category": "Raw"
+      },
+      {
+       "name": "vanadium",
+       "count": 24,
+       "category": "Raw"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "key": "hpt_plasmashockcannon_fixed_small",
+   "prices": [
+    {
+     "unlocks": [
+      "hpt_plasmashockcannon_fixed_small"
+     ],
+     "broker_types": [
+      "human",
+      "sirius"
+     ],
+     "purchases": 2,
+     "first_seen": "2025-10-31",
+     "last_seen": "2026-11-15",
+     "commodities": [
+      {
+       "name": "powerconverter",
+       "count": 4
+      }
+     ],
+     "materials": [
+      {
+       "name": "rhenium",
+       "count": 8,
+       "category": "Raw"
+      },
+      {
+       "name": "technetium",
+       "count": 12,
+       "category": "Raw"
+      },
+      {
+       "name": "tungsten",
+       "count": 10,
+       "category": "Raw"
+      },
+      {
+       "name": "vanadium",
+       "count": 8,
+       "category": "Raw"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "key": "hpt_plasmashockcannon_gimbal_large",
+   "prices": [
+    {
+     "unlocks": [
+      "hpt_plasmashockcannon_gimbal_large"
+     ],
+     "broker_types": [
+      "human",
+      "sirius"
+     ],
+     "purchases": 8,
+     "first_seen": "2025-09-03",
+     "last_seen": "2026-12-01",
+     "commodities": [
+      {
+       "name": "powertransferconduits",
+       "count": 12
+      }
+     ],
+     "materials": [
+      {
+       "name": "rhenium",
+       "count": 24,
+       "category": "Raw"
+      },
+      {
+       "name": "technetium",
+       "count": 22,
+       "category": "Raw"
+      },
+      {
+       "name": "tungsten",
+       "count": 24,
+       "category": "Raw"
+      },
+      {
+       "name": "vanadium",
+       "count": 28,
+       "category": "Raw"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "key": "hpt_plasmashockcannon_gimbal_medium",
+   "prices": [
+    {
+     "unlocks": [
+      "hpt_plasmashockcannon_gimbal_medium"
+     ],
+     "broker_types": [
+      "human",
+      "sirius"
+     ],
+     "purchases": 8,
+     "first_seen": "2025-09-03",
+     "last_seen": "2026-11-19",
+     "commodities": [
+      {
+       "name": "powerconverter",
+       "count": 10
+      }
+     ],
+     "materials": [
+      {
+       "name": "rhenium",
+       "count": 20,
+       "category": "Raw"
+      },
+      {
+       "name": "technetium",
+       "count": 28,
+       "category": "Raw"
+      },
+      {
+       "name": "tungsten",
+       "count": 22,
+       "category": "Raw"
+      },
+      {
+       "name": "vanadium",
+       "count": 24,
+       "category": "Raw"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "key": "hpt_plasmashockcannon_gimbal_small",
+   "prices": [
+    {
+     "unlocks": [
+      "hpt_plasmashockcannon_gimbal_small"
+     ],
+     "broker_types": [
+      "human",
+      "sirius"
+     ],
+     "purchases": 5,
+     "first_seen": "2023-11-04",
+     "last_seen": "2026-12-01",
+     "commodities": [
+      {
+       "name": "powertransferconduits",
+       "count": 4
+      }
+     ],
+     "materials": [
+      {
+       "name": "rhenium",
+       "count": 8,
+       "category": "Raw"
+      },
+      {
+       "name": "technetium",
+       "count": 10,
+       "category": "Raw"
+      },
+      {
+       "name": "tungsten",
+       "count": 11,
+       "category": "Raw"
+      },
+      {
+       "name": "vanadium",
+       "count": 10,
+       "category": "Raw"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "key": "int_corrosionproofcargorack_size4_class1",
+   "prices": [
+    {
+     "unlocks": [
+      "int_corrosionproofcargorack_size4_class1"
+     ],
+     "broker_types": [
+      "human"
+     ],
+     "purchases": 11,
+     "first_seen": "2023-03-09",
+     "last_seen": "2026-11-23",
+     "commodities": [
+      {
+       "name": "metaalloys",
+       "count": 16
+      },
+      {
+       "name": "neofabricinsulation",
+       "count": 12
+      },
+      {
+       "name": "radiationbaffle",
+       "count": 22
+      }
+     ],
+     "materials": [
+      {
+       "name": "chemicalmanipulators",
+       "count": 18,
+       "category": "Manufactured"
+      },
+      {
+       "name": "iron",
+       "count": 26,
+       "category": "Raw"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "key": "int_detailedsurfacescanner_tiny",
+   "prices": [
+    {
+     "unlocks": [
+      "int_detailedsurfacescanner_tiny"
+     ],
+     "broker_types": [
+      "human",
+      "sirius"
+     ],
+     "purchases": 28,
+     "first_seen": "2022-09-02",
+     "last_seen": "2026-11-11",
+     "commodities": [],
+     "materials": [
+      {
+       "name": "germanium",
+       "count": 22,
+       "category": "Raw"
+      },
+      {
+       "name": "mechanicalcomponents",
+       "count": 28,
+       "category": "Manufactured"
+      },
+      {
+       "name": "mechanicalscrap",
+       "count": 26,
+       "category": "Manufactured"
+      },
+      {
+       "name": "niobium",
+       "count": 24,
+       "category": "Raw"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "key": "int_guardianfsdbooster",
+   "prices": [
+    {
+     "unlocks": [
+      "int_guardianfsdbooster_size1",
+      "int_guardianfsdbooster_size2",
+      "int_guardianfsdbooster_size3",
+      "int_guardianfsdbooster_size4",
+      "int_guardianfsdbooster_size5",
+      "int_guardianfsdboosterimproved_size5"
+     ],
+     "broker_types": [
+      "guardian"
+     ],
+     "purchases": 1,
+     "first_seen": "2026-12-10",
+     "last_seen": "2026-12-10",
+     "commodities": [
+      {
+       "name": "hnshockmount",
+       "count": 8
+      }
+     ],
+     "materials": [
+      {
+       "name": "focuscrystals",
+       "count": 24,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_moduleblueprint",
+       "count": 1,
+       "category": "Encoded"
+      },
+      {
+       "name": "guardian_powercell",
+       "count": 21,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_techcomponent",
+       "count": 21,
+       "category": "Manufactured"
+      }
+     ]
+    },
+    {
+     "unlocks": [
+      "int_guardianfsdbooster_size1",
+      "int_guardianfsdbooster_size2",
+      "int_guardianfsdbooster_size3",
+      "int_guardianfsdbooster_size4",
+      "int_guardianfsdbooster_size5"
+     ],
+     "broker_types": [
+      "guardian"
+     ],
+     "purchases": 13,
+     "first_seen": "2018-09-16",
+     "last_seen": "2026-11-10",
+     "commodities": [
+      {
+       "name": "hnshockmount",
+       "count": 8
+      }
+     ],
+     "materials": [
+      {
+       "name": "focuscrystals",
+       "count": 24,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_moduleblueprint",
+       "count": 1,
+       "category": "Encoded"
+      },
+      {
+       "name": "guardian_powercell",
+       "count": 21,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_techcomponent",
+       "count": 21,
+       "category": "Manufactured"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "key": "int_guardianhullreinforcement",
+   "prices": [
+    {
+     "unlocks": [
+      "int_guardianhullreinforcement_size1_class1",
+      "int_guardianhullreinforcement_size1_class2",
+      "int_guardianhullreinforcement_size2_class1",
+      "int_guardianhullreinforcement_size2_class2",
+      "int_guardianhullreinforcement_size3_class1",
+      "int_guardianhullreinforcement_size3_class2",
+      "int_guardianhullreinforcement_size4_class1",
+      "int_guardianhullreinforcement_size4_class2",
+      "int_guardianhullreinforcement_size5_class1",
+      "int_guardianhullreinforcement_size5_class2"
+     ],
+     "broker_types": [
+      "guardian"
+     ],
+     "purchases": 4,
+     "first_seen": "2023-01-28",
+     "last_seen": "2026-10-29",
+     "commodities": [
+      {
+       "name": "reinforcedmountingplate",
+       "count": 12
+      }
+     ],
+     "materials": [
+      {
+       "name": "ancientculturaldata",
+       "count": 16,
+       "category": "Encoded"
+      },
+      {
+       "name": "ancienthistoricaldata",
+       "count": 16,
+       "category": "Encoded"
+      },
+      {
+       "name": "guardian_moduleblueprint",
+       "count": 1,
+       "category": "Encoded"
+      },
+      {
+       "name": "guardian_sentinel_wreckagecomponents",
+       "count": 21,
+       "category": "Manufactured"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "key": "int_guardianmodulereinforcement",
+   "prices": [
+    {
+     "unlocks": [
+      "int_guardianmodulereinforcement_size1_class1",
+      "int_guardianmodulereinforcement_size1_class2",
+      "int_guardianmodulereinforcement_size2_class1",
+      "int_guardianmodulereinforcement_size2_class2",
+      "int_guardianmodulereinforcement_size3_class1",
+      "int_guardianmodulereinforcement_size3_class2",
+      "int_guardianmodulereinforcement_size4_class1",
+      "int_guardianmodulereinforcement_size4_class2",
+      "int_guardianmodulereinforcement_size5_class1",
+      "int_guardianmodulereinforcement_size5_class2"
+     ],
+     "broker_types": [
+      "guardian"
+     ],
+     "purchases": 6,
+     "first_seen": "2022-11-06",
+     "last_seen": "2026-11-27",
+     "commodities": [
+      {
+       "name": "reinforcedmountingplate",
+       "count": 9
+      }
+     ],
+     "materials": [
+      {
+       "name": "ancienttechnologicaldata",
+       "count": 15,
+       "category": "Encoded"
+      },
+      {
+       "name": "guardian_moduleblueprint",
+       "count": 1,
+       "category": "Encoded"
+      },
+      {
+       "name": "guardian_powerconduit",
+       "count": 20,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_sentinel_wreckagecomponents",
+       "count": 18,
+       "category": "Manufactured"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "key": "int_guardianpowerdistributor",
+   "prices": [
+    {
+     "unlocks": [
+      "int_guardianpowerdistributor_size1",
+      "int_guardianpowerdistributor_size2",
+      "int_guardianpowerdistributor_size3",
+      "int_guardianpowerdistributor_size4",
+      "int_guardianpowerdistributor_size5",
+      "int_guardianpowerdistributor_size6",
+      "int_guardianpowerdistributor_size7",
+      "int_guardianpowerdistributor_size8"
+     ],
+     "broker_types": [
+      "guardian"
+     ],
+     "purchases": 6,
+     "first_seen": "2023-03-04",
+     "last_seen": "2026-12-06",
+     "commodities": [
+      {
+       "name": "heatsinkinterlink",
+       "count": 6
+      }
+     ],
+     "materials": [
+      {
+       "name": "ancientbiologicaldata",
+       "count": 20,
+       "category": "Encoded"
+      },
+      {
+       "name": "guardian_moduleblueprint",
+       "count": 1,
+       "category": "Encoded"
+      },
+      {
+       "name": "guardian_powercell",
+       "count": 24,
+       "category": "Manufactured"
+      },
+      {
+       "name": "phasealloys",
+       "count": 18,
+       "category": "Manufactured"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "key": "int_guardianpowerplant",
+   "prices": [
+    {
+     "unlocks": [
+      "int_guardianpowerplant_size2",
+      "int_guardianpowerplant_size3",
+      "int_guardianpowerplant_size4",
+      "int_guardianpowerplant_size5",
+      "int_guardianpowerplant_size6",
+      "int_guardianpowerplant_size7",
+      "int_guardianpowerplant_size8"
+     ],
+     "broker_types": [
+      "guardian"
+     ],
+     "purchases": 5,
+     "first_seen": "2025-09-14",
+     "last_seen": "2026-12-06",
+     "commodities": [
+      {
+       "name": "powergridassembly",
+       "count": 10
+      }
+     ],
+     "materials": [
+      {
+       "name": "ancienttechnologicaldata",
+       "count": 21,
+       "category": "Encoded"
+      },
+      {
+       "name": "guardian_moduleblueprint",
+       "count": 1,
+       "category": "Encoded"
+      },
+      {
+       "name": "guardian_powerconduit",
+       "count": 18,
+       "category": "Manufactured"
+      },
+      {
+       "name": "heatresistantceramics",
+       "count": 15,
+       "category": "Manufactured"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "key": "int_guardianshieldreinforcement",
+   "prices": [
+    {
+     "unlocks": [
+      "int_guardianshieldreinforcement_size1_class1",
+      "int_guardianshieldreinforcement_size1_class2",
+      "int_guardianshieldreinforcement_size2_class1",
+      "int_guardianshieldreinforcement_size2_class2",
+      "int_guardianshieldreinforcement_size3_class1",
+      "int_guardianshieldreinforcement_size3_class2",
+      "int_guardianshieldreinforcement_size4_class1",
+      "int_guardianshieldreinforcement_size4_class2",
+      "int_guardianshieldreinforcement_size5_class1",
+      "int_guardianshieldreinforcement_size5_class2"
+     ],
+     "broker_types": [
+      "guardian"
+     ],
+     "purchases": 10,
+     "first_seen": "2023-06-06",
+     "last_seen": "2026-11-14",
+     "commodities": [
+      {
+       "name": "diagnosticsensor",
+       "count": 8
+      }
+     ],
+     "materials": [
+      {
+       "name": "ancientlanguagedata",
+       "count": 24,
+       "category": "Encoded"
+      },
+      {
+       "name": "guardian_moduleblueprint",
+       "count": 1,
+       "category": "Encoded"
+      },
+      {
+       "name": "guardian_powercell",
+       "count": 17,
+       "category": "Manufactured"
+      },
+      {
+       "name": "guardian_techcomponent",
+       "count": 20,
+       "category": "Manufactured"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "key": "int_hyperdrive_overcharge_size2_class5",
+   "prices": [
+    {
+     "unlocks": [
+      "int_hyperdrive_overcharge_size2_class5"
+     ],
+     "broker_types": [
+      "human"
+     ],
+     "purchases": 1,
+     "first_seen": "2025-01-08",
+     "last_seen": "2025-01-08",
+     "commodities": [
+      {
+       "name": "thargoidtitandrivecomponent",
+       "count": 1
+      }
+     ],
+     "materials": [
+      {
+       "name": "chemicalprocessors",
+       "count": 9,
+       "category": "Manufactured"
+      },
+      {
+       "name": "dataminedwake",
+       "count": 10,
+       "category": "Encoded"
+      },
+      {
+       "name": "electrochemicalarrays",
+       "count": 6,
+       "category": "Manufactured"
+      },
+      {
+       "name": "tellurium",
+       "count": 14,
+       "category": "Raw"
+      },
+      {
+       "name": "tg_propulsionelement",
+       "count": 4,
+       "category": "Manufactured"
+      }
+     ]
+    }
+   ],
+   "pre_engineered": [
+    {
+     "blueprint": "FSD_LongRange",
+     "level": 5,
+     "loadouts": 266
+    }
+   ]
+  },
+  {
+   "key": "int_hyperdrive_overcharge_size4_class5",
+   "prices": [
+    {
+     "unlocks": [
+      "int_hyperdrive_overcharge_size4_class5"
+     ],
+     "broker_types": [
+      "human"
+     ],
+     "purchases": 11,
+     "first_seen": "2024-12-22",
+     "last_seen": "2026-11-16",
+     "commodities": [
+      {
+       "name": "thargoidtitandrivecomponent",
+       "count": 1
+      }
+     ],
+     "materials": [
+      {
+       "name": "chemicalprocessors",
+       "count": 13,
+       "category": "Manufactured"
+      },
+      {
+       "name": "dataminedwake",
+       "count": 13,
+       "category": "Encoded"
+      },
+      {
+       "name": "electrochemicalarrays",
+       "count": 9,
+       "category": "Manufactured"
+      },
+      {
+       "name": "tellurium",
+       "count": 20,
+       "category": "Raw"
+      },
+      {
+       "name": "tg_propulsionelement",
+       "count": 6,
+       "category": "Manufactured"
+      }
+     ]
+    }
+   ],
+   "pre_engineered": [
+    {
+     "blueprint": "FSD_LongRange",
+     "level": 5,
+     "loadouts": 3034
+    }
+   ]
+  },
+  {
+   "key": "int_hyperdrive_overcharge_size5_class5",
+   "prices": [
+    {
+     "unlocks": [
+      "int_hyperdrive_overcharge_size5_class5"
+     ],
+     "broker_types": [
+      "human"
+     ],
+     "purchases": 32,
+     "first_seen": "2024-12-21",
+     "last_seen": "2026-11-25",
+     "commodities": [
+      {
+       "name": "thargoidtitandrivecomponent",
+       "count": 1
+      }
+     ],
+     "materials": [
+      {
+       "name": "chemicalprocessors",
+       "count": 14,
+       "category": "Manufactured"
+      },
+      {
+       "name": "dataminedwake",
+       "count": 15,
+       "category": "Encoded"
+      },
+      {
+       "name": "electrochemicalarrays",
+       "count": 12,
+       "category": "Manufactured"
+      },
+      {
+       "name": "tellurium",
+       "count": 24,
+       "category": "Raw"
+      },
+      {
+       "name": "tg_propulsionelement",
+       "count": 7,
+       "category": "Manufactured"
+      }
+     ]
+    }
+   ],
+   "pre_engineered": [
+    {
+     "blueprint": "FSD_LongRange",
+     "level": 5,
+     "loadouts": 18231
+    }
+   ]
+  },
+  {
+   "key": "int_hyperdrive_overcharge_size6_class5",
+   "prices": [
+    {
+     "unlocks": [
+      "int_hyperdrive_overcharge_size6_class5"
+     ],
+     "broker_types": [
+      "human"
+     ],
+     "purchases": 5,
+     "first_seen": "2024-12-22",
+     "last_seen": "2025-12-13",
+     "commodities": [
+      {
+       "name": "thargoidtitandrivecomponent",
+       "count": 1
+      }
+     ],
+     "materials": [
+      {
+       "name": "chemicalprocessors",
+       "count": 16,
+       "category": "Manufactured"
+      },
+      {
+       "name": "dataminedwake",
+       "count": 15,
+       "category": "Encoded"
+      },
+      {
+       "name": "electrochemicalarrays",
+       "count": 12,
+       "category": "Manufactured"
+      },
+      {
+       "name": "tellurium",
+       "count": 28,
+       "category": "Raw"
+      },
+      {
+       "name": "tg_propulsionelement",
+       "count": 8,
+       "category": "Manufactured"
+      }
+     ]
+    }
+   ],
+   "pre_engineered": [
+    {
+     "blueprint": "FSD_LongRange",
+     "level": 5,
+     "loadouts": 1970
+    }
+   ]
+  },
+  {
+   "key": "int_hyperdrive_overcharge_size7_class5",
+   "prices": [
+    {
+     "unlocks": [
+      "int_hyperdrive_overcharge_size7_class5"
+     ],
+     "broker_types": [
+      "human"
+     ],
+     "purchases": 9,
+     "first_seen": "2024-12-22",
+     "last_seen": "2026-10-27",
+     "commodities": [
+      {
+       "name": "thargoidtitandrivecomponent",
+       "count": 1
+      }
+     ],
+     "materials": [
+      {
+       "name": "chemicalprocessors",
+       "count": 18,
+       "category": "Manufactured"
+      },
+      {
+       "name": "dataminedwake",
+       "count": 16,
+       "category": "Encoded"
+      },
+      {
+       "name": "electrochemicalarrays",
+       "count": 14,
+       "category": "Manufactured"
+      },
+      {
+       "name": "tellurium",
+       "count": 28,
+       "category": "Raw"
+      },
+      {
+       "name": "tg_propulsionelement",
+       "count": 12,
+       "category": "Manufactured"
+      }
+     ]
+    }
+   ],
+   "pre_engineered": [
+    {
+     "blueprint": "FSD_LongRange",
+     "level": 5,
+     "loadouts": 4212
+    }
+   ]
+  },
+  {
+   "key": "int_hyperdrive_size5_class5",
+   "prices": [
+    {
+     "unlocks": [
+      "int_hyperdrive_size5_class5"
+     ],
+     "broker_types": [
+      "human"
+     ],
+     "purchases": 8,
+     "first_seen": "2023-03-05",
+     "last_seen": "2025-05-13",
+     "commodities": [],
+     "materials": [
+      {
+       "name": "chemicalprocessors",
+       "count": 28,
+       "category": "Manufactured"
+      },
+      {
+       "name": "dataminedwake",
+       "count": 18,
+       "category": "Encoded"
+      },
+      {
+       "name": "electrochemicalarrays",
+       "count": 26,
+       "category": "Manufactured"
+      },
+      {
+       "name": "tellurium",
+       "count": 26,
+       "category": "Raw"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "key": "int_metaalloyhullreinforcement",
+   "prices": [
+    {
+     "unlocks": [
+      "int_metaalloyhullreinforcement_size1_class1",
+      "int_metaalloyhullreinforcement_size1_class2",
+      "int_metaalloyhullreinforcement_size2_class1",
+      "int_metaalloyhullreinforcement_size2_class2",
+      "int_metaalloyhullreinforcement_size3_class1",
+      "int_metaalloyhullreinforcement_size3_class2",
+      "int_metaalloyhullreinforcement_size4_class1",
+      "int_metaalloyhullreinforcement_size4_class2",
+      "int_metaalloyhullreinforcement_size5_class1",
+      "int_metaalloyhullreinforcement_size5_class2"
+     ],
+     "broker_types": [
+      "human"
+     ],
+     "purchases": 1,
+     "first_seen": "2022-09-02",
+     "last_seen": "2022-09-02",
+     "commodities": [
+      {
+       "name": "metaalloys",
+       "count": 16
+      },
+      {
+       "name": "reinforcedmountingplate",
+       "count": 12
+      }
+     ],
+     "materials": [
+      {
+       "name": "configurablecomponents",
+       "count": 20,
+       "category": "Manufactured"
+      },
+      {
+       "name": "focuscrystals",
+       "count": 25,
+       "category": "Manufactured"
+      },
+      {
+       "name": "shieldpatternanalysis",
+       "count": 22,
+       "category": "Encoded"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

@@ -351,7 +351,7 @@ pub(crate) const EDCAS_DLL_COPY: &str = "d3d11.dll.edcas";
 /// 3DMigoto's (the release's, EDHM's) is kept once as `<name>.official`, also when it was
 /// switched off as `<name>.off`.
 pub(super) fn install_dll(dir: &Path, new: &[u8]) -> Result<(), String> {
-    let name = migoto_dll(dir).ok_or(EDUP_REFUSAL)?;
+    let name = migoto_dll(dir).ok_or_else(|| edup_refusal(dir))?;
     let (current, off, official) = (dir.join(&name), dir.join(format!("{name}.off")), dir.join(format!("{name}.official")));
     if !official.exists() {
         for candidate in [&current, &off] {
@@ -488,12 +488,16 @@ pub fn remove(dir: &Path) -> Result<String, String> {
     let (current, official) = (dir.join(&name), dir.join(format!("{name}.official")));
     let ours = fs::read(&current).map_or(true, |b| is_edcas_dll(&b));
     let kept = official.is_file();
+    let mut chained_note = None;
     let dll = if !ours {
         "d3d11.dll isn't EDCAS's and stays"
     } else if chained && !kept {
         // ED-UP loads it by name, and its ini is the player's: the chain stays as it was set
         // up. Without the include the dll runs nothing of EDCAS's.
-        "EDCAS's 3DMigoto stays where ED-UP's edvr.ini chains to it (it runs none of EDCAS's effects now); take real_dll out of edvr.ini and delete the file to drop it"
+        &*chained_note.insert({
+            let file = edup_chain_file(dir);
+            format!("EDCAS's 3DMigoto stays where ED-UP's {file} chains to it (it runs none of EDCAS's effects now); take real_dll out of {file} and delete the file to drop it")
+        })
     } else if kept && !chained && !other_mod_in_use(dir) {
         // Uninstalling EDHM leaves its 3DMigoto behind; put back, it would only bring the
         // "another installer" warning back at the next install (a Windows player, 2026-11-14).

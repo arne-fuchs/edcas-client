@@ -48,6 +48,9 @@ pub struct BodyScan {
     pub landable: bool,
     pub scan_type: String,
     pub distance_from_arrival_ls: f32,
+    /// The server had no distance from the arrival point for it: `distance_from_arrival_ls` is then 0, not where it
+    /// is (HIP 63835's four stars, 2026-12-12). The journal's scans always have one.
+    pub distance_unknown: bool,
     pub radius: f32,
     pub mass_em: f32,
     pub surface_temperature: f32,
@@ -93,6 +96,32 @@ pub struct OrbitScan {
     pub inclination: f32,
     /// Degrees.
     pub ascending_node: f32,
+    /// The argument of periapsis, degrees.
+    pub periapsis: f32,
+    /// Degrees, at `epoch`.
+    pub mean_anomaly: f32,
+    /// Seconds; 0 when not given.
+    pub period: f64,
+    /// When the scan was written, seconds since 1970 (UTC); 0 when not known.
+    pub epoch: i64,
+}
+
+impl OrbitScan {
+    /// A barycentre's or a star's orbit as the journal gives it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn of(stellar_mass: f32, a: Option<f32>, e: Option<f32>, i: Option<f32>, node: Option<f32>, periapsis: Option<f32>, mean_anomaly: Option<f32>, period: Option<f32>, timestamp: &str) -> Self {
+        OrbitScan {
+            stellar_mass,
+            semi_major_axis: a.unwrap_or(0.0),
+            eccentricity: e.unwrap_or(0.0),
+            inclination: i.unwrap_or(0.0),
+            ascending_node: node.unwrap_or(0.0),
+            periapsis: periapsis.unwrap_or(0.0),
+            mean_anomaly: mean_anomaly.unwrap_or(0.0),
+            period: f64::from(period.unwrap_or(0.0)),
+            epoch: chrono::DateTime::parse_from_rfc3339(timestamp).map_or(0, |t| t.timestamp()),
+        }
+    }
 }
 
 /// Scan details only the exobiology prediction reads.
@@ -139,6 +168,61 @@ pub struct Discovery {
     pub footfalled: Option<bool>,
     /// Another commander's scan, reported through EDDN, not the commander's own.
     pub reported: bool,
+}
+
+/// How a scanned body's discovery stands for the commander.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Standing {
+    /// Nobody has discovered it: selling the data first earns the discoverer tag.
+    First,
+    Known,
+    /// Reports itself undiscovered, but lies in populated space or is already mapped:
+    /// charted before discovery tags existed, so it never gets one.
+    PreCharted,
+}
+
+impl Discovery {
+    /// How this scan's discovery stands; `populated` says the system is inhabited, where
+    /// `WasDiscovered: false` marks pre-charted bodies (Sol, Sedna, ...), not a first find.
+    /// The one rule the explorer and the in-game info panel share.
+    pub fn standing(&self, populated: bool) -> Standing {
+        if self.discovered || self.reported {
+            // A body someone reported is known, whatever their scan said.
+            Standing::Known
+        } else if populated || self.mapped {
+            Standing::PreCharted
+        } else {
+            Standing::First
+        }
+    }
+}
+
+impl BodyScan {
+    /// A star at the arrival point (0 ls): the system's main star.
+    pub fn is_main_star(&self) -> bool {
+        !self.star_type.is_empty() && self.distance_from_arrival_ls == 0.0
+    }
+}
+
+/// Whether nobody has been to the system before, from the commander's own scans in `bodies`
+/// (the current system's). The main star's scan decides: the game scans it by itself on
+/// arrival, so it is there first. A scan of another commander's (`reported`, through EDDN)
+/// means someone was here: known. Where the main star has no scan, or one without
+/// `WasDiscovered` (journals of before 3.3), any other scan of the commander's own may
+/// decide: a body found in the system's own scan (FSS) is just as undiscovered when its star
+/// is. Scans from the commander's earlier visits count as discovered
+/// (`history::backfill_earlier_visits`: what nobody had found has been sold since), so a
+/// second visit never reads "undiscovered".
+pub fn undiscovered_system(bodies: &[BodyScan], populated: bool) -> bool {
+    let mains: Vec<&BodyScan> = bodies.iter().filter(|b| b.is_main_star()).collect();
+    if mains.iter().any(|b| b.discovery.is_some_and(|d| d.reported)) {
+        return false;
+    }
+    let verdicts: Vec<Standing> = mains.iter().filter_map(|b| b.discovery).map(|d| d.standing(populated)).collect();
+    if !verdicts.is_empty() {
+        return verdicts.contains(&Standing::First);
+    }
+    bodies.iter().filter_map(|b| b.discovery).filter(|d| !d.reported).any(|d| d.standing(populated) == Standing::First)
 }
 
 #[derive(Clone)]

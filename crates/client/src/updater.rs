@@ -365,7 +365,29 @@ fn run(base_url: &str, exe: &Path, kind: &Kind, own: &str, key_hex: &str, packag
 pub fn restart() -> Result<(), String> {
     let exe = exe().ok_or("EDCAS can't find its own program file")?;
     info!("Updater: starting {} and closing this one", exe.display());
-    std::process::Command::new(&exe).args(std::env::args_os().skip(1)).spawn().map(|_| ()).map_err(|e| format!("can't start {}: {e}", exe.display()))
+    let start = plain_path(&exe);
+    std::process::Command::new(&start).args(std::env::args_os().skip(1)).spawn().map(|_| ()).map_err(|e| format!("can't start {}: {e}", start.display()))
+}
+
+/// `path` as a program is best handed to Windows: `canonicalize` gives the `\\?\` form, which
+/// `CreateProcess` takes less happily than the plain one. The plain form is used when it says the
+/// same: a drive path or a network share, shorter than the old 260-character limit. Any other
+/// path (long, or a device name) and every path on Linux stays as it is.
+fn plain_path(path: &Path) -> PathBuf {
+    let Some(text) = path.to_str() else { return path.to_path_buf() };
+    let plain = if let Some(share) = text.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{share}")
+    } else if let Some(drive) = text.strip_prefix(r"\\?\").filter(|rest| matches!(rest.as_bytes(), [d, b':', b'\\', ..] if d.is_ascii_alphabetic())) {
+        drive.to_string()
+    } else {
+        return path.to_path_buf();
+    };
+    // 259 characters is what MAX_PATH leaves room for, before the closing NUL.
+    if plain.chars().count() < 260 {
+        PathBuf::from(plain)
+    } else {
+        path.to_path_buf()
+    }
 }
 
 #[cfg(test)]
@@ -373,6 +395,19 @@ mod tests {
     use super::*;
     use ed25519_dalek::{Signer, SigningKey};
     use sha2::{Digest, Sha256};
+
+    #[test]
+    fn the_program_is_handed_to_windows_in_its_plain_form() {
+        let plain = |p: &str| plain_path(Path::new(p)).to_string_lossy().into_owned();
+        assert_eq!(plain(r"\\?\C:\Games\EDCAS\edcas.exe"), r"C:\Games\EDCAS\edcas.exe");
+        assert_eq!(plain(r"\\?\UNC\server\share\edcas.exe"), r"\\server\share\edcas.exe");
+        // Already plain, a Linux path, a device path and a name too long for the plain form stay.
+        assert_eq!(plain(r"C:\Games\edcas.exe"), r"C:\Games\edcas.exe");
+        assert_eq!(plain("/usr/bin/edcas"), "/usr/bin/edcas");
+        assert_eq!(plain(r"\\?\Volume{1234}\edcas.exe"), r"\\?\Volume{1234}\edcas.exe");
+        let long = format!(r"\\?\C:\{}\edcas.exe", "d".repeat(300));
+        assert_eq!(plain(&long), long);
+    }
 
     fn hex(bytes: &[u8]) -> String {
         bytes.iter().map(|b| format!("{b:02x}")).collect()

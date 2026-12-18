@@ -5,7 +5,7 @@ use tracing::{info, warn};
 use crate::alerts::{Alert, Severity};
 use crate::api_client::ApiClient;
 use crate::event_shim::{KeyCode, KeyEvent};
-use crate::journal_reader::{BodyMaterial, BodyParent, BodyRing, BodyScan, Discovery, JournalData};
+use crate::journal_reader::{BodyMaterial, BodyParent, BodyRing, BodyScan, Discovery, JournalData, OrbitScan};
 use crate::settings::Settings;
 use crate::views::{
     CarrierView, CommanderView, ExplorerView, FactionsView, GalaxyMapView,
@@ -120,6 +120,10 @@ pub struct App {
     /// Re-merged on every journal update so they aren't lost when the watcher
     /// overwrites `self.journal` with a fresh data snapshot.
     cached_api_bodies: Vec<BodyScan>,
+    /// The system a jump goes to, whose bodies were asked for at its countdown, and their answer.
+    next_system: i64,
+    next_rx: Option<std::sync::mpsc::Receiver<Vec<edcas_common::api::BodyResponse>>>,
+    next_bodies: Vec<edcas_common::api::BodyResponse>,
     /// Latest client build the server advertises (`/api/v1/client-version`), fetched
     /// once at startup. `None` until it arrives / if the server is unreachable; when
     /// it differs from `build_info::BUILD` the status bar flags the client outdated.
@@ -240,6 +244,9 @@ impl App {
             api_rx: None,
             last_api_system: 0,
             cached_api_bodies: Vec::new(),
+            next_system: 0,
+            next_rx: None,
+            next_bodies: Vec::new(),
             latest_build: std::sync::Arc::new(std::sync::Mutex::new(None)),
             last_version_check: std::time::Instant::now(),
             news: NewsView::new(),
@@ -296,6 +303,15 @@ impl App {
         data.save();
     }
 
+    /// Takes the answer of the bodies asked for at a jump's countdown, for the black hole's disc on arrival.
+    fn poll_next_bodies(&mut self) {
+        let Some(bodies) = self.next_rx.as_ref().and_then(|rx| rx.try_recv().ok()) else { return };
+        self.next_rx = None;
+        let scans: Vec<BodyScan> = bodies.iter().map(body_from_api).collect();
+        self.ground_tint.set_next_bodies(self.next_system, &scans);
+        self.next_bodies = bodies;
+    }
+
     pub fn poll_journal_updates(&mut self) {
         // Drain into a Vec first so the borrow on `self.journal_reader` is released
         // before we call methods that need full `&mut self`.
@@ -327,6 +343,22 @@ impl App {
                 crate::shader_mods::maintain(&self.settings);
             }
 
+            if let Some(next) = data.jump_system().filter(|&next| next != self.next_system && !self.settings.api_url.is_empty()) {
+                self.next_system = next;
+                self.next_bodies.clear();
+                let (tx, rx) = std::sync::mpsc::channel();
+                self.next_rx = Some(rx);
+                let api = self.api.clone();
+                info!("Jump to system {next}: fetching its bodies ahead");
+                self.api.spawn(async move {
+                    let _ = tx.send(api.get_bodies(next).await.unwrap_or_else(|e| {
+                        warn!("API bodies fetch ahead failed for system {next}: {e:#}");
+                        Vec::new()
+                    }));
+                });
+            }
+            self.poll_next_bodies();
+
             let new_addr = data.current_system.as_ref().map(|s| s.system_address).unwrap_or(0);
             if new_addr != 0 && new_addr != self.last_api_system && !self.settings.api_url.is_empty() {
                 self.last_api_system = new_addr;
@@ -335,9 +367,12 @@ impl App {
                 let (tx, rx) = std::sync::mpsc::channel();
                 self.api_rx = Some(rx);
                 let api = self.api.clone();
-                info!("Fetching bodies and stations from API for system {}", new_addr);
+                // Those fetched ahead at the jump's countdown are not asked for again.
+                let ahead = if self.next_system == new_addr { std::mem::take(&mut self.next_bodies) } else { Vec::new() };
+                self.next_system = 0;
+                info!("Fetching {} from API for system {}", if ahead.is_empty() { "bodies and stations" } else { "stations" }, new_addr);
                 self.api.spawn(async move {
-                    let (bodies, stations) = tokio::join!(api.get_bodies(new_addr), api.get_system_stations(new_addr));
+                    let (bodies, stations) = tokio::join!(async { if ahead.is_empty() { api.get_bodies(new_addr).await } else { Ok(ahead) } }, api.get_system_stations(new_addr));
                     let bodies = bodies.unwrap_or_else(|e| {
                         warn!("API bodies fetch failed for system {}: {:#}", new_addr, e);
                         Vec::new()
@@ -388,6 +423,8 @@ impl App {
             // skips the write when nothing changed, so this is cheap for non-cargo events.
             self.persist_my_carriers();
         }
+
+        self.poll_next_bodies();
 
         // The writer thread follows Status.json's body on its own; it only needs the
         // current settings from here.
@@ -614,6 +651,12 @@ impl App {
                 true
             }
             ViewEvent::FocusSearch => true,
+            ViewEvent::OpenServiceSearch { service, kind } => {
+                info!("Opening Search > Services: {service}, kind {kind:?}");
+                self.select_view(AppView::Search);
+                self.search.open_service(&service, kind.as_deref(), &self.api, &self.journal, &mut self.stations, &mut self.factions);
+                true
+            }
             ViewEvent::OpenSearchNearest { commodity, canonical_name, system, ship_pad_size } => {
                 info!("Opening Search Nearest: commodity={}, canonical={}, system={}, pad={}", commodity, canonical_name, system, ship_pad_size);
                 self.search_nearest.prefill_and_search(&commodity, &canonical_name, &system, ship_pad_size, &self.api);
@@ -793,12 +836,15 @@ pub fn body_from_api(br: &edcas_common::api::BodyResponse) -> BodyScan {
         .map(|p| BodyParent {
             body_id: p.parent_id,
         })
+        .chain(br.orbit.iter().filter(|_| br.parents.is_empty()).flat_map(|o| &o.parents).map(|&body_id| BodyParent { body_id }))
         .collect();
 
     BodyScan {
         body_id: br.id,
         body_name: br.name.clone(),
-        orbit: None,
+        orbit: br.orbit.as_ref().map(|o| {
+            OrbitScan::of(o.stellar_mass, o.semi_major_axis, o.eccentricity, o.orbital_inclination, o.ascending_node, o.periapsis, o.mean_anomaly, o.orbital_period, &o.scanned_at)
+        }),
         planet_class: if br.is_star {
             String::new()
         } else {
@@ -807,6 +853,7 @@ pub fn body_from_api(br: &edcas_common::api::BodyResponse) -> BodyScan {
         landable: br.landable,
         scan_type: "API".into(),
         distance_from_arrival_ls: br.distance_from_arrival_ls.unwrap_or(0.0),
+        distance_unknown: br.distance_from_arrival_ls.is_none(),
         radius: br.radius.unwrap_or(0.0),
         mass_em: br.mass_em.unwrap_or(0.0),
         surface_temperature: br.surface_temperature.unwrap_or(0.0),
@@ -832,7 +879,8 @@ pub fn body_from_api(br: &edcas_common::api::BodyResponse) -> BodyScan {
             mapped: br.was_mapped,
             footfalled: br.was_footfalled,
             reported: true,
-        }),        exo: None,
+        }),
+        exo: None,
     }
 }
 

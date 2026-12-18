@@ -1,3 +1,4 @@
+pub mod broker;
 pub mod colonisation;
 pub mod privacy;
 pub mod scan;
@@ -6,6 +7,7 @@ pub mod travel;
 pub mod types;
 mod validate;
 
+pub use broker::{MaterialTrade, TechnologyBroker};
 pub use colonisation::ColonisationConstructionDepot;
 pub use scan::{
     carrier_from_signal, FssAllBodiesFound, FssBodySignals, FssDiscoveryScan, FssSignalDiscovered, NavBeaconScan,
@@ -41,6 +43,8 @@ pub enum JournalEvent {
     NavBeaconScan(NavBeaconScan),
     ScanOrganic(ScanOrganic),
     SupercruiseExit(SupercruiseExit),
+    TechnologyBroker(TechnologyBroker),
+    MaterialTrade(MaterialTrade),
 }
 
 impl JournalEvent {
@@ -149,6 +153,12 @@ impl JournalEvent {
             "SupercruiseExit" => serde_json::from_value::<SupercruiseExit>(value)
                 .ok()
                 .map(Self::SupercruiseExit),
+            "TechnologyBroker" => serde_json::from_value::<TechnologyBroker>(value)
+                .ok()
+                .map(Self::TechnologyBroker),
+            "MaterialTrade" => serde_json::from_value::<MaterialTrade>(value)
+                .ok()
+                .map(Self::MaterialTrade),
             _ => None,
         }
     }
@@ -174,6 +184,8 @@ impl JournalEvent {
             Self::NavBeaconScan(_) => "NavBeaconScan",
             Self::ScanOrganic(_) => "ScanOrganic",
             Self::SupercruiseExit(_) => "SupercruiseExit",
+            Self::TechnologyBroker(_) => "TechnologyBroker",
+            Self::MaterialTrade(_) => "MaterialTrade",
         }
     }
 }
@@ -240,6 +252,43 @@ mod tests {
         let line = r#"{ "timestamp":"2022-06-27T16:44:53Z", "event":"FSSAllBodiesFound", "SystemName":"Col 285 Sector RY-R d4-128", "SystemAddress":4408540662123, "Count":3 }"#;
         let event = JournalEvent::from_line(line).expect("FSSAllBodiesFound must parse");
         assert!(matches!(event, JournalEvent::FssAllBodiesFound(_)));
+    }
+
+    #[test]
+    fn parse_technology_broker() {
+        // A real line (German game), the first Guardian broker purchase uploaded.
+        let line = r#"{ "timestamp":"2022-07-12T13:50:24Z", "event":"TechnologyBroker", "BrokerType":"salvation", "MarketID":128988123, "ItemsUnlocked":[ { "Name":"Hpt_Guardian_GaussCannon_Fixed_Medium", "Name_Localised":"Gausskanone" } ], "Commodities":[ { "Name":"thermalcoolingunits", "Name_Localised":"Thermal-Kühleinheiten", "Count":2 } ], "Materials":[ { "Name":"guardian_weaponblueprint", "Name_Localised":"Guardian-Waffenbauplanfragment", "Count":1, "Category":"Encoded" }, { "Name":"guardian_powercell", "Name_Localised":"Guardian-Energiezelle", "Count":5, "Category":"Manufactured" }, { "Name":"guardian_techcomponent", "Name_Localised":"Guardian-Technologiekomponenten", "Count":5, "Category":"Manufactured" }, { "Name":"niobium", "Name_Localised":"Niob", "Count":4, "Category":"Raw" } ] }"#;
+        let event = JournalEvent::from_line(line).expect("TechnologyBroker must parse");
+        let JournalEvent::TechnologyBroker(e) = &event else { panic!("wrong event: {event:?}") };
+        assert_eq!(event.event_type(), "TechnologyBroker");
+        assert_eq!(e.broker_type, "salvation");
+        assert_eq!(e.market_id, 128988123);
+        assert_eq!(e.items_unlocked[0].name, "Hpt_Guardian_GaussCannon_Fixed_Medium");
+        assert_eq!(e.commodities[0].count, 2);
+        assert_eq!(e.materials.len(), 4);
+        assert_eq!(e.materials[3].category.as_deref(), Some("Raw"));
+        assert!(event.validate().is_ok());
+        let mut bad = e.clone();
+        bad.broker_type = " ".into();
+        assert!(JournalEvent::TechnologyBroker(bad).validate().is_err());
+    }
+
+    #[test]
+    fn parse_material_trade() {
+        // A real line (German game), from production.
+        let line = r#"{"Paid": {"Category": "Encoded", "Material": "emissiondata", "Quantity": 42, "Material_Localised": "Unerwartete Emissionsdaten"}, "event": "MaterialTrade", "MarketID": 3223512832, "Received": {"Category": "Encoded", "Material": "industrialfirmware", "Quantity": 7, "Material_Localised": "Gecrackte Industrie-Firmware"}, "timestamp": "2022-07-10T13:21:51Z", "TraderType": "encoded"}"#;
+        let event = JournalEvent::from_line(line).expect("MaterialTrade must parse");
+        let JournalEvent::MaterialTrade(e) = &event else { panic!("wrong event: {event:?}") };
+        assert_eq!(event.event_type(), "MaterialTrade");
+        assert_eq!(e.trader_type, "encoded");
+        assert_eq!(e.market_id, 3223512832);
+        assert!(event.validate().is_ok());
+        let mut bad = e.clone();
+        bad.trader_type = "".into();
+        assert!(JournalEvent::MaterialTrade(bad).validate().is_err());
+        let mut bad = e.clone();
+        bad.market_id = 0;
+        assert!(JournalEvent::MaterialTrade(bad).validate().is_err());
     }
 
     #[test]

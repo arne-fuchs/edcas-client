@@ -17,6 +17,9 @@ pub enum ViewEvent {
     OpenSystem { address: i64, name: String },
     /// An embedded view's "start typing" key: the Search tab's shared field takes it.
     FocusSearch,
+    /// Open Search → Services on a service (a key of `station_service::SERVICES`), one kind
+    /// or all, and search from the current system (the inventory's "nearest trader" links).
+    OpenServiceSearch { service: String, kind: Option<String> },
     OpenSearchNearest { commodity: String, canonical_name: String, system: String, ship_pad_size: char },
     OpenMultiSearch { commodities: Vec<String>, canonical_names: Vec<String>, system: String, ship_pad_size: char },
     TrackConstruction(i64),

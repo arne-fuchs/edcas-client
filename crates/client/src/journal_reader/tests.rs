@@ -243,6 +243,7 @@ mod material_tracking_tests {
         let mut j = JournalData::new();
         j.process_line(r#"{ "timestamp":"2026-11-09T12:24:22Z", "event":"StartJump", "JumpType":"Hyperspace", "StarSystem":"Slege MS-L b55-5", "SystemAddress":1, "StarClass":"M" }"#);
         assert!(!j.witch_space, "the countdown is not witch space");
+        assert_eq!(j.jump_system(), Some(1), "known from the countdown on");
         j.process_line(r#"{ "timestamp":"2026-11-09T12:24:27Z", "event":"Music", "MusicTrack":"NoTrack" }"#);
         assert!(j.witch_space);
         assert_eq!(Place::of(&j).jump.as_deref(), Some("M"));
@@ -255,6 +256,7 @@ mod material_tracking_tests {
         j.process_line(r#"{ "timestamp":"2026-11-09T12:25:05Z", "event":"Music", "MusicTrack":"NoTrack" }"#);
         assert!(!j.witch_space);
         assert_eq!(Place::of(&j).jump, None);
+        assert_eq!(j.jump_system(), None);
     }
 
     #[test]
@@ -827,5 +829,163 @@ mod body_here_tests {
         assert_eq!(j.body_name_here(), "", "an unscanned planet");
         target(&mut j, SYSTEM, 4, "Hegoea 2");
         assert_eq!(j.body_name_here(), "", "ID and name disagree");
+    }
+}
+
+#[cfg(test)]
+mod earlier_visit_tests {
+    use super::*;
+
+    // Issue 14 (edcas-client, 2026-12-13): a landable body with air, scanned on a visit long
+    // before, came back with the server's copy alone (no pressure, no gases), so no clouds.
+    // The game writes no new `Scan` for a body the commander has scanned before.
+    const SYSTEM: i64 = 7_000_001;
+    const BODY: i32 = 50;
+
+    fn jump(ts: &str, addr: i64) -> String {
+        format!(r#"{{ "timestamp":"{ts}", "event":"FSDJump", "StarSystem":"S{addr}", "SystemAddress":{addr}, "StarPos":[0.0,0.0,0.0] }}"#)
+    }
+    /// A detailed scan of a thin-methane icy moon, undiscovered when scanned.
+    fn air_scan(ts: &str) -> String {
+        format!(
+            r#"{{ "timestamp":"{ts}", "event":"Scan", "ScanType":"Detailed", "BodyName":"S{SYSTEM} B 4 d", "BodyID":{BODY}, "StarSystem":"S{SYSTEM}", "SystemAddress":{SYSTEM}, "DistanceFromArrivalLS":14194.75, "TidalLock":true, "PlanetClass":"Icy body", "TerraformState":"", "Atmosphere":"thin methane atmosphere", "AtmosphereType":"Methane", "AtmosphereComposition":[ {{ "Name":"Methane", "Percent":100.0 }} ], "Radius":662026.0, "MassEM":0.0024, "SurfaceGravity":0.39, "SurfaceTemperature":100.0, "SurfacePressure":7334.0, "Landable":true, "WasDiscovered":false, "WasMapped":false, "WasFootfalled":false }}"#
+        )
+    }
+    fn signals(ts: &str) -> String {
+        format!(r#"{{ "timestamp":"{ts}", "event":"FSSBodySignals", "BodyName":"S{SYSTEM} B 4 d", "BodyID":{BODY}, "SystemAddress":{SYSTEM}, "Signals":[] }}"#)
+    }
+    fn folder(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("edcas-earlier-{name}-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+    /// `n` journals of jumps elsewhere, a day each from 2026-01-01.
+    fn elsewhere(dir: &Path, n: usize) {
+        for i in 0..n {
+            let (month, day) = (1 + i / 28, 1 + i % 28);
+            std::fs::write(
+                dir.join(format!("Journal.2026-{month:02}-{day:02}T120000.01.log")),
+                jump(&format!("2026-{month:02}-{day:02}T12:00:00Z"), 100 + i as i64),
+            )
+            .unwrap();
+        }
+    }
+    /// Loads `dir` as the reader does at start, runs the watcher while `meanwhile` writes,
+    /// and returns the last snapshot it sent (what it holds when it sent none).
+    fn watch(dir: &Path, meanwhile: impl FnOnce()) -> JournalData {
+        let mut data = JournalData::new();
+        load_existing_files(dir, &mut data);
+        let stop = AtomicBool::new(false);
+        let (tx, rx) = mpsc::channel();
+        let mut last = None;
+        thread::scope(|scope| {
+            scope.spawn(|| watch_latest_file(dir, &mut data, &tx, &Sinks::default(), &stop, &None, &None));
+            thread::sleep(Duration::from_millis(700));
+            meanwhile();
+            thread::sleep(Duration::from_millis(1500));
+            stop.store(true, Ordering::SeqCst);
+            while let Ok(d) = rx.try_recv() {
+                last = Some(d);
+            }
+        });
+        last.unwrap_or(data)
+    }
+    fn pressure(data: &JournalData) -> Option<f32> {
+        data.bodies.iter().find(|b| b.body_id == BODY)?.exo.as_ref().map(|e| e.surface_pressure)
+    }
+
+    // Back in the system while EDCAS runs: the jump arrives in the live journal.
+    #[test]
+    fn a_jump_back_brings_the_earlier_visits_scan() {
+        let dir = folder("jump");
+        std::fs::write(dir.join("Journal.2025-07-28T184832.01.log"), [jump("2025-07-28T18:50:00Z", SYSTEM), air_scan("2025-07-28T19:00:00Z")].join("\n")).unwrap();
+        elsewhere(&dir, 3);
+        let live = dir.join("Journal.2026-12-13T222802.01.log");
+        std::fs::write(&live, jump("2026-12-13T22:30:00Z", 999) + "\n").unwrap();
+        let mut start = JournalData::new();
+        load_existing_files(&dir, &mut start);
+        assert_eq!(pressure(&start), None);
+        let last = watch(&dir, || {
+            let mut f = OpenOptions::new().append(true).open(&live).unwrap();
+            use std::io::Write;
+            writeln!(f, "{}", jump("2026-12-13T22:40:00Z", SYSTEM)).unwrap();
+            writeln!(f, "{}", signals("2026-12-13T22:45:00Z")).unwrap();
+        });
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(pressure(&last), Some(7334.0), "the earlier visit's scan, with its air");
+    }
+
+    // EDCAS started in the system, the earlier visit more than BACKFILL_MAX_FILES journals back.
+    #[test]
+    fn a_start_long_after_the_earlier_visit_brings_its_scan() {
+        let dir = folder("start");
+        std::fs::write(dir.join("Journal.2025-07-28T184832.01.log"), [jump("2025-07-28T18:50:00Z", SYSTEM), air_scan("2025-07-28T19:00:00Z")].join("\n")).unwrap();
+        elsewhere(&dir, BACKFILL_MAX_FILES + 20);
+        std::fs::write(dir.join("Journal.2026-12-13T222802.01.log"), [jump("2026-12-13T22:40:00Z", SYSTEM), signals("2026-12-13T22:45:00Z")].join("\n")).unwrap();
+        let data = watch(&dir, || {});
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(pressure(&data), Some(7334.0));
+    }
+
+    // A long session goes on in a second part without a jump: its scans name their system.
+    #[test]
+    fn a_scan_in_a_sessions_second_part_counts() {
+        let dir = folder("part");
+        std::fs::write(dir.join("Journal.2025-07-28T184832.01.log"), jump("2025-07-28T18:50:00Z", SYSTEM)).unwrap();
+        std::fs::write(dir.join("Journal.2025-07-28T184832.02.log"), air_scan("2025-07-28T21:00:00Z")).unwrap();
+        elsewhere(&dir, 3);
+        std::fs::write(dir.join("Journal.2026-12-13T222802.01.log"), [jump("2026-12-13T22:40:00Z", SYSTEM), signals("2026-12-13T22:45:00Z")].join("\n")).unwrap();
+        let mut data = JournalData::new();
+        load_existing_files(&dir, &mut data);
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(pressure(&data), Some(7334.0));
+    }
+
+    // The scan's discovery is as of then: undiscovered then is most likely sold since. No
+    // "undiscovered" alert, first-discovery mark or bonus value may come of it.
+    #[test]
+    fn an_earlier_visits_body_counts_as_discovered_without_its_old_value() {
+        let dir = folder("discovery");
+        std::fs::write(dir.join("Journal.2025-07-28T184832.01.log"), [jump("2025-07-28T18:50:00Z", SYSTEM), air_scan("2025-07-28T19:00:00Z")].join("\n")).unwrap();
+        std::fs::write(dir.join("Journal.2026-12-13T222802.01.log"), jump("2026-12-13T22:40:00Z", SYSTEM)).unwrap();
+        // Far enough back that the walk to the arrival doesn't reach it.
+        elsewhere(&dir, BACKFILL_MAX_FILES + 1);
+        std::fs::rename(dir.join("Journal.2026-12-13T222802.01.log"), dir.join("Journal.2026-12-14T000000.01.log")).unwrap();
+        let data = watch(&dir, || {});
+        std::fs::remove_dir_all(&dir).ok();
+        let body = data.bodies.iter().find(|b| b.body_id == BODY).expect("the earlier visit's body");
+        assert!(body.discovery.is_some_and(|d| d.discovered && !d.reported));
+        assert!(body.value.is_none());
+    }
+
+    // What this visit scanned wins, with its own discovery and value.
+    #[test]
+    fn this_visits_scan_wins_over_the_earlier_one() {
+        let dir = folder("held");
+        std::fs::write(dir.join("Journal.2025-07-28T184832.01.log"), [jump("2025-07-28T18:50:00Z", SYSTEM), air_scan("2025-07-28T19:00:00Z").replace("7334.0", "1.0")].join("\n")).unwrap();
+        elsewhere(&dir, 2);
+        std::fs::write(dir.join("Journal.2026-12-14T000000.01.log"), [jump("2026-12-13T22:40:00Z", SYSTEM), air_scan("2026-12-13T22:41:00Z")].join("\n")).unwrap();
+        let data = watch(&dir, || {});
+        std::fs::remove_dir_all(&dir).ok();
+        let body = data.bodies.iter().find(|b| b.body_id == BODY).unwrap();
+        assert_eq!(pressure(&data), Some(7334.0));
+        assert!(body.discovery.is_some_and(|d| !d.discovered), "today's scan says undiscovered");
+        assert!(body.value.is_some());
+    }
+
+    // Away and back within one session: the earlier visit is in the live journal itself.
+    #[test]
+    fn a_jump_back_in_the_same_journal_brings_the_scan() {
+        let dir = folder("same");
+        let live = dir.join("Journal.2026-12-13T222802.01.log");
+        std::fs::write(&live, [jump("2026-12-13T22:30:00Z", SYSTEM), air_scan("2026-12-13T22:31:00Z"), jump("2026-12-13T22:35:00Z", 999)].join("\n") + "\n").unwrap();
+        let last = watch(&dir, || {
+            let mut f = OpenOptions::new().append(true).open(&live).unwrap();
+            use std::io::Write;
+            writeln!(f, "{}", jump("2026-12-13T22:40:00Z", SYSTEM)).unwrap();
+        });
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(pressure(&last), Some(7334.0));
     }
 }

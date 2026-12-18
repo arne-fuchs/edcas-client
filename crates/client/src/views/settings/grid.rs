@@ -4,7 +4,7 @@ use super::*;
 
 impl SettingsView {
     pub(super) fn build_grid(&self, settings: &Settings) -> Vec<GridRow> {
-        if matches!(self.section, SettingsSection::About | SettingsSection::Update) {
+        if matches!(self.section, SettingsSection::About | SettingsSection::Update | SettingsSection::Thanks) {
             return Vec::new();
         }
         if self.is_icon_section() {
@@ -211,6 +211,10 @@ impl SettingsView {
                         rows.push(GridRow { cells: vec![CellType::Label(colour_label.to_string()), CellType::StringValue(colour.clone())] });
                     }
                 }
+                rows.push(switch(SHIP_KIT_LABEL, g.hud_ship_kit));
+                if g.hud_ship_kit {
+                    rows.push(GridRow { cells: vec![ship_kit_status(settings)] });
+                }
                 rows.extend(hud_status(settings).map(|cell| GridRow { cells: vec![cell] }));
                 // The in-game info panel: its switch, then its colour and place as the HUD's parts have them.
                 rows.push(switch(INFO_PANEL, g.info_panel));
@@ -226,21 +230,33 @@ impl SettingsView {
                     }
                     rows.extend([percent(INFO_PANEL_ROWS[3], u16::from(g.info_panel_x)), percent(INFO_PANEL_ROWS[4], u16::from(g.info_panel_y))]);
                     let p = g.info_panel_parts;
-                    let shown = [p.mapping, p.life_signals, p.planet, p.planet_life, p.fuel_star, p.sample];
-                    rows.extend(INFO_PANEL_PARTS.iter().zip(shown).map(|(label, on)| switch(label, on)));
+                    let shown = [p.mapping, p.life_signals, p.planet, p.planet_life, p.fuel_star, p.sample, p.undiscovered];
+                    for (i, (label, on)) in INFO_PANEL_PARTS.iter().zip(shown).enumerate() {
+                        rows.push(switch(label, on));
+                        if i == 1 && on {
+                            let shows = LIFE_SHOWS[usize::from(p.life_shows == LifeShows::ValueRange)];
+                            rows.push(GridRow { cells: vec![CellType::Label(LIFE_SHOWS_ROW.to_string()), CellType::StringValue(shows.to_string())] });
+                        }
+                    }
                 }
                 rows.push(GridRow { cells: vec![info_panel_status(settings)] });
                 rows.push(GridRow { cells: vec![CellType::Header(POST_EFFECTS)] });
                 let list = g.post.list();
                 for group in crate::post_effects::GROUPS {
                     rows.push(GridRow { cells: vec![CellType::Header(group)] });
+                    // The three anti-aliasing switches together, first the two used together (temporal, SMAA),
+                    // then sharpening, Deband last; the other groups stand in the shaders' order.
                     if group == crate::post_effects::AA {
-                        rows.push(switch(crate::post_effects::DOWNSCALE_LABEL, g.post.supersampling_downscale));
                         rows.push(switch(crate::post_effects::TAA_LABEL, g.post.temporal_aa));
                         rows.push(GridRow { cells: vec![taa_status(settings)] });
                     }
-                    for (effect, (_, setting)) in crate::post_effects::EFFECTS.iter().zip(list).filter(|(e, _)| e.group == group) {
+                    let mut effects: Vec<_> = crate::post_effects::EFFECTS.iter().zip(list).filter(|(e, _)| e.group == group).collect();
+                    effects.sort_by_key(|(e, _)| e.name == "deband");
+                    for (effect, (_, setting)) in effects {
                         rows.push(switch(effect.label, setting.on));
+                        if effect.name == "smaa" {
+                            rows.push(switch(crate::post_effects::DOWNSCALE_LABEL, g.post.supersampling_downscale));
+                        }
                         if !setting.on {
                             continue;
                         }
@@ -502,7 +518,8 @@ impl SettingsView {
                     let fresh = self.runtime_outdated.get().filter(|(at, _)| at.elapsed() < std::time::Duration::from_secs(5));
                     let (at, old) = fresh.unwrap_or_else(|| (std::time::Instant::now(), shader_mods::runtime_outdated(&dir)));
                     self.runtime_outdated.set(Some((at, old)));
-                    old
+                    // A dll that only lacks the ship kit's drawing is offered while that is on (the default).
+                    old || (settings.game_graphics.hud_ship_kit && shader_mods::lacks_ship_kit(&dir))
                 };
                 let mut cells = vec![CellType::Label("Shader Mods".to_string())];
                 if !damage.is_empty() {
@@ -516,7 +533,7 @@ impl SettingsView {
                 rows.push(GridRow { cells });
                 rows.push(info(text, false));
                 if old_runtime {
-                    rows.push(info("A newer 3DMigoto build is ready: it keeps the compiled shaders, so the game no longer compiles them at every start (30 to 50 s), it reads every line of EDHM's settings (EDHM's cockpit lighting needs it), and it can run the Temporal Anti-Aliasing (beta) and keeps it steady through fast turns. Press Update (close the game first on Windows).".to_string(), false));
+                    rows.push(info("A newer 3DMigoto build is ready: it keeps the compiled shaders, so the game no longer compiles them at every start (30 to 50 s), it reads every line of EDHM's settings (EDHM's cockpit lighting needs it), and it can run the Temporal Anti-Aliasing (beta) and keeps it steady through fast turns, and it can draw your ship kit into the ship's hologram. Press Update (close the game first on Windows).".to_string(), false));
                 }
                 if !damage.is_empty() {
                     rows.push(info("⚠ Another installer changed the game folder (most often EDHM's, or what EDHM left behind: uninstalling EDHM keeps its d3d11.dll). Press Repair (close the game first on Windows); EDCAS also repairs it by itself when the game closes.".to_string(), true));

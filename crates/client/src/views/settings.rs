@@ -5,11 +5,13 @@
 //! - this file: the pages, the status cells, [`SettingsView`]'s state, keys and jobs;
 //! - `settings/grid.rs`: the rows of each page (`build_grid`), the shader mods' rows;
 //! - `settings/edit.rs`: editing a value and switching a toggle;
-//! - `settings/gui.rs`: drawing it in the window.
+//! - `settings/gui.rs`: drawing it in the window;
+//! - `settings/thanks.rs`: the names on the Thanks page.
 
 mod edit;
 mod grid;
 mod gui;
+mod thanks;
 
 use crate::event_shim::{KeyCode, KeyEvent};
 use std::collections::HashMap;
@@ -24,11 +26,11 @@ use crate::settings::Settings;
 use crate::settings::icons::Icon;
 use crate::game_graphics;
 use crate::shader_mods;
-use crate::settings::game_graphics::{ColourBlindness, FadeWay, GaugeLook, OverrideChoice, PartLook, TintMode, DUST_REACH_RANGE, FOG_DEPTH_RANGE, HUD_BRIGHTNESS_RANGE, MAX_LOOK_PERCENT};
+use crate::settings::game_graphics::{ColourBlindness, FadeWay, GaugeLook, LifeShows, OverrideChoice, PartLook, TintMode, DUST_REACH_RANGE, FOG_DEPTH_RANGE, HUD_BRIGHTNESS_RANGE, MAX_LOOK_PERCENT};
 use crate::settings::journal_reader::ActionAtShutdownSignal;
 use crate::views::ViewEvent;
 
-#[derive(Default, Clone, Copy, PartialEq)]
+#[derive(Default, Clone, Copy, PartialEq, Debug)]
 enum SettingsSection {
     #[default]
     JournalReader,
@@ -43,6 +45,8 @@ enum SettingsSection {
     /// What EDCAS downloaded and changed by itself ([`crate::activity`]).
     Update,
     About,
+    /// The people who helped EDCAS ([`thanks`]). No settings.
+    Thanks,
 }
 
 impl SettingsSection {
@@ -59,6 +63,7 @@ impl SettingsSection {
             SettingsSection::Planets,
             SettingsSection::Update,
             SettingsSection::About,
+            SettingsSection::Thanks,
         ]
     }
 
@@ -75,6 +80,7 @@ impl SettingsSection {
             SettingsSection::Planets => "Planets",
             SettingsSection::Update => "Update",
             SettingsSection::About => "About",
+            SettingsSection::Thanks => "Thanks",
         }
     }
 }
@@ -182,13 +188,18 @@ pub(crate) const INFO_PANEL: &str = "In-game Info Panel";
 pub(crate) const INFO_PANEL_ROWS: [&str; 5] = ["  Info Panel Colour", "  Info Panel Own Colour", "  Info Panel Fade", "  Info Panel Across (%)", "  Info Panel Down (%)"];
 
 /// The info panel's parts, each a switch under its place: what it shows.
-pub(crate) const INFO_PANEL_PARTS: [&str; 6] =
-    ["  Show Bodies Worth Mapping", "  Show Bodies With Life Signals", "  Show Planet Facts", "  Show Planet Life", "  Show Next Fuel Star", "  Show Sample Compass"];
+pub(crate) const INFO_PANEL_PARTS: [&str; 7] =
+    ["  Show Bodies Worth Mapping", "  Show Bodies With Life Signals", "  Show Planet Facts", "  Show Planet Life", "  Show Next Fuel Star", "  Show Sample Compass", "  Show Undiscovered System"];
+
+/// What a body with life signals shows at the lower right of its row in the info panel's
+/// system list: its label, and the choices as the settings show them (the enum's order).
+pub(crate) const LIFE_SHOWS_ROW: &str = "  Life Signals Show";
+pub(crate) const LIFE_SHOWS: [&str; 2] = ["Distance", "Value Range"];
 
 /// The switch of an info panel part by its row's label.
 fn info_panel_part<'a>(parts: &'a mut crate::settings::game_graphics::PanelParts, label: &str) -> Option<&'a mut bool> {
     let i = INFO_PANEL_PARTS.iter().position(|l| *l == label)?;
-    [&mut parts.mapping, &mut parts.life_signals, &mut parts.planet, &mut parts.planet_life, &mut parts.fuel_star, &mut parts.sample].into_iter().nth(i)
+    [&mut parts.mapping, &mut parts.life_signals, &mut parts.planet, &mut parts.planet_life, &mut parts.fuel_star, &mut parts.sample, &mut parts.undiscovered].into_iter().nth(i)
 }
 
 /// Whose colour the info panel takes, as the settings show it.
@@ -234,6 +245,9 @@ fn part_look_name(look: PartLook) -> &'static str {
 /// The holograms with a colour of their own, the ship's and the target's: the switch's label and
 /// the label of its colour row.
 pub(crate) const HOLOGRAM_ROWS: [(&str, &str); 2] = [("Ship Hologram Colour", "  Ship Colour"), ("Target Hologram Colour", "  Target Colour")];
+
+/// The switch that puts the ship's kit into the ship's hologram.
+pub(crate) const SHIP_KIT_LABEL: &str = "Ship Kit in Hologram";
 
 /// The accents' rows under HUD Colour: the switch that keeps Elite's colours other than its orange,
 /// the marked's colour (Elite's yellow), the active's (Elite's cyan and blue), the warnings' (Elite's red).
@@ -313,6 +327,30 @@ fn taa_status(settings: &Settings) -> CellType {
     };
     let (text, warn) = crate::post_effects::taa_status(true, gate);
     CellType::Info(text, warn)
+}
+
+/// The line under [`SHIP_KIT_LABEL`] while it is on: what to expect, or why nothing shows
+/// ([`shader_mods::ship_kit_problem`]).
+fn ship_kit_status(settings: &Settings) -> CellType {
+    // The look at the dll (megabytes) holds for some seconds: this runs with every frame drawn.
+    static FOUND: std::sync::Mutex<Option<(std::path::PathBuf, std::time::Instant, Option<&'static str>)>> = std::sync::Mutex::new(None);
+    let Some(dir) = crate::ground_tint::game_dir(settings) else {
+        return CellType::Info(shader_mods::SHIP_KIT_WAITS.to_string(), false);
+    };
+    let mut cache = FOUND.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let problem = match &*cache {
+        Some((of, at, found)) if *of == dir && at.elapsed() < std::time::Duration::from_secs(5) => *found,
+        _ => {
+            let found = shader_mods::ship_kit_problem(&dir);
+            *cache = Some((dir, std::time::Instant::now(), found));
+            found
+        }
+    };
+    match problem {
+        // On by default: no warning for who never installed the shader mods.
+        Some(text) => CellType::Info(text.to_string(), text != shader_mods::SHIP_KIT_WAITS),
+        None => CellType::Info("✓ The kit shows a few seconds after you sit in the cockpit, or after the switch. A ship without a kit keeps Elite's hologram".to_string(), false),
+    }
 }
 
 /// What the planet clouds do, shown under their settings.
@@ -433,7 +471,7 @@ pub struct SettingsView {
     shader_result: Option<(String, bool)>,
     /// What another installer (EDHM's) has undone in the game folder, checked at most every
     /// few seconds: the check reads the dll and `d3dx.ini`.
-    damage: std::cell::RefCell<Option<(std::time::Instant, Vec<&'static str>)>>,
+    damage: std::cell::RefCell<Option<(std::time::Instant, Vec<String>)>>,
     /// Whether the game folder's 3DMigoto is an older build of EDCAS's
     /// ([`shader_mods::runtime_outdated`]), looked up every few seconds as `damage` is.
     runtime_outdated: std::cell::Cell<Option<(std::time::Instant, bool)>>,
@@ -1002,5 +1040,46 @@ impl SettingsView {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod thanks_tests {
+    use super::*;
+
+    fn key(view: &mut SettingsView, settings: &mut Settings, code: KeyCode) -> ViewEvent {
+        view.handle_key(&KeyEvent::from(code), settings)
+    }
+
+    // The Thanks page holds no settings: the keys move over it as over About.
+    #[test]
+    fn the_keys_reach_and_leave_the_thanks_page() {
+        let mut settings = Settings::template_defaults();
+        let mut view = SettingsView::new();
+        let sections = SettingsSection::all();
+        assert_eq!(sections.last().copied(), Some(SettingsSection::Thanks), "after the existing ones");
+        while view.section != SettingsSection::Thanks {
+            key(&mut view, &mut settings, KeyCode::Tab);
+        }
+        assert_eq!(view.sidebar_focus, sections.len() - 1);
+        // Into the page and around in it: nothing to select, nothing changes.
+        for code in [KeyCode::Char('d'), KeyCode::Char('s'), KeyCode::Char('w'), KeyCode::Enter, KeyCode::Char(' '), KeyCode::Char('d')] {
+            assert!(matches!(key(&mut view, &mut settings, code), ViewEvent::None | ViewEvent::Consumed));
+        }
+        assert!(matches!(view.focus, FocusArea::Content));
+        assert!(view.build_grid(&settings).is_empty());
+        key(&mut view, &mut settings, KeyCode::Char('a'));
+        assert!(matches!(view.focus, FocusArea::Sidebar));
+        key(&mut view, &mut settings, KeyCode::Char('s'));
+        assert_eq!(view.section, SettingsSection::Thanks, "the last section");
+        key(&mut view, &mut settings, KeyCode::Tab);
+        assert_eq!(view.section, sections[0], "tab goes round");
+        key(&mut view, &mut settings, KeyCode::Char('w'));
+        assert_eq!(view.section, sections[0]);
+    }
+
+    #[test]
+    fn the_names_are_in_alphabetical_order_and_none_twice() {
+        assert!(thanks::THANKED.windows(2).all(|w| w[0].to_lowercase() < w[1].to_lowercase()));
     }
 }

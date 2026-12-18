@@ -70,7 +70,6 @@ pub(super) fn load_previous_scans_for_system(
         }
     };
 
-    let mut current_sys_addr: Option<i64> = None;
     let mut odyssey = data.pilot.odyssey;
     let reader = BufReader::new(file);
     for line in reader.lines().flatten() {
@@ -97,20 +96,12 @@ pub(super) fn load_previous_scans_for_system(
             }
             _ => {}
         }
+        // Each event names its own system: a session's second part goes on without a jump.
         match JournalEvent::from_json(value) {
-            Some(JournalEvent::FsdJump(e)) => {
-                current_sys_addr = Some(e.system_address);
-            }
-            Some(JournalEvent::Location(e)) => {
-                current_sys_addr = Some(e.system_address);
-            }
-            Some(JournalEvent::CarrierJump(e)) => {
-                current_sys_addr = Some(e.system_address);
-            }
-            Some(JournalEvent::Scan(e)) if current_sys_addr == Some(system_address) => {
+            Some(JournalEvent::Scan(e)) if e.system_address == system_address => {
                 upsert_body(&mut data.bodies, body_from_scan(&e, odyssey));
             }
-            Some(JournalEvent::ScanBaryCentre(e)) if current_sys_addr == Some(system_address) => {
+            Some(JournalEvent::ScanBaryCentre(e)) if e.system_address == system_address => {
                 if !data.bodies.iter().any(|b| b.body_id == e.body_id) {
                     let parents = e.parents.as_ref()
                         .map(|pv| pv.iter()
@@ -122,11 +113,12 @@ pub(super) fn load_previous_scans_for_system(
                     data.bodies.push(BodyScan {
                         body_id: e.body_id,
                         body_name: format!("{} Barycentre", e.star_system),
-                        orbit: None,
+                        orbit: Some(OrbitScan::of(0.0, e.semi_major_axis, e.eccentricity, e.orbital_inclination, e.ascending_node, e.periapsis, e.mean_anomaly, e.orbital_period, &e.timestamp)),
                         planet_class: String::new(),
                         landable: false,
                         scan_type: "AutoScan".into(),
                         distance_from_arrival_ls: e.distance_from_arrival_ls,
+                        distance_unknown: false,
                         radius: 0.0,
                         mass_em: 0.0,
                         surface_temperature: 0.0,
@@ -148,15 +140,15 @@ pub(super) fn load_previous_scans_for_system(
                     });
                 }
             }
-            Some(JournalEvent::FssDiscoveryScan(e)) if current_sys_addr == Some(system_address) => {
+            Some(JournalEvent::FssDiscoveryScan(e)) if e.system_address == system_address => {
                 data.fss_body_count = Some(e.body_count);
                 data.fss_non_body_count = Some(e.non_body_count);
             }
-            Some(JournalEvent::FssAllBodiesFound(_)) if current_sys_addr == Some(system_address) => {
+            Some(JournalEvent::FssAllBodiesFound(e)) if e.system_address == system_address => {
                 data.fss_all_bodies_found = true;
             }
             // Callers read the journals oldest first: a later scan replaces an earlier one.
-            Some(JournalEvent::FssBodySignals(e)) if current_sys_addr == Some(system_address) => {
+            Some(JournalEvent::FssBodySignals(e)) if e.system_address == system_address => {
                 data.fss_signals.insert(
                     e.body_id,
                     e.signals.iter().map(|s| BodySignal {
@@ -166,7 +158,7 @@ pub(super) fn load_previous_scans_for_system(
                     }).collect(),
                 );
             }
-            Some(JournalEvent::SaaSignalsFound(e)) if current_sys_addr == Some(system_address) => {
+            Some(JournalEvent::SaaSignalsFound(e)) if e.system_address == system_address => {
                 data.saa_data.insert(e.body_id, {
                     let signals = e.signals.iter().map(|s| BodySignal {
                         signal_type: s.signal_type.clone(),

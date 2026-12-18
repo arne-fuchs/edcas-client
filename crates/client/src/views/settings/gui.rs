@@ -128,8 +128,8 @@ fn topic_hint(ui: &mut Ui, topic: &str) {
              a contact Elite marks red (a hostile ship) stays red, the two holograms keep Elite's colours under it, and so do the SRV's and the suit's HUD. The game has two shaders for the panels, \
              with and without the cockpit's shadows, and hands EDCAS each the first time it draws with it: until it has used both, the panels keep Elite's colours where it takes the other. \
              Ship Hologram Colour gives your own ship's hologram, right of the radar, one colour, and Target \
-             Hologram Colour the target's, left of it. A gauge with the look Colour takes one colour, or two or three that fade into each other along the gauge (the power distributor green at the bottom, orange, red at the top: pick 3 Colours in the colour's picker, or type green > orange > red). A gauge or a hologram with a look of its own keeps it where Elite would change the colour, as \
-             a warning say. Everything here is off until you switch it on, and with another HUD mod (EDHM) in the \
+             Hologram Colour the target's, left of it. Ship Kit in Hologram adds your ship kit's parts (bumper, spoiler, wings, tail) to your own ship's hologram, which Elite shows without them. A gauge with the look Colour takes one colour, or two or three that fade into each other along the gauge (the power distributor green at the bottom, orange, red at the top: pick 3 Colours in the colour's picker, or type green > orange > red). A gauge or a hologram with a look of its own keeps it where Elite would change the colour, as \
+             a warning say. Everything here but Ship Kit in Hologram is off until you switch it on, and with another HUD mod (EDHM) in the \
              game folder EDCAS leaves the HUD to it.",
         "Graphics Overrides" => "Elite Dangerous reads GraphicsConfigurationOverride.xml when it starts: its values replace the \
              game's own, beyond what the in-game menu offers. With Manage on, EDCAS writes the overrides you \
@@ -172,6 +172,7 @@ impl SettingsView {
                 strip.cell(|ui| {
                     let caption = match self.section {
                         SettingsSection::About => "help · build",
+                        SettingsSection::Thanks => "people who helped EDCAS",
                         SettingsSection::Update => "downloads · changes to the game folder",
                         SettingsSection::Icons => "symbol · colour · shown",
                         SettingsSection::Stars | SettingsSection::Planets => "colour · shown",
@@ -249,6 +250,7 @@ impl SettingsView {
         let body_h = (ui.available_height() - progress_h).max(40.0);
         ui.allocate_ui(vec2(ui.available_width(), body_h), |ui| match self.section {
             SettingsSection::About => about_ui(ui),
+            SettingsSection::Thanks => thanks_ui(ui),
             SettingsSection::Update => update_ui(ui, settings, ev),
             SettingsSection::Icons | SettingsSection::Stars | SettingsSection::Planets => self.icons_ui(ui, settings, ev),
             _ => self.fields_ui(ui, settings, ev),
@@ -629,6 +631,17 @@ impl SettingsView {
                         }
                     }
                     resp.response.on_hover_text("Across: the first colour at the panel's left edge, the second at its right one. Up: the first at its bottom, the second at its top");
+                }
+                _ if label == super::LIFE_SHOWS_ROW => {
+                    let shows = super::LIFE_SHOWS;
+                    let current = shows.iter().position(|l| *l == value).unwrap_or(0);
+                    let resp = ui.scope(|ui| widgets::tab_strip(ui, &shows, current));
+                    if let Some(i) = resp.inner {
+                        if i != current {
+                            keep(ev, self.commit_value(idx, col, shows[i].to_string(), settings));
+                        }
+                    }
+                    resp.response.on_hover_text("What a body with life signals shows at the lower right of its row in the system's list: its distance from the arrival star, or what its life can pay at Vista Genomics (first footfall included, where nobody has walked yet). The distance stays where the value is not known");
                 }
                 _ if label == super::INFO_PANEL_ROWS[3] => {
                     let v = settings.game_graphics.info_panel_x;
@@ -1458,6 +1471,22 @@ fn about_ui(ui: &mut Ui) {
                 ui.label(widgets::line_job(line, &theme::body(15.0)));
             }
             i += 1;
+        }
+        ui.add_space(8.0);
+    });
+}
+
+/// The Thanks page: the names of [`super::thanks`], one per row.
+fn thanks_ui(ui: &mut Ui) {
+    egui::ScrollArea::vertical().id_salt("settings-thanks").auto_shrink([false, false]).show(ui, |ui| {
+        ui.set_max_width(ui.available_width().min(900.0));
+        ui.add_space(4.0);
+        widgets::section(ui, "Thank you", Some(super::thanks::THANKED.len()));
+        for name in super::thanks::THANKED {
+            ui.horizontal(|ui| {
+                ui.add_space(14.0);
+                ui.label(RichText::new(*name).color(accent_hi()).font(theme::body_semi(15.0)));
+            });
         }
         ui.add_space(8.0);
     });

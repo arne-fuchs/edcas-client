@@ -222,6 +222,13 @@ impl SettingsView {
                             }
                         }
                     }
+                    Some(LIFE_SHOWS_ROW) => match LIFE_SHOWS.iter().position(|l| l.eq_ignore_ascii_case(value.trim())) {
+                        Some(i) => {
+                            settings.game_graphics.info_panel_parts.life_shows = [LifeShows::Distance, LifeShows::ValueRange][i];
+                            info!("Updated what the info panel shows of a body with life: {}", LIFE_SHOWS[i]);
+                        }
+                        None => self.feedback = Some("Expected: Distance or Value Range".to_string()),
+                    },
                     Some(label) if INFO_PANEL_ROWS.contains(&label) => {
                         let g = &mut settings.game_graphics;
                         let row = INFO_PANEL_ROWS.iter().position(|r| *r == label).unwrap_or(0);
@@ -460,6 +467,11 @@ impl SettingsView {
                     let g = &mut settings.game_graphics;
                     g.hud_hologram = !g.hud_hologram;
                     info!("Toggled ship hologram colour: {}", g.hud_hologram);
+                }
+                Some(super::SHIP_KIT_LABEL) => {
+                    let g = &mut settings.game_graphics;
+                    g.hud_ship_kit = !g.hud_ship_kit;
+                    info!("Toggled ship kit in the ship's hologram: {}", g.hud_ship_kit);
                 }
                 Some("Target Hologram Colour") => {
                     let g = &mut settings.game_graphics;

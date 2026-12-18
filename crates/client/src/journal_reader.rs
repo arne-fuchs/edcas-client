@@ -12,7 +12,7 @@
 
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
-use std::io::{BufRead, BufReader, Seek, SeekFrom};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -29,6 +29,7 @@ use tracing::{debug, error, info, warn};
 use serde_json;
 
 mod files;
+mod history;
 mod reader;
 mod scans;
 mod types;
@@ -36,6 +37,8 @@ mod types;
 mod tests;
 
 pub use files::*;
+pub use history::ScanIndex;
+use history::backfill_earlier_visits;
 pub use reader::*;
 pub use scans::*;
 pub use types::*;
@@ -75,6 +78,8 @@ pub struct JournalData {
     jump_pending: bool,
     /// The `StarClass` of the star the pending hyperspace jump goes to (its light at arrival).
     jump_star_class: String,
+    /// The system that jump goes to (0 without one).
+    jump_system: i64,
     /// Scheduled fleet-carrier jump arrival time, from CarrierJumpRequest; cleared on
     /// CarrierJumpCancelled or once the jump completes.
     pub carrier_jump_departure: Option<chrono::DateTime<chrono::Utc>>,
@@ -142,6 +147,10 @@ pub struct JournalData {
     /// scans of this one: earlier journals may hold the scans. The watcher answers it with
     /// [`backfill_current_system`], which clears it.
     pub needs_backfill: bool,
+    /// Set by an arrival in a system (`FSDJump`, `CarrierJump`, and [`backfill_current_system`]
+    /// for a `Location`): the commander may have scanned it on a visit long before. The watcher
+    /// answers it with [`backfill_earlier_visits`] once the scan index is built, which clears it.
+    pub needs_history: bool,
 }
 
 impl JournalData {
@@ -150,6 +159,7 @@ impl JournalData {
             witch_space: false,
             jump_pending: false,
             jump_star_class: String::new(),
+            jump_system: 0,
             current_system: None,
             bodies: Vec::new(),
             fss_signals: HashMap::new(),
@@ -193,6 +203,7 @@ impl JournalData {
             carrier_cargo_seeded: std::collections::HashSet::new(),
             local_market: None,
             needs_backfill: false,
+            needs_history: false,
         }
     }
 
@@ -310,6 +321,11 @@ impl JournalData {
         }
     }
 
+    /// The system the pending hyperspace jump goes to, from its countdown on.
+    pub fn jump_system(&self) -> Option<i64> {
+        (self.jump_pending && self.jump_system != 0).then_some(self.jump_system)
+    }
+
     pub fn process_line(&mut self, line: &str) {
         let trimmed = line.trim();
         if trimmed.is_empty() {
@@ -333,6 +349,7 @@ impl JournalData {
             Some("StartJump") => {
                 self.jump_pending = value["JumpType"].as_str() == Some("Hyperspace");
                 self.jump_star_class = value["StarClass"].as_str().unwrap_or("").to_string();
+                self.jump_system = value["SystemAddress"].as_i64().filter(|_| self.jump_pending).unwrap_or(0);
                 self.witch_space = false;
             }
             Some("Music") if self.jump_pending && value["MusicTrack"].as_str() == Some("NoTrack") => self.witch_space = true,
@@ -409,6 +426,7 @@ impl JournalData {
                 self.fss_non_body_count = None;
                 self.fss_all_bodies_found = false;
                 self.nav_beacon_bodies = None;
+                self.needs_history = true;
             }
             Some(JournalEvent::Location(e)) => {
                 debug!("Location: {}", e.star_system);
@@ -502,6 +520,7 @@ impl JournalData {
                 self.fss_non_body_count = None;
                 self.fss_all_bodies_found = false;
                 self.nav_beacon_bodies = None;
+                self.needs_history = true;
             }
             Some(JournalEvent::Scan(e)) => {
                 debug!("Scan: {}", e.body_name);
@@ -526,11 +545,13 @@ impl JournalData {
                 upsert_body(&mut self.bodies, BodyScan {
                     body_id: e.body_id,
                     body_name: format!("{} Barycentre", e.star_system),
-                    orbit: None,
+                    // its own orbit: the frame its children's orbits are counted in (black_hole.rs)
+                    orbit: Some(OrbitScan::of(0.0, e.semi_major_axis, e.eccentricity, e.orbital_inclination, e.ascending_node, e.periapsis, e.mean_anomaly, e.orbital_period, &e.timestamp)),
                     planet_class: String::new(),
                     landable: false,
                     scan_type: "AutoScan".into(),
                     distance_from_arrival_ls: e.distance_from_arrival_ls,
+                    distance_unknown: false,
                     radius: 0.0,
                     mass_em: 0.0,
                     surface_temperature: 0.0,
@@ -1269,17 +1290,14 @@ fn body_from_scan(e: &Scan, odyssey: bool) -> BodyScan {
     BodyScan {
         body_id: e.body_id,
         body_name: e.body_name.clone(),
-        orbit: e.stellar_mass.map(|stellar_mass| OrbitScan {
-            stellar_mass,
-            semi_major_axis: e.semi_major_axis.unwrap_or(0.0),
-            eccentricity: e.eccentricity.unwrap_or(0.0),
-            inclination: e.orbital_inclination.unwrap_or(0.0),
-            ascending_node: e.ascending_node.unwrap_or(0.0),
+        orbit: e.stellar_mass.map(|stellar_mass| {
+            OrbitScan::of(stellar_mass, e.semi_major_axis, e.eccentricity, e.orbital_inclination, e.ascending_node, e.periapsis, e.mean_anomaly, e.orbital_period, &e.timestamp)
         }),
         planet_class: e.planet_class.clone().unwrap_or_default(),
         landable: e.landable,
         scan_type: e.scan_type.clone().unwrap_or_default(),
         distance_from_arrival_ls: e.distance_from_arrival_ls.unwrap_or(0.0),
+        distance_unknown: false,
         radius: e.radius.unwrap_or(0.0),
         mass_em: e.mass_em.unwrap_or(0.0),
         surface_temperature: e.surface_temperature.unwrap_or(0.0),

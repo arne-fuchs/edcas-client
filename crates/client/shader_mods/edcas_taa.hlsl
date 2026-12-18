@@ -39,6 +39,16 @@ Texture2D<float4> Move : register(t117);
 // it holds this frame.
 Texture2D<float4> ShipWay : register(t119);
 Texture1D<float4> IniParams : register(t120);
+// 0.43.406: the scene just before and just after Elite's speed dust drew (edcas.ini [ShaderOverrideEdcasTaaDust]); null
+// in a frame without it.
+Texture2D<float4> DustPre : register(t121);
+Texture2D<float4> DustPost : register(t122);
+// 0.43.407: 1 on the own ship's hull outside the cockpit (edcas_taa_hull.hlsl); null in a frame without it.
+Texture2D<float4> Hull : register(t123);
+// 0.43.409: the far world's own way past the camera, from the planet's place (edcas_taa_planet.hlsl); 1 x 1.
+Texture2D<float4> Planet : register(t124);
+// 0.43.446: a black hole's picture's own way since the frame before, pixels (edcas_black_hole.hlsl o2; 0 elsewhere)
+Texture2D<float4> HoleWay : register(t125);
 
 // Trial 10: the filter works on the scene's HDR picture, before the HUD. A mean of raw HDR values lets one very
 // bright sample outweigh all others (an edge against a lamp would stay stepped), so the mean and the hold are
@@ -74,7 +84,7 @@ void lanczosWeights(float2 t, out float wx[6], out float wy[6])
 // The kept picture. 0.43.371: kept in an own R16G16B16A16_FLOAT target (edcas.ini [ResourceEdcasTaaKept]); in the
 // scene's R11G11B10 (6 bits of mantissa) an update of 5 % often did not change the stored value at all, and the
 // kept picture stalled (pixels over 4 of 255 off the truth at rest: 11 % before, 5 % in the own target). Its alpha
-// is now a real channel: the filter writes 1, an empty (first frame's) target reads 0 and keeps nothing.
+// is now a real channel: an empty (first frame's) target reads 0 and keeps nothing; else how many frames it is worth (countOf).
 float4 keptLoad(int2 i, int2 size)
 {
 	float4 k = History.Load(int3(clamp(i, 0, size - 1), 0));
@@ -148,6 +158,16 @@ static const float TURN1 = 0.4;
 // 0.43.365: the cockpit's lighting while it turns (see the end): a change over SHADE takes at most SHADE_SHARE kept.
 static const float SHADE = 0.02;
 static const float SHADE_SHARE = 0.3;
+// 0.43.426: the cap's threshold rises by SHADE_EDGE of this frame's 3 x 3 range, so an edge's stair steps keep the kept picture.
+static const float SHADE_EDGE = 0.5;
+
+// 0.43.429: how many frames a kept value is worth, in its alpha: 0.6 + 0.02 a frame, 1 at 20 (a full one); 0.25 marks the
+// speed dust, 0 nothing kept.
+static const float FULL = 20;
+float countOf(float a)
+{
+	return a < 0.5 ? 0 : clamp((a - 0.6) * 50, 1, FULL);
+}
 
 float4 shipWay(int i)
 {
@@ -197,6 +217,7 @@ void main(float4 at : SV_Position, out float4 o0 : SV_Target0, out float4 o1 : S
 	float4 sw = IniParams.Load(int2(690, 0));
 	float4 r0 = IniParams.Load(int2(692, 0)), r1 = IniParams.Load(int2(693, 0)), r2 = IniParams.Load(int2(694, 0));
 	float2 before = pos.xy;
+	float2 holeOff = 0;	// 0.43.446: a black hole's picture's own way at this pixel (HoleWay)
 	bool inside = true;
 	float2 uv = pos.xy / size;
 	// y690 6 (test): clip space's y taken as running down the screen.
@@ -208,6 +229,14 @@ void main(float4 at : SV_Position, out float4 o0 : SV_Target0, out float4 o1 : S
 	Depth.GetDimensions(dw, dh);
 	float z = dw > 0 ? Depth.Load(int3(uv * float2(dw, dh), 0)).r : 0;
 	float metres = z > 0 ? IniParams.Load(int2(699, 0)).x / z : 1e9;
+	// 0.43.407: the ship round the camera is what is nearer than w690 metres, and the own hull farther off (the user:
+	// "when turning the ship, the ship itself outside the cockpit smeares", capture 94983: the nose 30 to 150 m away,
+	// read back as the world, 5 pixels a frame off; its blocks taken as riding with the camera, 0.7 off). The hull counts
+	// only while the ship's way holds; without it the hull is left to the world's rules, as before.
+	uint uw, uh;
+	Hull.GetDimensions(uw, uh);
+	bool hull = sw.w > 0 && uw == w && uh == h && Hull.Load(p).r > 0.5 && shipWay(4).x > 0.5;
+	bool ours = metres < sw.w || hull;
 	if (sw.y > 1.5 && sw.y < 3.5) {
 		// y690 2: the distance as a picture, white at 100 m, for checking that the depth arrives.
 		o0 = float4(saturate(metres / 100).xxx * 4, 1);
@@ -219,7 +248,22 @@ void main(float4 at : SV_Position, out float4 o0 : SV_Target0, out float4 o1 : S
 		float4 c = float4(ndc.xy, z, 1);
 		float4 was = float4(dot(IniParams.Load(int2(695, 0)), c), dot(IniParams.Load(int2(696, 0)), c),
 		                    dot(IniParams.Load(int2(697, 0)), c), dot(IniParams.Load(int2(698, 0)), c));
+		// 0.43.409: beyond 100 km the world moved past the camera besides (supercruise: the user, "the planets smears
+		// when passing by"). Nearer the camera's rows hold it all, and the planet's way could be counted twice.
+		if (metres > 1e5 && z > 0) {
+			float4 pw = Planet.Load(int3(0, 0, 0));
+			if (pw.w > 0.5)
+				was.xyw += pw.xyz * z;
+		}
 		float2 uvWas = float2(was.x / was.w * 0.5 + 0.5, 0.5 - ys * was.y / was.w * 0.5);
+		// 0.43.446: a black hole's shadow and glow slide past the stars in supercruise (the hole 1.75 ls off, 4 px a frame
+		// off the turn's place: its rim in 8 px blocks, captures 18784 to 18786); the sky's shader says by how much.
+		uint qw, qh;
+		HoleWay.GetDimensions(qw, qh);
+		if (qw == w && qh == h && (z == 0 || metres > 1e5)) {	// the sky and the hole's shadow, never the ship
+			holeOff = HoleWay.Load(int3(pos.xy, 0)).xy;
+			uvWas += holeOff / size;
+		}
 		inside = was.w > 0 && all(uvWas >= 0) && all(uvWas <= 1);
 		before = uvWas * size;
 		looked = true;
@@ -233,7 +277,7 @@ void main(float4 at : SV_Position, out float4 o0 : SV_Target0, out float4 o1 : S
 	// 2026-12-07 (client 0.43.345): the marking pass found that this block fits the frame before unmoved better than
 	// moved by the camera's turn (y 65): the scene rides with the camera, as a rotating station's inside does seen
 	// from its pad (the owner at Legions Point: the whole picture shook). The kept picture is read unmoved there.
-	if (looked && !(metres < sw.w)) {
+	if (looked && !ours) {
 		if (moveFits(w, h)) {
 			float4 mb = moveAt(p.xy >> 3);
 			if (mb.y > 64.5) {
@@ -241,6 +285,7 @@ void main(float4 at : SV_Position, out float4 o0 : SV_Target0, out float4 o1 : S
 				// pixels a frame) that the marking pass found against the frame eight back: a station turning by
 				// itself while the camera's rows say it stands (captures 57586, 26808, 74172: half a pixel a frame).
 				before = pos.xy + (mb.x != 64 ? float2(mb.x, mb.w) : 0);
+				holeOff = 0;
 				inside = all(before >= 0) && all(before <= size);
 			}
 		}
@@ -257,8 +302,27 @@ void main(float4 at : SV_Position, out float4 o0 : SV_Target0, out float4 o1 : S
 	// (to 0.03 px against the cockpit's vertices, captures 45207 to 45209). At rest nothing changes (moving 0). Where the
 	// way does not hold (no record, on foot, another view: see edcas_taa_way.hlsl) 0.43.363's near zone below takes over.
 	bool ship = false;
-	if (looked && metres < sw.w && moving > 0 && shipWay(4).x > 0.5) {
-		float4 c = float4(ndc.xy, z, 1);
+	// 0.43.430: a pixel on the edge of the cockpit or the hull shows the ship under one shift and the sky behind it under the next.
+	// By its own depth alone it looked back along the sky's way whenever it showed the sky, lost what it had kept of the edge, and the
+	// window's frame stood in stair steps in a turn (the user: "only while turning"). So beside the ship it goes the ship's way.
+	float zShip = z;
+	if (looked && !ours && moving > 0 && shipWay(4).x > 0.5) {
+		int2 ze = int2(uv * float2(dw, dh));
+		for (int ye = -1; ye <= 1; ye++) {
+			for (int xe = -1; xe <= 1; xe++) {
+				float zn = Depth.Load(int3(clamp(ze + int2(xe, ye), 0, int2(dw, dh) - 1), 0)).r;
+				bool shipThere = zn > 0 && IniParams.Load(int2(699, 0)).x < sw.w * zn;
+				if (!shipThere && uw == w && uh == h && sw.w > 0)
+					shipThere = Hull.Load(int3(clamp(p.xy + int2(xe, ye), 0, int2(w, h) - 1), 0)).r > 0.5;
+				if (shipThere && zn > zShip) {
+					zShip = zn;
+					ours = true;
+				}
+			}
+		}
+	}
+	if (looked && ours && (moving > 0 || hull) && shipWay(4).x > 0.5) {
+		float4 c = float4(ndc.xy, zShip, 1);
 		float4 was = float4(dot(shipWay(0), c), dot(shipWay(1), c), dot(shipWay(2), c), dot(shipWay(3), c));
 		float2 uvWas = float2(was.x / was.w * 0.5 + 0.5, 0.5 - ys * was.y / was.w * 0.5);
 		inside = was.w > 0 && all(uvWas >= 0) && all(uvWas <= 1);
@@ -281,7 +345,7 @@ void main(float4 at : SV_Position, out float4 o0 : SV_Target0, out float4 o1 : S
 	float2 own = 0;
 	// trial 21: a block that does not fit the frame before, or one next to it: the hold is not widened there
 	bool rough = false;
-	if (inside && moveFits(w, h) && !(looked && metres < sw.w)) {
+	if (inside && moveFits(w, h) && !(looked && ours)) {
 		int2 bc = p.xy >> 3;
 		bool some = false;
 		bool weak = moveAt(bc).z > 0.25;
@@ -305,6 +369,20 @@ void main(float4 at : SV_Position, out float4 o0 : SV_Target0, out float4 o1 : S
 		return;
 	}
 	float4 kept = keptAt(before, int2(w, h));
+	// 0.43.446: Elite's star sprites over a black hole's glow move with the sky, not with the hole: where the kept
+	// colour at the turn's place alone fits this pixel's surroundings better, that one is taken (the near zone's rule
+	// below; without it each star stood twice, 3.6 px apart, captures 18784 to 18786).
+	if (any(holeOff != 0) && inside && kept.a > 0.5) {
+		float2 alt = before - holeOff;
+		float4 sky = keptAt(alt, int2(w, h));
+		float3 offA = kept.rgb - clamp(kept.rgb, lo, hi), offB = sky.rgb - clamp(sky.rgb, lo, hi);
+		float errA = dot(abs(offA), 1) + 0.25 * dot(abs(kept.rgb - now), 1);
+		float errB = (sky.a > 0.5 && all(alt >= 0) && all(alt <= size) ? dot(abs(offB), 1) + 0.25 * dot(abs(sky.rgb - now), 1) : 1e9);
+		if (errA > 0.05 && errB < 0.5 * errA) {	// a clear misfit only (a star's sprite): at an even choice the dark pixels on the hole's rim flipped
+			kept = sky;
+			before = alt;
+		}
+	}
 	// The ship round the camera (nearer than w690 metres) is in one of two states, and nothing here says
 	// which: the pilot's head turns in a ship that holds still to the world (the cockpit crosses the screen as
 	// the world does), or the ship turns and the head holds still in it (the cockpit stays in its pixels). So
@@ -315,7 +393,7 @@ void main(float4 at : SV_Position, out float4 o0 : SV_Target0, out float4 o1 : S
 	// by its turn (y 64), from the kept picture; the per-pixel guess below only where it could not (no kept picture
 	// yet, or no camera move: y 64 with nothing to choose).
 	int near36 = 0;
-	if (looked && metres < sw.w && !ship) {
+	if (looked && ours && !ship) {
 		if (moveFits(w, h) && any(abs(before - pos.xy) > 0.5)) {
 			near36 = moveAt(p.xy >> 3).y > 65.5 ? 2 : 1;
 		}
@@ -324,7 +402,7 @@ void main(float4 at : SV_Position, out float4 o0 : SV_Target0, out float4 o1 : S
 		kept = keptAt(pos.xy, int2(w, h));
 		before = pos.xy;
 		inside = true;
-	} else if (near36 == 0 && looked && metres < sw.w && !ship) {
+	} else if (near36 == 0 && looked && ours && !ship) {
 		float4 stay = keptAt(pos.xy, int2(w, h));
 		float3 offA = kept.rgb - clamp(kept.rgb, lo, hi), offB = stay.rgb - clamp(stay.rgb, lo, hi);
 		float errA = (inside && kept.a > 0.5 ? dot(abs(offA), 1) + 0.25 * dot(abs(kept.rgb - now), 1) : 1e9);
@@ -448,6 +526,30 @@ void main(float4 at : SV_Position, out float4 o0 : SV_Target0, out float4 o1 : S
 		if (block > 0.5)
 			inside = false;
 	}
+	// 0.43.406: supercruise's speed dust, the white streaks passing the cockpit (the owner: "the lines are not straight
+	// through but dotted", captures 142636 to 142638). Each frame draws a streak as a short solid stroke that jumps on along
+	// its own path, with no depth and no way of its own: the kept range over eight frames (made for still hairlines) held
+	// the whole path, old strokes stayed as dots, and the stroke of this frame came out faint. A pixel the dust's draw
+	// brightened (or one of its 3 x 3, which the Lanczos read reaches) is shown as drawn and written with alpha 0.25; the
+	// next frame reads that and starts the pixel anew, so nothing of a stroke is kept.
+	bool dust = false;
+	uint sw1, sh1, sw2, sh2;
+	DustPre.GetDimensions(sw1, sh1);
+	DustPost.GetDimensions(sw2, sh2);
+	if (sw1 == w && sh1 == h && sw2 == w && sh2 == h) {
+		float added = 0;
+		for (int ys = -1; ys <= 1; ys++) {
+			for (int xs = -1; xs <= 1; xs++) {
+				int3 q8 = int3(clamp(p.xy + int2(xs, ys), 0, int2(w, h) - 1), 0);
+				float3 more = press(DustPost.Load(q8).rgb) - press(DustPre.Load(q8).rgb);
+				added = max(added, max(more.r, max(more.g, more.b)));
+			}
+		}
+		dust = added > 0.004;
+	}
+	float wasA = History.Load(int3(clamp(int2(before), 0, int2(w, h) - 1), 0)).a;
+	if (dust || (wasA > 0.1 && wasA < 0.5))
+		inside = false;
 	// Trial 38 (motion round 3, 2026-12-07): the weak marks (the block against the frame 8 back, unmoved) are
 	// everywhere while the camera turns (99.9 % of the hangar's pixels near one in a pan of 1 px a frame), so the
 	// widening by the frame before was off in every camera move and the hold to this frame's 3 x 3 alone cut thin
@@ -523,11 +625,26 @@ void main(float4 at : SV_Position, out float4 o0 : SV_Target0, out float4 o1 : S
 	// frames (twin, capture 45208 from a clean start: the cockpit's changed highlights keep 26 % of their old value a frame,
 	// the world's 94 %; the edges' roughness 0.130 against 0.126 without it, 0.150 for 0.43.363 and 0.163 for the frame
 	// as drawn).
+	// 0.43.426 (the owner: the beam along the window's lower edge, a near-horizontal edge, had hard 1-pixel stair steps
+	// while the ship turned; captures 152420 to 152422: camera turn 4.7 px a frame, ship way held): a stair step is a
+	// kept value that differs from this frame's sample, so the cap above took 0.7 of the kept picture away at every edge
+	// pixel and the steps stayed at 0.19 px against 0.29 drawn and 0.06 at rest (tools taabeam.py). A kept value inside
+	// this frame's 3 x 3 differs from the new sample by at most that range, so the threshold rises by SHADE_EDGE of it:
+	// edges keep the kept picture, flat lit patches (range 0) behave as before. Steps 0.09 px, lighting follows as fast.
 	if (ship) {
 		share *= 1 - moving * (fits ? 0 : 1);
 		float3 change = abs(kept.rgb - now);
-		if (max(change.r, max(change.g, change.b)) > SHADE)
+		float3 spread = hi - lo;
+		if (max(change.r, max(change.g, change.b)) > SHADE + SHADE_EDGE * max(spread.r, max(spread.g, spread.b)))
 			share = min(share, lerp(share, SHADE_SHARE, moving));
 	}
-	o0 = float4(unpress(lerp(now, clamp(kept.rgb, lo, hi), share)), 1);
+	// 0.43.429: a kept value takes no more of the mix than the frames in it are worth. Until now a pixel that started anew (just
+	// uncovered, a changed block) kept 0.95 of its one frame as drawn at once: its edge's stair steps stood for some 40 frames.
+	// With n frames in it the new one takes 1 / (n + 1), so after one run of the shift (8 frames) the edge is as smooth as it
+	// gets, and at 20 the old 0.05 holds. The worth of a mix follows from its two parts (how the spread of a mean adds up): a value
+	// whose share a rule above cut counts for less afterwards and settles again as fast.
+	float n = countOf(wasA);
+	share = min(share, n / (n + 1));
+	float worth = share > 0 ? min(1 / ((1 - share) * (1 - share) + share * share / n), FULL) : 1;
+	o0 = float4(unpress(lerp(now, clamp(kept.rgb, lo, hi), share)), dust ? 0.25 : 0.6 + 0.02 * worth);
 }

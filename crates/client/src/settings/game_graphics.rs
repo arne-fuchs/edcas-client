@@ -159,6 +159,10 @@ pub struct GameGraphicsSettings {
     /// That colour: a name, `#rrggbb` or `r,g,b`.
     #[serde(default = "default_hud_hologram_colour")]
     pub hud_hologram_colour: String,
+    /// The ship's kit (bumper, spoiler, wings, tail) in the ship's hologram, where Elite shows the bare
+    /// hull. On by default (the owner, 2026-12-17). EDCAS's 3DMigoto draws it ([`crate::shader_mods::draws_ship_kit`]).
+    #[serde(default = "default_true")]
+    pub hud_ship_kit: bool,
     /// The target's hologram, left of the radar, in a colour of its own, as the ship's.
     #[serde(default)]
     pub hud_target_hologram: bool,
@@ -232,6 +236,17 @@ pub enum FadeWay {
     Up,
 }
 
+/// What the system's list shows at the lower right of a body with life signals.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum LifeShows {
+    /// Its distance from the arrival star.
+    #[default]
+    Distance,
+    /// What its life can pay at Vista Genomics, low to high (the distance where that is unknown).
+    ValueRange,
+}
+
 /// The parts of the in-game info panel ([`crate::info_panel`]), each on unless the player
 /// switches it off.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -241,6 +256,8 @@ pub struct PanelParts {
     pub mapping: bool,
     /// The system's bodies with biological signals.
     pub life_signals: bool,
+    /// What a body with life signals shows at the lower right of its row.
+    pub life_shows: LifeShows,
     /// Close to a planet: its gravity, temperature, atmosphere and volcanism.
     pub planet: bool,
     /// Close to a planet: what grows there.
@@ -249,11 +266,13 @@ pub struct PanelParts {
     pub fuel_star: bool,
     /// Between a plant's samples: the distance and the compass.
     pub sample: bool,
+    /// The system's main star was not discovered before: a line that says so.
+    pub undiscovered: bool,
 }
 
 impl Default for PanelParts {
     fn default() -> Self {
-        PanelParts { mapping: true, life_signals: true, planet: true, planet_life: true, fuel_star: true, sample: true }
+        PanelParts { mapping: true, life_signals: true, life_shows: LifeShows::Distance, planet: true, planet_life: true, fuel_star: true, sample: true, undiscovered: true }
     }
 }
 
@@ -757,6 +776,7 @@ impl Default for GameGraphicsSettings {
             hud_gauges: HudGauges::default(),
             hud_hologram: false,
             hud_hologram_colour: default_hud_hologram_colour(),
+            hud_ship_kit: true,
             hud_target_hologram: false,
             hud_target_hologram_colour: default_hud_hologram_colour(),
             planet_lamp_glow: default_lamp_glow(),
@@ -775,6 +795,22 @@ pub struct OverrideChoice {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_the_info_panel_shows_of_life_is_saved_and_an_old_file_shows_the_distance() {
+        let mut g = GameGraphicsSettings::default();
+        assert_eq!(g.info_panel_parts.life_shows, LifeShows::Distance);
+        g.info_panel_parts.life_shows = LifeShows::ValueRange;
+        let json = serde_json::to_value(&g).unwrap();
+        assert_eq!(json["info_panel_parts"]["life_shows"], "value_range");
+        assert_eq!(serde_json::from_value::<GameGraphicsSettings>(json).unwrap().info_panel_parts.life_shows, LifeShows::ValueRange);
+        // A file from before the choice: the parts without it, and no parts at all.
+        let mut old = serde_json::to_value(GameGraphicsSettings::default()).unwrap();
+        old["info_panel_parts"].as_object_mut().unwrap().remove("life_shows");
+        assert_eq!(serde_json::from_value::<GameGraphicsSettings>(old.clone()).unwrap().info_panel_parts.life_shows, LifeShows::Distance);
+        old.as_object_mut().unwrap().remove("info_panel_parts");
+        assert_eq!(serde_json::from_value::<GameGraphicsSettings>(old).unwrap().info_panel_parts.life_shows, LifeShows::Distance);
+    }
 
     #[test]
     fn a_settings_file_from_before_the_landing_dust_went_still_loads() {

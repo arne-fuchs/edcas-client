@@ -477,9 +477,15 @@ fn star_lens_goes_into_the_form_for_three_lenses_with_its_registers() {
     // 2026-12-07): its registers differ, and the lens must set those, not the one-lens form's.
     let text = star_lens(STAR_VS3_SAMPLE).unwrap();
     let k: u32 = STAR_LENS.lines().next().unwrap().split("temps ").nth(1).unwrap().split(';').next().unwrap().trim().parse().unwrap();
-    assert!(text.contains(&format!("dcl_temps {}", 8 + k + 2)), "{text}");
+    assert!(text.contains(&format!("dcl_temps {}", 8 + k + 4)), "{text}");
+    // The hole may be in any of the three slots (the owner's in the third, ed_frame34983): the strongest is taken,
+    // and the block reads no slot's rows itself.
+    let (p, s) = (format!("r{}", 8 + k + 2), format!("r{}", 8 + k + 3));
+    assert!(text.contains(&format!("lt r8.x, {s}.x, cb1[79].x\nmovc {p}.xyzw, r8.xxxx, cb1[76].xyzw, {p}.xyzw\nmovc {s}.xyzw, r8.xxxx, cb1[79].xyzw, {s}.xyzw")), "{text}");
     let mark = text.find(STAR_LENS_MARK).unwrap();
     let anchor = text.find(STAR_FORMS[1].anchor).unwrap();
+    let picked = text.find("cb1[79].xyzw").unwrap();
+    assert!(!text[picked + 12..anchor].contains("cb1[74]") && !text[picked + 12..anchor].contains("cb1[77]"), "{text}");
     assert!(mark < anchor);
     let block: Vec<&str> = text[mark..anchor].lines().collect();
     let tail = &block[block.len() - 11..];
@@ -747,6 +753,10 @@ fn ed_ups_chain_is_read_from_its_own_settings_folder() {
     fs::create_dir_all(edup.join("A1B2")).unwrap();
     fs::write(edup.join("A1B2/edup.ini"), "[advanced]\r\nreal_dll = d3d11_edhm.dll\r\n").unwrap();
     assert_eq!(migoto_dll(&dir), None);
+    // the messages name the file ED-UP 0.23 reads, in its own folder, not the old edvr.ini
+    let told = damage(&dir).join("; ");
+    assert!(told.contains("edup.ini (in ") && told.contains("A1B2") && !told.contains("edvr.ini"), "{told}");
+    assert!(edup_refusal(&dir).contains("real_dll = d3d11_edcas.dll under [advanced] in edup.ini (in "));
     fs::create_dir_all(edup.join("C3D4")).unwrap();
     fs::write(edup.join("C3D4/edup.ini"), "[fix]\r\ntemporal_aa = fsr\r\n[advanced]\r\nreal_dll = d3d11_other.dll\r\n").unwrap();
     assert_eq!(migoto_dll(&dir).as_deref(), Some("d3d11_other.dll"));
@@ -1763,6 +1773,29 @@ fn a_dll_without_the_fast_turns_fix_is_offered_an_update_but_still_runs_the_anti
     fs::write(dir.join("d3d11.dll"), old).unwrap();
     assert!(runtime_outdated(&dir), "Update offered");
     assert_eq!(taa_gate(&dir), TaaGate::Ready, "the filter still runs");
+}
+
+#[test]
+fn the_ship_kit_asks_for_the_dll_that_draws_it_and_nobody_else_is_offered_one() {
+    let dir = game("ship-kit");
+    assert_eq!(ship_kit_problem(&dir), Some(SHIP_KIT_WAITS), "nothing installed");
+    fs::write(dir.join("d3d11.dll"), STOCK_DLL).unwrap();
+    install(&dir, &bundle(&taa_dll()), "1.0.0", Wanted::ALL, |_| {}).unwrap();
+    assert!(lacks_ship_kit(&dir) && ship_kit_problem(&dir).unwrap().contains("Update"), "0.43.435's dll");
+    assert!(!runtime_outdated(&dir), "without the switch no download is offered for it");
+    let mut new = taa_dll();
+    new.extend(SHIP_KIT_DLL_MARK);
+    fs::write(dir.join("d3d11.dll"), new).unwrap();
+    assert!(!lacks_ship_kit(&dir));
+    assert_eq!(ship_kit_problem(&dir), None);
+    fs::write(dir.join("d3d11.dll"), STOCK_DLL).unwrap();
+    assert!(!lacks_ship_kit(&dir), "another 3DMigoto is not ours to update");
+    assert!(ship_kit_problem(&dir).unwrap().contains("Repair"));
+    // The text in the dll's source and the row both read. Read at run time, as below.
+    let Some(dir) = scripts_dir() else { return };
+    let patch = fs::read_to_string(dir.join("3dmigoto/params-file.patch")).unwrap();
+    assert!(patch.contains(std::str::from_utf8(SHIP_KIT_DLL_MARK).unwrap()));
+    assert!(patch.contains("G->iniParams[540].x > 0.5f"));
 }
 
 /// EDCAS's dll of this version: the params file, the kept bytecode, EDHM's operators, the camera's shift.

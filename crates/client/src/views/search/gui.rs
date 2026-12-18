@@ -5,8 +5,11 @@
 use eframe::egui::{self, pos2, vec2, Align, Color32, Id, Layout, Rect, RichText, Sense, Ui};
 use egui_extras::{Column, TableBuilder};
 
+use super::brokers::{self, Check};
+use super::services::{self, ServiceFilters, ARRIVAL_CHOICES};
 use super::{known_bodies_line, known_line, star_search_label, BodyChoice, SearchTab, SearchView, StarChoice, Tri, ALL_PER_KIND, TAB_ROWS};
 use edcas_common::api::{star_size, STAR_SIZES};
+use edcas_common::station_service::Placement;
 use edcas_common::format::star_radius;
 use crate::api_client::ApiClient;
 use crate::gui::theme::{self, accent, accent_hi, BG, GREY, TEXT, TEXT_DIM};
@@ -26,6 +29,7 @@ enum Pick {
     Faction(String),
     Commodity(String),
     Module(String),
+    Ship(String),
     /// Row `i` of a one-kind tab's list.
     Row(usize),
     Submit,
@@ -51,6 +55,20 @@ enum Pick {
     BodyOpen(usize),
     /// Bodies: copy result `i`'s system name.
     BodyCopy(usize),
+    /// Brokers: show this item's price and nearest brokers.
+    BrokerItem(String),
+    /// Services: search the stations with this service.
+    Service(&'static str),
+    /// Services: search again with these filters.
+    ServiceFilters(ServiceFilters),
+    /// Brokers / Services: only stations with this pad ('S' for any).
+    StationPad(char),
+    /// Brokers / Services: highlight station `i`.
+    StationSelect(usize),
+    /// Brokers / Services: open station `i` in Stations.
+    StationOpen(usize),
+    /// Brokers / Services: copy station `i`'s system name.
+    StationCopy(usize),
 }
 
 impl SearchView {
@@ -77,8 +95,11 @@ impl SearchView {
             SearchTab::Factions => event = factions.ui(ui, api),
             SearchTab::Commodities => self.commodities_ui(ui, journal, &mut picks),
             SearchTab::Modules => self.modules_ui(ui, journal, &mut picks),
+            SearchTab::Ships => self.ships_ui(ui, journal, &mut picks),
             SearchTab::Stars => self.stars_ui(ui, &mut picks),
             SearchTab::Bodies => self.bodies_ui(ui, &mut picks),
+            SearchTab::Brokers => self.brokers_ui(ui, journal, &mut picks),
+            SearchTab::Services => self.services_ui(ui, journal, &mut picks),
         }
         if matches!(event, ViewEvent::FocusSearch) {
             self.focus_field = true;
@@ -106,6 +127,10 @@ impl SearchView {
                 }
                 Pick::Module(name) => {
                     self.open_module(&name, api, journal, stations, factions);
+                    ViewEvent::Consumed
+                }
+                Pick::Ship(code) => {
+                    self.pick_ship(&code, api, journal);
                     ViewEvent::Consumed
                 }
                 Pick::Row(i) => self.open_row(i, api, journal, stations, factions),
@@ -155,6 +180,32 @@ impl SearchView {
                 Pick::BodyCopy(i) => {
                     self.selected = i;
                     self.copy_body_system();
+                    ViewEvent::Consumed
+                }
+                Pick::BrokerItem(key) => {
+                    self.pick_broker_item(&key, api, journal);
+                    ViewEvent::Consumed
+                }
+                Pick::Service(key) => {
+                    self.pick_service(key, api, journal);
+                    ViewEvent::Consumed
+                }
+                Pick::ServiceFilters(f) => {
+                    self.set_service_filters(f, api, journal);
+                    ViewEvent::Consumed
+                }
+                Pick::StationPad(pad) => {
+                    self.set_station_pad(pad, api, journal);
+                    ViewEvent::Consumed
+                }
+                Pick::StationSelect(i) => {
+                    self.selected = i;
+                    ViewEvent::Consumed
+                }
+                Pick::StationOpen(i) => self.open_station_row(i, api, journal, stations, factions),
+                Pick::StationCopy(i) => {
+                    self.selected = i;
+                    self.copy_station_system();
                     ViewEvent::Consumed
                 }
             };
@@ -207,6 +258,8 @@ impl SearchView {
             }
             if resp.changed() && !reference {
                 self.edited_now();
+                self.broker_pick = 0;
+                self.service_pick = 0;
                 // Typing a new name drops the picked commodity / module's list.
                 if self.commodity.as_deref() != Some(self.query.as_str()) {
                     self.commodity = None;
@@ -243,6 +296,10 @@ impl SearchView {
             "Pick a kind of star · Enter searches from the system in the field · / to edit it · [ ] to change kind".to_string()
         } else if self.tab == SearchTab::Bodies {
             "Pick a kind of planet · Enter searches from the system in the field · / to edit it · [ ] to change kind".to_string()
+        } else if self.tab == SearchTab::Brokers {
+            "Pick an item · the field filters the list · Enter picks the first · [ ] to change kind".to_string()
+        } else if self.tab == SearchTab::Services {
+            "Pick a service · the field filters the list · Enter picks the first · [ ] to change kind".to_string()
         } else if self.tab.live() {
             "Results appear as you type · / to search · [ ] to change kind".to_string()
         } else {
@@ -473,6 +530,64 @@ impl SearchView {
 }
 
 impl SearchView {
+    // ----------------------------------------------------------------- Ships
+
+    fn ships_ui(&mut self, ui: &mut Ui, journal: &JournalData, picks: &mut Vec<Pick>) {
+        let full = ui.available_rect_before_wrap();
+        let [left, right] = split(full);
+        let matches: Vec<(String, i64)> = self.ship_matches(TAB_ROWS).iter().map(|s| (s.name.clone(), s.market_count)).collect();
+        let picking = self.ship_rows.is_empty();
+        let caption = if self.ships.is_empty() { "loading the list…".to_string() } else { format!("{} known", group(self.ships.len() as i64)) };
+        widgets::hud_panel_at(ui, left, "Ships", &caption, |ui| {
+            if matches.is_empty() {
+                widgets::empty_state(ui, "Type part of a ship's name, e.g. python, panther or type-9.");
+                return;
+            }
+            egui::ScrollArea::vertical().id_salt("search-ships-list").auto_shrink([false, false]).show(ui, |ui| {
+                for (i, (code, count)) in matches.iter().enumerate() {
+                    let on = self.ship.as_deref() == Some(code.as_str()) || (picking && i == self.selected);
+                    if list_row(ui, on, &edcas_common::names::ship(code), &format!("{} shipyards", group(*count))) {
+                        picks.push(Pick::Ship(code.clone()));
+                    }
+                }
+            });
+        });
+        let from = journal.current_system.as_ref().map(|s| s.name.clone()).unwrap_or_default();
+        let title = match &self.ship {
+            Some(c) => format!("Nearest shipyards selling {}", edcas_common::names::ship(c)),
+            None => "Nearest shipyards".to_string(),
+        };
+        let caption = if from.is_empty() { String::new() } else { format!("from {from}") };
+        let now = chrono::Utc::now();
+        widgets::hud_panel_at(ui, right, &title, &caption, |ui| {
+            if self.ship_rows.is_empty() {
+                widgets::empty_state(ui, "Pick a ship to see the shipyards nearest you that sell it.");
+                return;
+            }
+            egui::ScrollArea::vertical().id_salt("search-ships-rows").auto_shrink([false, false]).show(ui, |ui| {
+                for (i, r) in self.ship_rows.iter().enumerate() {
+                    let sub = ship_row_line(r, now);
+                    if list_row(ui, !picking && i == self.selected, &r.station_name, &sub) {
+                        picks.push(Pick::Station(r.market_id, r.station_name.clone()));
+                    }
+                }
+            });
+        });
+    }
+}
+
+/// One shipyard's second line: system, distance, pad and how old the list is.
+pub(super) fn ship_row_line(r: &edcas_common::api::ShipNearRow, now: chrono::DateTime<chrono::Utc>) -> String {
+    format!(
+        "{} · {:.1} ly · pad {} · seen {}",
+        r.system_name,
+        r.distance_ly,
+        pad(r.has_large_pad, r.has_medium_pad),
+        crate::views::carrier::ago(now, r.updated_at)
+    )
+}
+
+impl SearchView {
     // ----------------------------------------------------------------- Stars
 
     fn stars_ui(&mut self, ui: &mut Ui, picks: &mut Vec<Pick>) {
@@ -691,6 +806,415 @@ impl SearchView {
             });
         });
     }
+}
+
+impl SearchView {
+    // --------------------------------------------------------------- Brokers
+
+    fn brokers_ui(&mut self, ui: &mut Ui, journal: &JournalData, picks: &mut Vec<Pick>) {
+        let full = ui.available_rect_before_wrap();
+        let [left, right] = split_narrow(full);
+        let items = self.broker_items();
+        let picking = self.broker_rows.is_empty();
+        let caption = format!("{} known", items.len());
+        widgets::hud_panel_at(ui, left, "Items", &caption, |ui| {
+            if items.is_empty() {
+                widgets::empty_state(ui, "No item a commander bought from a broker matches. Try sco, guardian or shock.");
+                return;
+            }
+            egui::ScrollArea::vertical().id_salt("search-brokers-items").auto_shrink([false, false]).show(ui, |ui| {
+                for (i, item) in items.iter().enumerate() {
+                    let on = self.broker_item.as_deref() == Some(item.key.as_str()) || (picking && self.broker_item.is_none() && i == self.broker_pick);
+                    let sub = format!("{} broker · bought {}×", brokers::types_text(item), item.prices.iter().map(|p| p.purchases).sum::<u32>());
+                    if list_row(ui, on, &item.name(), &sub) {
+                        picks.push(Pick::BrokerItem(item.key.clone()));
+                    }
+                }
+            });
+        });
+
+        let price_h = (right.height() * 0.46).clamp(230.0, 330.0);
+        let top = Rect::from_min_size(right.min, vec2(right.width(), price_h));
+        let bottom = Rect::from_min_max(pos2(right.left(), right.top() + price_h + 10.0), right.max);
+        self.broker_price_ui(ui, top, journal);
+        self.broker_stations_ui(ui, bottom, journal, picks);
+    }
+
+    /// The picked item's newest price against what the commander has.
+    fn broker_price_ui(&mut self, ui: &mut Ui, rect: Rect, journal: &JournalData) {
+        let Some(item) = self.broker_item() else {
+            widgets::hud_panel_at(ui, rect, "Price", "", |ui| {
+                widgets::empty_state(ui, "Pick an item to see what it costs, what you are missing, and the brokers nearest you that sell it.");
+            });
+            return;
+        };
+        let price = item.price();
+        let materials: Vec<&crate::journal_reader::InventoryItem> =
+            journal.materials_raw.iter().chain(&journal.materials_manufactured).chain(&journal.materials_encoded).collect();
+        let checks = brokers::check_price(price, &materials, &journal.cargo);
+        let missing = checks.iter().filter(|c| !c.enough()).count();
+        let caption = format!("{} broker · paid {}× · last {}", brokers::types_text(item), price.purchases, price.last_seen);
+        widgets::hud_panel_at(ui, rect, &item.name(), &caption, |ui| {
+            let (text, col) = if missing == 0 {
+                ("You have everything it costs".to_string(), theme::GREEN)
+            } else {
+                (format!("Missing {missing} of {} ingredients", checks.len()), theme::RED)
+            };
+            ui.label(RichText::new(text).font(theme::body_semi(15.5)).color(col));
+            ui.add_space(4.0);
+            egui::ScrollArea::vertical().id_salt("search-brokers-price").auto_shrink([false, false]).show(ui, |ui| {
+                egui::Grid::new("search-brokers-checks").num_columns(3).spacing(vec2(18.0, 4.0)).show(ui, |ui| {
+                    for c in &checks {
+                        check_row(ui, c);
+                        ui.end_row();
+                    }
+                });
+                ui.add_space(6.0);
+                let mut notes = Vec::new();
+                if let Some(pre) = item.pre_engineered.first() {
+                    notes.push(format!(
+                        "Pre-engineered: {}, as commanders' ships carry it ({} fitted seen). The shop's module of the same name is plain.",
+                        pre.label(),
+                        group(pre.loadouts as i64)
+                    ));
+                }
+                if item.is_bundle() {
+                    notes.push(format!("One purchase unlocks all {} modules.", price.unlocks.len()));
+                }
+                if item.prices.len() > 1 {
+                    notes.push(format!(
+                        "Commanders also paid {} other price{} for it (older, or at another broker type).",
+                        item.prices.len() - 1,
+                        if item.prices.len() > 2 { "s" } else { "" }
+                    ));
+                }
+                notes.push("Prices are what commanders paid, as their journals reported.".into());
+                for n in notes {
+                    ui.label(RichText::new(n).font(theme::body(13.5)).color(TEXT_DIM));
+                }
+            });
+        });
+    }
+
+    /// The pad filter and the nearest broker stations.
+    fn broker_stations_ui(&mut self, ui: &mut Ui, rect: Rect, journal: &JournalData, picks: &mut Vec<Pick>) {
+        let types = self.broker_item().map(brokers::types_text);
+        let title = match &types {
+            Some(t) => format!("Nearest {t} brokers"),
+            None => "Nearest brokers".to_string(),
+        };
+        let from = if self.broker_from.is_empty() {
+            journal.current_system.as_ref().map(|s| s.name.clone()).unwrap_or_default()
+        } else {
+            self.broker_from.clone()
+        };
+        let caption = if from.is_empty() { String::new() } else { format!("from {from}") };
+        widgets::hud_panel_at(ui, rect, &title, &caption, |ui| {
+            ui.horizontal(|ui| self.pad_filter(ui, journal, picks));
+            ui.add_space(4.0);
+            if self.broker_item.is_none() {
+                widgets::empty_state(ui, "Pick an item to see the brokers nearest you that sell it.");
+                return;
+            }
+            if self.broker_rows.is_empty() {
+                if !self.loading && !self.status.is_empty() {
+                    widgets::empty_state(ui, &self.status.clone());
+                }
+                return;
+            }
+            self.brokers_table(ui, picks);
+        });
+    }
+
+    fn brokers_table(&mut self, ui: &mut Ui, picks: &mut Vec<Pick>) {
+        let lines: Vec<StationLine> = self
+            .broker_rows
+            .iter()
+            .map(|r| StationLine {
+                distance_ly: r.distance_ly,
+                station_name: &r.station_name,
+                system_name: &r.system_name,
+                station_type: r.station_type.as_deref(),
+                dist_from_star_ls: r.dist_from_star_ls,
+                large: r.has_large_pad,
+                medium: r.has_medium_pad,
+                kind: Some((brokers::known_text(r), known_color(r.known))),
+                last_seen: r.last_seen,
+            })
+            .collect();
+        station_table(ui, "search-brokers-results", &lines, self.selected, Some("Broker"), picks);
+    }
+
+    /// "Landing pad: Any · Medium+ · Large", shared by Brokers and Services.
+    fn pad_filter(&self, ui: &mut Ui, journal: &JournalData, picks: &mut Vec<Pick>) {
+        let pad = self.station_pad.unwrap_or(journal.pilot.ship_pad_size);
+        ui.label(RichText::new("Landing pad").font(theme::body(14.0)).color(TEXT_DIM));
+        for (p, label, tip) in [('S', "Any", "Every station"), ('M', "Medium+", "Stations with a medium or large pad"), ('L', "Large", "Stations with a large pad")] {
+            let tip = if p == journal.pilot.ship_pad_size { format!("{tip} (your ship's size)") } else { tip.to_string() };
+            if widgets::tab_button(ui, label, pad == p, 24.0).on_hover_text(tip).clicked() && pad != p {
+                picks.push(Pick::StationPad(p));
+            }
+        }
+    }
+}
+
+impl SearchView {
+    // -------------------------------------------------------------- Services
+
+    fn services_ui(&mut self, ui: &mut Ui, journal: &JournalData, picks: &mut Vec<Pick>) {
+        let full = ui.available_rect_before_wrap();
+        let [left, right] = split_narrow(full);
+        let items = self.service_items();
+        let picking = self.service_rows.is_empty();
+        widgets::hud_panel_at(ui, left, "Services", &format!("{} searchable", items.len()), |ui| {
+            if items.is_empty() {
+                widgets::empty_state(ui, "No service matches. Try trader, factors or shipyard.");
+                return;
+            }
+            egui::ScrollArea::vertical().id_salt("search-services-list").auto_shrink([false, false]).show(ui, |ui| {
+                for (i, s) in items.iter().enumerate() {
+                    let on = self.service == Some(s.key) || (picking && self.service.is_none() && i == self.service_pick);
+                    let note = if s.kinds.is_some() { "by kind" } else { "" };
+                    if kind_row(ui, on, s.name, note) {
+                        picks.push(Pick::Service(s.key));
+                    }
+                }
+            });
+        });
+
+        let service = self.service();
+        let title = match service {
+            Some(s) => format!("Nearest stations: {}", services::search_what(s, self.service_filters.kind.as_deref())),
+            None => "Nearest stations".to_string(),
+        };
+        let from = if self.service_from.is_empty() {
+            journal.current_system.as_ref().map(|s| s.name.clone()).unwrap_or_default()
+        } else {
+            self.service_from.clone()
+        };
+        let caption = if from.is_empty() { String::new() } else { format!("from {from}") };
+        widgets::hud_panel_at(ui, right, &title, &caption, |ui| {
+            self.service_options(ui, journal, picks);
+            ui.add_space(6.0);
+            let Some(service) = service else {
+                widgets::empty_state(ui, "Pick a service on the left to see the stations nearest you that have it.");
+                return;
+            };
+            if self.loading {
+                ui.add_space(24.0);
+                ui.vertical_centered(|ui| {
+                    ui.add(egui::Spinner::new().size(22.0).color(accent()));
+                    widgets::hint(ui, "Searching…");
+                });
+                return;
+            }
+            if self.service_rows.is_empty() {
+                if !self.status.is_empty() {
+                    widgets::empty_state(ui, &self.status.clone());
+                }
+                return;
+            }
+            let lines: Vec<StationLine> = self
+                .service_rows
+                .iter()
+                .map(|r| StationLine {
+                    distance_ly: r.distance_ly,
+                    station_name: &r.station_name,
+                    system_name: &r.system_name,
+                    station_type: r.station_type.as_deref(),
+                    dist_from_star_ls: r.dist_from_star_ls,
+                    large: r.has_large_pad,
+                    medium: r.has_medium_pad,
+                    kind: service.kinds.map(|_| {
+                        let known = r.known.unwrap_or(edcas_common::station_service::TypeSource::Unknown);
+                        (services::kind_text(service, r), known_color(known))
+                    }),
+                    last_seen: r.last_seen,
+                })
+                .collect();
+            station_table(ui, "search-services-results", &lines, self.selected, service.kinds.map(|_| "Kind"), picks);
+        });
+    }
+
+    /// Landing pad, space / surface and Copy system; the kind (for traders and brokers) and
+    /// the arrival distance under them.
+    fn service_options(&mut self, ui: &mut Ui, journal: &JournalData, picks: &mut Vec<Pick>) {
+        let f = self.service_filters.clone();
+        ui.horizontal(|ui| {
+            self.pad_filter(ui, journal, picks);
+            ui.add_space(14.0);
+            ui.label(RichText::new("Where").font(theme::body(14.0)).color(TEXT_DIM));
+            for (p, tip) in [
+                (Placement::Any, "In space or on a planet"),
+                (Placement::Space, "Only stations in space"),
+                (Placement::Surface, "Only ports and settlements on a planet's surface"),
+            ] {
+                if widgets::tab_button(ui, services::placement_label(p), f.placement == p, 24.0).on_hover_text(tip).clicked() && f.placement != p {
+                    picks.push(Pick::ServiceFilters(ServiceFilters { placement: p, ..f.clone() }));
+                }
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let any = !self.service_rows.is_empty();
+                if widgets::hud_button_enabled(ui, "Copy system", any).on_hover_text("Copy the selected station's system name  (c)").clicked() {
+                    picks.push(Pick::StationCopy(self.selected));
+                }
+            });
+        });
+        ui.add_space(4.0);
+        let choices = self.service().map(|s| s.kind_choices()).unwrap_or_default();
+        ui.horizontal(|ui| {
+            if !choices.is_empty() {
+                ui.label(RichText::new("Kind").font(theme::body(14.0)).color(TEXT_DIM));
+                let all = std::iter::once((None, "All".to_string())).chain(choices.into_iter().map(|(c, l)| (Some(c), l)));
+                for (code, label) in all {
+                    let on = f.kind == code;
+                    let tip = match &code {
+                        None => "Every station with it, whatever its kind (also where the kind is unknown)".to_string(),
+                        Some(_) => format!("{label}: confirmed by a commander there, or likely by the station's type and economy. Stations of unknown kind stay listed: they may be one."),
+                    };
+                    if widgets::tab_button(ui, &label, on, 24.0).on_hover_text(tip).clicked() && !on {
+                        picks.push(Pick::ServiceFilters(ServiceFilters { kind: code, ..f.clone() }));
+                    }
+                }
+                ui.add_space(14.0);
+            }
+            ui.label(RichText::new("Arrival").font(theme::body(14.0)).color(TEXT_DIM))
+                .on_hover_text("How far the station may be from the star you arrive at");
+            for max in ARRIVAL_CHOICES {
+                let tip = match max {
+                    None => "Any distance from the arrival star".to_string(),
+                    Some(_) => format!("At most {} from the arrival star", services::arrival_label(max)),
+                };
+                if widgets::tab_button(ui, &services::arrival_label(max), f.max_ls == max, 24.0).on_hover_text(tip).clicked() && f.max_ls != max {
+                    picks.push(Pick::ServiceFilters(ServiceFilters { max_ls: max, ..f.clone() }));
+                }
+            }
+        });
+    }
+}
+
+/// One row of the Brokers / Services station table.
+struct StationLine<'a> {
+    distance_ly: f32,
+    station_name: &'a str,
+    system_name: &'a str,
+    station_type: Option<&'a str>,
+    dist_from_star_ls: Option<f32>,
+    large: bool,
+    medium: bool,
+    /// How the station's kind of broker / trader is known, and its colour; `None` hides it.
+    kind: Option<(String, Color32)>,
+    last_seen: chrono::DateTime<chrono::Utc>,
+}
+
+/// The colour of how a kind is known: confirmed green, likely yellow, unknown grey.
+fn known_color(known: edcas_common::station_service::TypeSource) -> Color32 {
+    match known {
+        edcas_common::station_service::TypeSource::Confirmed => theme::GREEN,
+        edcas_common::station_service::TypeSource::Likely => theme::YELLOW,
+        edcas_common::station_service::TypeSource::Unknown => GREY,
+    }
+}
+
+/// Stations nearest first: distance, station · system · type, arrival, pad, the kind
+/// column titled `kind_header` (none without one), last seen. A click selects, a double
+/// click opens the station, the context menu copies the system name too.
+fn station_table(ui: &mut Ui, salt: &str, lines: &[StationLine], selected: usize, kind_header: Option<&str>, picks: &mut Vec<Pick>) {
+    let moved = {
+        let id = Id::unique(salt).with("last-selected");
+        let moved = ui.data(|d| d.get_temp::<usize>(id)) != Some(selected);
+        ui.data_mut(|d| d.insert_temp(id, selected));
+        moved
+    };
+    ui.scope(|ui| {
+        ui.visuals_mut().selection.bg_fill = accent();
+        ui.visuals_mut().selection.stroke.color = BG;
+        ui.style_mut().interaction.selectable_labels = false;
+        let mut b = TableBuilder::new(ui)
+            .id_salt(salt)
+            .striped(true)
+            .sense(Sense::click())
+            .auto_shrink([false, false])
+            .cell_layout(Layout::left_to_right(Align::Center))
+            .column(Column::exact(84.0))
+            .column(Column::remainder().clip(true))
+            .column(Column::exact(92.0))
+            .column(Column::exact(38.0));
+        if kind_header.is_some() {
+            b = b.column(Column::exact(270.0));
+        }
+        b = b.column(Column::exact(92.0));
+        if moved {
+            b = b.scroll_to_row(selected, None);
+        }
+        b.header(20.0, |mut h| {
+            h.col(|ui| right(ui, |ui| _ = widgets::th(ui, "Dist")));
+            h.col(|ui| _ = widgets::th(ui, "Station · system"));
+            h.col(|ui| right(ui, |ui| _ = widgets::th(ui, "Arrival")));
+            h.col(|ui| _ = widgets::th(ui, "Pad"));
+            if let Some(k) = kind_header {
+                h.col(|ui| _ = widgets::th(ui, k));
+            }
+            h.col(|ui| _ = widgets::th(ui, "Seen"));
+        })
+        .body(|body| {
+            body.rows(40.0, lines.len(), |mut row| {
+                let i = row.index();
+                let r = &lines[i];
+                let sel = i == selected;
+                let c = |normal: Color32| widgets::row_text_color(sel, normal);
+                row.set_selected(sel);
+                row.col(|ui| right(ui, |ui| _ = ui.label(RichText::new(format!("{} ly", distance(r.distance_ly))).font(theme::body_semi(16.0)).color(c(accent_hi())))));
+                row.col(|ui| {
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        let kind = r.station_type.map(edcas_common::names::station_type).unwrap_or_default();
+                        let sub = if kind.is_empty() { r.system_name.trim().to_string() } else { format!("{} · {kind}", r.system_name.trim()) };
+                        ui.add(egui::Label::new(RichText::new(r.station_name.trim()).font(theme::body_semi(15.5)).color(c(TEXT))).truncate());
+                        ui.add(egui::Label::new(RichText::new(sub).font(theme::body(13.5)).color(c(TEXT_DIM))).truncate());
+                    });
+                });
+                let arrival = r.dist_from_star_ls.map(|ls| format!("{} ls", group(ls.round() as i64))).unwrap_or_else(|| "?".into());
+                row.col(|ui| right(ui, |ui| _ = ui.label(RichText::new(arrival).font(theme::body(15.0)).color(c(TEXT)))));
+                row.col(|ui| _ = ui.label(RichText::new(pad(r.large, r.medium)).font(theme::body(15.0)).color(c(TEXT))));
+                if kind_header.is_some() {
+                    let (text, col) = r.kind.clone().unwrap_or_default();
+                    row.col(|ui| _ = ui.add(egui::Label::new(RichText::new(text).font(theme::body(14.5)).color(c(col))).truncate()));
+                }
+                row.col(|ui| _ = ui.label(RichText::new(r.last_seen.format("%Y-%m-%d").to_string()).font(theme::body(14.5)).color(c(TEXT_DIM))));
+                let resp = row.response();
+                if resp.double_clicked() {
+                    picks.push(Pick::StationOpen(i));
+                } else if resp.clicked() {
+                    picks.push(Pick::StationSelect(i));
+                }
+                resp.context_menu(|ui| {
+                    if ui.button("Copy system name  (c)").clicked() {
+                        picks.push(Pick::StationCopy(i));
+                        ui.close();
+                    }
+                    if ui.button("Open the station  (Enter)").clicked() {
+                        picks.push(Pick::StationOpen(i));
+                        ui.close();
+                    }
+                });
+            });
+        });
+    });
+}
+
+/// One ingredient: name (and material category), have / need, and what is missing.
+fn check_row(ui: &mut Ui, c: &Check) {
+    let name = if c.category.is_empty() { c.name.clone() } else { format!("{}  ·  {}", c.name, c.category.to_lowercase()) };
+    ui.label(RichText::new(name).font(theme::body(15.0)).color(TEXT));
+    let col = if c.enough() { theme::GREEN } else { theme::RED };
+    ui.label(RichText::new(c.have_text()).font(theme::body_semi(15.0)).color(col));
+    let note = match c.have {
+        brokers::Have::Count(n) if !c.enough() => format!("missing {}", c.need as i32 - n),
+        _ if c.enough() => "enough".to_string(),
+        _ => String::new(),
+    };
+    ui.label(RichText::new(note).font(theme::body(14.0)).color(if c.enough() { TEXT_DIM } else { theme::RED }));
 }
 
 impl SearchView {

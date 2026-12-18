@@ -6,6 +6,10 @@
 //! - `names` (+ generated `names_data`): game codes as the names players see.
 //! - `codex`: codex entries, regions, Guardian and Thargoid sites, the codex pages' texts and art.
 //! - `exobiology`, `exploration`: which species a body can carry; credit values of scans.
+//! - `tech_broker`: technology broker types (confirmed or likely per station) and what
+//!   brokers sell, from `data/tech_broker.json`.
+//! - `material_trader`: material trader kinds (confirmed or likely per station).
+//! - `station_service`: the station services the services search offers, by the game's names.
 //! - `system_address`, `tree`, `format`: system-address geometry, body trees, display formatting.
 
 pub mod api;
@@ -14,7 +18,10 @@ pub mod exobiology;
 pub mod exploration;
 pub mod format;
 pub mod journal;
+pub mod material_trader;
 pub mod names;
 mod names_data;
+pub mod station_service;
 pub mod system_address;
+pub mod tech_broker;
 pub mod tree;

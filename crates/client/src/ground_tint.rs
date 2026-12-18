@@ -185,7 +185,7 @@ impl Tint {
 /// is no tint) stay as they were.
 pub fn params_text(existing: &str, look: &Look) -> String {
     let ours = look.assignments();
-    let mut text = String::from("; written by EDCAS: planet ground tint (x500 y500 z500 w500), ground detail (x511, z511, $ground_type) and its ice look's switches (x520, w520), clouds (x503 to w504, z505, x501 to w501, x502, y502, their shadow z502, the air's Rayleigh depth x550 y550 z550 and methane w550, x507, w507, y507, x508, x509, w509, x521 to w521, the waves x529 y529, the deck's cells and rows z529 w529, the fall streaks x530, the smooth veil and its halo y530 z530, a droplet layer's edges w530, the haze x522 to w522 and x528 to z528), dust (x515 to z516, x519 to w519, the haze x531 y531), the star's light (x526 y526 z526 w526, x527 the witch-space rainbow), the HUD (the gauges x533 to w533 and x535 to w539, their fades x554 to w559 and y592 to w597, the colour's turn and brightness x534 y534 on the panels, x542 y542 on the head-up lines, x543 y543 on the radar, a part's own colour y z w of 544 to 546, the holograms' colours y540 z540 w540 and y541 z541 w541, the accents x598 to w598, y599 to w599 and y613 to w613), a black hole's accretion disc (x551 to w551, x552 to z552, the blackbody table x560 to z591) whether EDCAS's lens is on (x553) and the post effects (x600 to z611)\n");
+    let mut text = String::from("; written by EDCAS: planet ground tint (x500 y500 z500 w500), ground detail (x511, z511, $ground_type) and its ice look's switches (x520, w520), clouds (x503 to w504, z505, x501 to w501, x502, y502, their shadow z502, the air's Rayleigh depth x550 y550 z550 and methane w550, x507, w507, y507, x508, x509, w509, x521 to w521, the waves x529 y529, the deck's cells and rows z529 w529, the fall streaks x530, the smooth veil and its halo y530 z530, a droplet layer's edges w530, the haze x522 to w522 and x528 to z528), dust (x515 to z516, x519 to w519, the haze x531 y531), the star's light (x526 y526 z526 w526, x527 the witch-space rainbow), the HUD (the gauges x533 to w533 and x535 to w539, their fades x554 to w559 and y592 to w597, the colour's turn and brightness x534 y534 on the panels, x542 y542 on the head-up lines, x543 y543 on the radar, a part's own colour y z w of 544 to 546, the holograms' colours y540 z540 w540 and y541 z541 w541, the ship kit in the ship's x540, the accents x598 to w598, y599 to w599 and y613 to w613), a black hole's accretion disc (x551 to w551, x552 to z552, the blackbody table x560 to z591) whether EDCAS's lens is on (x553) and the post effects (x600 to z611)\n");
     for (name, value) in &ours {
         text.push_str(&format!("{name} = {value}\n"));
     }
@@ -327,6 +327,8 @@ pub struct HudLook {
     /// The holograms' own colours, the ship's and the target's (linear light, the largest part
     /// 1; `y540 z540 w540` and `y541 z541 w541`), all 0 for Elite's.
     pub holograms: [[f32; 3]; 2],
+    /// The ship's kit in the ship's hologram ([`SHIP_KIT_ROW`]).
+    pub ship_kit: bool,
     /// Elite's accents under the parts' looks ([`crate::shader_mods::ACCENT_ROWS`]): the way (0
     /// kept, 1 folded into the looks), the active's colour, the warnings' and the marked's (each
     /// linear light, its largest part 1, all 0 for Elite's).
@@ -397,8 +399,11 @@ const HUD_FADE_ROWS: [[&str; 4]; 3] = [["x547", "y547", "z547", "w547"], ["x548"
 /// ship's, the target's.
 const HOLOGRAM_ROWS: [[&str; 3]; 2] = [["y540", "z540", "w540"], ["y541", "z541", "w541"]];
 
+/// The switch EDCAS's 3DMigoto reads for the ship's kit in the ship's hologram (`params-file.patch`, HologramKit.cpp).
+const SHIP_KIT_ROW: &str = "x540";
+
 impl HudLook {
-    pub const NONE: HudLook = HudLook { parts: [[0.0; 9]; 3], gauges: [[0.0; 4]; 6], gauge_fades: [[0.0; 7]; 6], holograms: [[0.0; 3]; 2], accents: [0.0; 10] };
+    pub const NONE: HudLook = HudLook { parts: [[0.0; 9]; 3], gauges: [[0.0; 4]; 6], gauge_fades: [[0.0; 7]; 6], holograms: [[0.0; 3]; 2], ship_kit: false, accents: [0.0; 10] };
 
     /// What the settings ask for.
     pub fn of(g: &GameGraphicsSettings) -> Self {
@@ -441,7 +446,7 @@ impl HudLook {
                 [0.0, active[0], active[1], active[2], warn[0], warn[1], warn[2], marked[0], marked[1], marked[2]]
             }
         };
-        HudLook { parts, gauges, gauge_fades, holograms, accents }
+        HudLook { parts, gauges, gauge_fades, holograms, ship_kit: g.hud_ship_kit, accents }
     }
 
     /// The values file's lines: every row always, so a switch that goes off is written as 0.
@@ -456,6 +461,7 @@ impl HudLook {
         for (names, values) in HOLOGRAM_ROWS.iter().zip(&self.holograms) {
             ours.extend(names.iter().zip(values).map(|(name, value)| (*name, format!("{value:.3}"))));
         }
+        ours.push((SHIP_KIT_ROW, u8::from(self.ship_kit).to_string()));
         for (names, part) in HUD_OWN_ROWS.iter().zip(&self.parts) {
             ours.extend(names.iter().zip(&part[2..5]).map(|(name, value)| (*name, format!("{value:.3}"))));
         }
@@ -509,6 +515,57 @@ fn tint_at(g: &GameGraphicsSettings, body: Option<&BodyScan>) -> Tint {
         return crate::theme::parse_rgb(&g.ground_tint_colour).map_or(Tint::NONE, |rgb| fixed(rgb, strength));
     }
     body.and_then(makeup).map_or(Tint::NONE, |m| tint(m, strength))
+}
+
+/// What the explorer says of a body's clouds ([`cloud_outlook`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CloudOutlook {
+    /// EDCAS draws clouds there: the forecast, and when it fogs up.
+    Clouds { forecast: String, fog: Option<&'static str> },
+    /// The air makes none: why.
+    Clear(String),
+    /// The air would make clouds, but they are switched off in the settings: the forecast.
+    Off(String),
+    /// The body has air, but its pressure or gas mix isn't known, so none are drawn whatever
+    /// the air is. `server`: only the server's copy of the body is held, which has neither.
+    NoData { server: bool },
+}
+
+/// What the clouds of `body` come to with the settings, for the explorer; `None` where EDCAS
+/// draws none in any case: not a landable planet, or no air.
+///
+/// Issue 14 (2026-12-13): a methane moon showed "thin methane atmosphere" in the explorer,
+/// from the server, while no clouds were drawn for want of the scan's numbers. Nothing on
+/// screen told the two apart; [`CloudOutlook::NoData`] does.
+pub fn cloud_outlook(g: &GameGraphicsSettings, body: &BodyScan) -> Option<CloudOutlook> {
+    if !body.landable || body.planet_class.is_empty() {
+        return None;
+    }
+    let Some(exo) = &body.exo else {
+        let air = body.atmosphere.trim().to_ascii_lowercase();
+        let airless = air.is_empty() || air == "none" || air.starts_with("no atmosphere");
+        return (!airless).then_some(CloudOutlook::NoData { server: true });
+    };
+    if exo.composition.is_empty() && (exo.atmosphere_type.is_empty() || exo.atmosphere_type == "None") {
+        return None;
+    }
+    // While they are off, what they would be at the lowest strength that draws any.
+    let would = |strength: u8| planet_clouds::for_body(body, f32::from(strength.max(1)) / 100.0);
+    let forecast = if g.planet_clouds { clouds_at(g, Some(body)) } else { would(g.planet_clouds_strength) };
+    let words = |text: String, prefix: &str| text.strip_prefix(prefix).map(str::to_string).unwrap_or(text);
+    Some(match forecast.source {
+        // The scan has air but no pressure, or a type without its gas mix (before game 3.0).
+        Err(planet_clouds::NoClouds::Airless) => CloudOutlook::NoData { server: false },
+        Err(_) => CloudOutlook::Clear(words(forecast.summary(), "No clouds: ")),
+        Ok(_) if !g.planet_clouds => CloudOutlook::Off(words(forecast.summary(), "Clouds: ")),
+        Ok(_) => CloudOutlook::Clouds { forecast: words(forecast.summary(), "Clouds: "), fog: fog_words(&forecast) },
+    })
+}
+
+/// When the ground fog of `forecast` shows (`edcas_fog.hlsl`'s own conditions), so a clear
+/// day there isn't taken for a fault; `None` where it never fogs up.
+fn fog_words(forecast: &Forecast) -> Option<&'static str> {
+    (forecast.clouds.fog > 0.0).then_some("Ground fog in the low ground at night and while the sun is low, dark without lamps")
 }
 
 /// The smallest `x508` written: 0 would mean the shader's own softness.
@@ -606,6 +663,10 @@ pub struct Feed {
     place: Arc<Mutex<Place>>,
     /// The current system's bodies from the server, for those the journal never scanned.
     api_bodies: Mutex<Vec<BodyScan>>,
+    /// The server's bodies of the system a jump goes to, asked for at its countdown: a black hole's disc fades in
+    /// over 4 s, so it starts in witch space (2026-12-17, the owner at GRS 1915+105: Elite's own hole for seconds,
+    /// then "suddenly" the disc). They stand in for `api_bodies` at arrival until those are there.
+    next_bodies: Mutex<(i64, Vec<BodyScan>)>,
     /// The commander's finds per body, as the journal scan of the GUI keeps them
     /// ([`crate::body_finds::Finds::handle`]); the info panel shows the samples taken.
     finds: Mutex<Option<FindsHandle>>,
@@ -634,7 +695,7 @@ fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Feed {
     pub fn new(settings: &Settings) -> Self {
-        Feed { config: Mutex::new(Config::of(settings)), place: Arc::default(), api_bodies: Mutex::default(), finds: Mutex::default(), black_hole_status: Mutex::default() }
+        Feed { config: Mutex::new(Config::of(settings)), place: Arc::default(), api_bodies: Mutex::default(), next_bodies: Mutex::default(), finds: Mutex::default(), black_hole_status: Mutex::default() }
     }
 
     /// The current settings; picked up at the thread's next tick.
@@ -645,6 +706,11 @@ impl Feed {
     /// The bodies the server knows of the current system.
     pub fn set_api_bodies(&self, bodies: &[BodyScan]) {
         *locked(&self.api_bodies) = bodies.to_vec();
+    }
+
+    /// The bodies the server knows of the system `address` a jump goes to.
+    pub fn set_next_bodies(&self, address: i64, bodies: &[BodyScan]) {
+        *locked(&self.next_bodies) = (address, bodies.to_vec());
     }
 
     /// Where the journal reader publishes where the commander is.
@@ -701,6 +767,10 @@ impl GroundTint {
         self.feed.set_api_bodies(bodies);
     }
 
+    pub fn set_next_bodies(&self, address: i64, bodies: &[BodyScan]) {
+        self.feed.set_next_bodies(address, bodies);
+    }
+
     /// Hands over the finds' journal scan. Cheap; called every frame.
     pub fn set_finds(&self, finds: Option<FindsHandle>) {
         self.feed.set_finds(finds);
@@ -739,12 +809,7 @@ impl GroundTint {
         if forecast.source.is_err() {
             return summary;
         }
-        // The fog's own conditions (edcas_fog.hlsl), so a clear day here isn't taken for a fault.
-        let fog = if forecast.clouds.fog > 0.0 {
-            "ground fog in the low ground at night and while the sun is low, dark without lamps"
-        } else {
-            "no ground fog here"
-        };
+        let fog = fog_words(&forecast).map_or("no ground fog here".to_string(), |f| f.to_lowercase());
         format!("{summary} · {fog}")
     }
 }
@@ -759,6 +824,18 @@ impl Drop for GroundTint {
     }
 }
 
+/// The bodies known where the commander is: the journal's, and the server's or, at arrival until those are there, the
+/// ones asked for ahead.
+fn known_bodies<'a>(place: &'a Place, api: &'a [BodyScan], next: &'a (i64, Vec<BodyScan>)) -> [&'a [BodyScan]; 2] {
+    let arrived = api.is_empty() && next.0 != 0 && next.0 == place.system_address;
+    [&place.bodies, if arrived { &next.1 } else { api }]
+}
+
+/// In witch space, the disc of the system jumped to, when its bodies are there.
+fn next_disc(place: &Place, next: &(i64, Vec<BodyScan>)) -> Option<black_hole::Disc> {
+    (place.jump.is_some() && next.0 != 0 && place.jump_system == Some(next.0)).then(|| black_hole::at(None, &[&next.1]))
+}
+
 /// One tick of the background thread: looks at the settings and where the commander is
 /// and writes the file when that changed. Everything the thread does, bar the sleeping.
 pub fn tick(feed: &Feed, updater: &mut Updater) {
@@ -767,7 +844,8 @@ pub fn tick(feed: &Feed, updater: &mut Updater) {
     let (body_name, wanted, panel, gui_focus) = {
         let place = locked(&feed.place);
         let api = locked(&feed.api_bodies);
-        let lists: [&[BodyScan]; 2] = [&place.bodies, &api];
+        let next = locked(&feed.next_bodies);
+        let lists = known_bodies(&place, &api, &next);
         let body = body_here(&place.body_name, &lists);
         let near = body_here(&place.near_body_name, &lists);
         // The copy's files are looked at only at a black hole.
@@ -792,7 +870,12 @@ pub fn tick(feed: &Feed, updater: &mut Updater) {
             let parts = &config.graphics.info_panel_parts;
             let finds = locked(&feed.finds).as_ref().map(|f| Arc::clone(&locked(f)));
             let found = finds.as_deref().map_or(&[][..], |f| f.on(place.system_address, near.map_or(-1, |b| b.body_id)));
-            let content = near.and_then(|b| info_panel::planet(&place, b, found, parts)).or_else(|| info_panel::system(&place, finds.as_deref(), parts));
+            let planet = near.and_then(|b| info_panel::planet(&place, b, found, parts));
+            // Near a planet its own facts fill the panel: the line stands in the system's view only.
+            let content = match planet {
+                Some(content) => Some(content),
+                None => info_panel::with_undiscovered(info_panel::system(&place, finds.as_deref(), parts), info_panel::undiscovered(&place, parts)),
+            };
             let radius = near.map_or(0.0, |b| f64::from(b.radius));
             // Only on the body the samples were taken on.
             let sampling = place.sampling.as_ref().filter(|s| near.is_some_and(|b| s.body_id.is_none_or(|id| id == b.body_id)));
@@ -802,7 +885,12 @@ pub fn tick(feed: &Feed, updater: &mut Updater) {
             None
         };
         let panel = panel.map(|content| info_panel::Content { paint: info_panel::paint_of(&config.graphics), ..content });
-        (place.body_name.clone(), look_at(&config.graphics, body, near, &lists, place.jump.as_deref()), panel, place.gui_focus)
+        let mut look = look_at(&config.graphics, body, near, &lists, place.jump.as_deref());
+        // In witch space the next system's hole already, so its disc is there on arrival.
+        if let Some(disc) = next_disc(&place, &next).filter(|_| config.graphics.black_holes) {
+            look.disc = disc;
+        }
+        (place.body_name.clone(), look, panel, place.gui_focus)
     };
     // EDCAS's lens only with the star lens's copy in place (else Elite's stars stand in the physical shadow).
     let mut wanted = wanted;

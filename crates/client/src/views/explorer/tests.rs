@@ -14,6 +14,7 @@ fn node(body_id: i32, name: &str, dist: f32, star: bool, children: Vec<TreeNode>
             landable,
             scan_type: String::new(),
             distance_from_arrival_ls: dist,
+            distance_unknown: false,
             radius: 0.0,
             mass_em: 0.0,
             surface_temperature: 0.0,

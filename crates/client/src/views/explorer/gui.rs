@@ -28,7 +28,8 @@ use edcas_common::exploration::FIRST_FOOTFALL;
 use edcas_common::format::credits as format_credits;
 use crate::alerts::valuable_kind;
 use crate::body_finds::{Find, FindKind};
-use crate::journal_reader::{BodyScan, GenusSignal, ConflictData, DiscoveredSignal, Discovery, FactionInfo, JournalData, StationData, SystemData, TreeNode};
+use crate::ground_tint::{cloud_outlook, CloudOutlook};
+use crate::journal_reader::{BodyScan, GenusSignal, ConflictData, DiscoveredSignal, Discovery, FactionInfo, JournalData, Standing, StationData, SystemData, TreeNode};
 use crate::settings::Settings;
 use crate::views::ViewEvent;
 
@@ -362,7 +363,7 @@ impl ExplorerView {
                     let next_depth = this.flat_nodes.get(idx + 1).map(|n| tree_depth(&n.tree_prefix)).unwrap_or(0);
                     let sel = idx == this.selected_idx;
                     let body = matches!(node.node_type, NodeType::Body).then(|| find_body_in_tree(&this.tree, node.body_id)).flatten();
-                    let first = body.and_then(|b| b.discovery).is_some_and(|d| charted(&d, populated) == Standing::First);
+                    let first = body.and_then(|b| b.discovery).is_some_and(|d| d.standing(populated) == Standing::First);
                     let valuable = first && body.is_some_and(|b| valuable_kind(b).is_some());
                     let (resp, has_kids, on_expander) = tree_row(ui, node, sel, first, valuable, next_depth, &this.system_name, settings);
                     if resp.clicked() {
@@ -455,10 +456,10 @@ impl ExplorerView {
         walk_bodies(&self.tree, &mut |b| {
             let Some(d) = b.discovery.filter(|d| !d.reported) else { return };
             scanned += 1;
-            match charted(&d, populated) {
+            match d.standing(populated) {
                 Standing::First => {
                     first += 1;
-                    new_system |= !b.star_type.is_empty() && b.distance_from_arrival_ls == 0.0;
+                    new_system |= b.is_main_star();
                 }
                 Standing::PreCharted => pre += 1,
                 Standing::Known => {}
@@ -609,12 +610,16 @@ impl ExplorerView {
         if body.rings.iter().any(|r| is_valuable_ring(&r.ring_class)) {
             badges.push(("Valuable rings".into(), RED));
         }
+        let clouds = cloud_outlook(&settings.game_graphics, body);
+        if matches!(clouds, Some(CloudOutlook::Clouds { .. })) {
+            badges.push(("Clouds".into(), CYAN));
+        }
         let populated = self.shown_populated();
         if let Some(d) = &body.discovery {
-            if charted(d, populated) == Standing::First && valuable_kind(body).is_some() {
+            if d.standing(populated) == Standing::First && valuable_kind(body).is_some() {
                 badges.push(("Valuable".into(), RED));
             }
-            badges.push(match charted(d, populated) {
+            badges.push(match d.standing(populated) {
                 Standing::First => ("Undiscovered".into(), YELLOW),
                 Standing::PreCharted => ("Pre-charted".into(), TEXT_DIM),
                 Standing::Known => ("Discovered".into(), TEXT_DIM),
@@ -679,10 +684,15 @@ impl ExplorerView {
             status(ui);
         }
 
+        if let Some(outlook) = &clouds {
+            ui.add_space(8.0);
+            body_clouds(ui, outlook);
+        }
+
         if let Some(d) = &body.discovery {
             ui.add_space(8.0);
             let unsold = self.shown_address().is_some_and(|a| self.unsold.holds(a, body.body_id));
-            discovery(ui, body, d, charted(d, populated), unsold);
+            discovery(ui, body, d, d.standing(populated), unsold);
         }
 
         self.body_life(ui, body, settings);
@@ -997,28 +1007,6 @@ impl ExplorerView {
     }
 }
 
-/// How a scanned body's discovery stands for the commander.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Standing {
-    /// Nobody has discovered it: selling the data first earns the discoverer tag.
-    First,
-    Known,
-    /// Reports itself undiscovered, but lies in populated space or is already mapped:
-    /// charted before discovery tags existed, so it never gets one.
-    PreCharted,
-}
-
-fn charted(d: &Discovery, populated: bool) -> Standing {
-    if d.discovered || d.reported {
-        // A body someone reported is known, whatever their scan said.
-        Standing::Known
-    } else if populated || d.mapped {
-        Standing::PreCharted
-    } else {
-        Standing::First
-    }
-}
-
 /// The "Discovery" section of a body's details: discovered, mapped and footfall in a word
 /// or two, then what the data sells for scanned and mapped. `unsold` says the commander
 /// still carries the body's data.
@@ -1064,6 +1052,33 @@ fn discovery(ui: &mut Ui, body: &BodyScan, d: &Discovery, state: Standing, unsol
     }
     if d.reported {
         widgets::hint(ui, "As of the newest scan reported via EDDN.");
+    }
+}
+
+/// The "Clouds" section of a body's details: what EDCAS's clouds do there
+/// ([`cloud_outlook`]), and for a body without the numbers, why none are drawn.
+fn body_clouds(ui: &mut Ui, outlook: &CloudOutlook) {
+    widgets::section(ui, "Clouds", None);
+    match outlook {
+        CloudOutlook::Clouds { forecast, fog } => {
+            kv_row(ui, 100.0, "Forecast", forecast, "", CYAN);
+            if let Some(fog) = fog {
+                widgets::hint(ui, &format!("{fog}."));
+            }
+        }
+        CloudOutlook::Clear(why) => kv_row(ui, 100.0, "Clouds", &format!("None: {why}"), "", TEXT_DIM),
+        CloudOutlook::Off(forecast) => {
+            kv_row(ui, 100.0, "Forecast", forecast, "", TEXT_DIM);
+            widgets::hint(ui, "Planet Clouds is switched off in Settings → Game Graphics.");
+        }
+        CloudOutlook::NoData { server } => {
+            kv_row(ui, 100.0, "Clouds", "Unknown: no scan data", "", YELLOW);
+            widgets::hint(ui, if *server {
+                "Only the server's copy of this body is known, without its pressure and gases, so no clouds are drawn. Your own scan of it brings them, from this visit or an earlier one in your journals."
+            } else {
+                "The scan held has no pressure or gas mix (it is from before game 3.0), so no clouds are drawn."
+            });
+        }
     }
 }
 
@@ -1836,7 +1851,7 @@ mod tick_tests {
 
 #[cfg(test)]
 mod discovery_tests {
-    use super::{charted, Discovery, Standing};
+    use super::{Discovery, Standing};
 
     fn scan(discovered: bool, mapped: bool) -> Discovery {
         Discovery { discovered, mapped, footfalled: None, reported: false }
@@ -1844,12 +1859,12 @@ mod discovery_tests {
 
     #[test]
     fn only_unpopulated_unmapped_bodies_are_first_discoveries() {
-        assert_eq!(charted(&scan(false, false), false), Standing::First);
-        assert_eq!(charted(&scan(true, false), false), Standing::Known);
+        assert_eq!(scan(false, false).standing(false), Standing::First);
+        assert_eq!(scan(true, false).standing(false), Standing::Known);
         // Sol and the rest of the bubble report WasDiscovered:false forever.
-        assert_eq!(charted(&scan(false, false), true), Standing::PreCharted);
-        assert_eq!(charted(&scan(false, true), false), Standing::PreCharted);
+        assert_eq!(scan(false, false).standing(true), Standing::PreCharted);
+        assert_eq!(scan(false, true).standing(false), Standing::PreCharted);
         // Someone else's report means someone has been there.
-        assert_eq!(charted(&Discovery { reported: true, ..scan(false, false) }, false), Standing::Known);
+        assert_eq!(Discovery { reported: true, ..scan(false, false) }.standing(false), Standing::Known);
     }
 }

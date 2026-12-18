@@ -84,6 +84,48 @@ pub struct BodyResponse {
     pub rings: Vec<RingResponse>,
     pub materials: Vec<MaterialResponse>,
     pub parents: Vec<ParentResponse>,
+    /// A star's mass and orbit (servers before 0.9.35 send none): the client's black hole disc needs them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub orbit: Option<StarOrbit>,
+}
+
+/// A star's mass and its orbit round its first parent, as its newest reported scan gives them.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct StarOrbit {
+    /// Solar masses.
+    pub stellar_mass: f32,
+    /// Metres.
+    pub semi_major_axis: Option<f32>,
+    pub eccentricity: Option<f32>,
+    /// This and the next three in degrees; the mean anomaly at `scanned_at`.
+    pub orbital_inclination: Option<f32>,
+    pub ascending_node: Option<f32>,
+    pub periapsis: Option<f32>,
+    pub mean_anomaly: Option<f32>,
+    /// Seconds.
+    pub orbital_period: Option<f32>,
+    /// The scan's journal timestamp (RFC 3339).
+    pub scanned_at: String,
+    /// The body ids it orbits, the nearest first, the system's root last: `BodyResponse::parents` has none for stars.
+    pub parents: Vec<i32>,
+}
+
+impl StarOrbit {
+    /// `None` for a planet's scan.
+    pub fn of(scan: &crate::journal::Scan) -> Option<Self> {
+        Some(StarOrbit {
+            stellar_mass: scan.stellar_mass?,
+            semi_major_axis: scan.semi_major_axis,
+            eccentricity: scan.eccentricity,
+            orbital_inclination: scan.orbital_inclination,
+            ascending_node: scan.ascending_node,
+            periapsis: scan.periapsis,
+            mean_anomaly: scan.mean_anomaly,
+            orbital_period: scan.orbital_period,
+            scanned_at: scan.timestamp.clone(),
+            parents: scan.parents.iter().flatten().filter_map(|p| p.parent_id()).collect(),
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
@@ -930,6 +972,81 @@ pub struct ShipNearRow {
     pub has_medium_pad: bool,
     /// When the shipyard list was last seen.
     pub updated_at: DateTime<Utc>,
+}
+
+// ── Technology brokers ───────────────────────────────────────────────────────
+
+/// GET /api/v1/nearest-tech-brokers — stations with a technology broker near a system,
+/// nearest first.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct TechBrokerNearResponse {
+    /// False when the reference system is not in the database.
+    pub reference_found: bool,
+    pub rows: Vec<TechBrokerRow>,
+}
+
+/// One station in a [`TechBrokerNearResponse`].
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct TechBrokerRow {
+    pub market_id: i64,
+    pub system_address: i64,
+    pub system_name: String,
+    pub station_name: String,
+    pub station_type: Option<String>,
+    /// The station's main economy code (`$economy_HighTech;`).
+    pub economy: Option<String>,
+    pub distance_ly: f32,
+    /// How far the station is from the system's arrival star.
+    pub dist_from_star_ls: Option<f32>,
+    pub has_large_pad: bool,
+    pub has_medium_pad: bool,
+    /// The broker's type: confirmed by an event, or likely by the station's type and
+    /// economy (see `known`); `None` when unknown.
+    pub broker_type: Option<crate::tech_broker::BrokerType>,
+    pub known: crate::tech_broker::BrokerTypeSource,
+    /// When a commander's purchase there confirmed the type.
+    pub confirmed_at: Option<DateTime<Utc>>,
+    /// When the station was last seen (docked at, or its market or services reported).
+    pub last_seen: DateTime<Utc>,
+}
+
+/// GET /api/v1/nearest-services — stations with one service (`station_service::SERVICES`)
+/// near a system, nearest first.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct ServiceNearResponse {
+    /// False when the reference system is not in the database.
+    pub reference_found: bool,
+    pub rows: Vec<ServiceRow>,
+}
+
+/// One station in a [`ServiceNearResponse`].
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct ServiceRow {
+    pub market_id: i64,
+    pub system_address: i64,
+    pub system_name: String,
+    pub station_name: String,
+    pub station_type: Option<String>,
+    /// The station's main economy code (`$economy_Industrial;`).
+    pub economy: Option<String>,
+    pub distance_ly: f32,
+    /// How far the station is from the system's arrival star.
+    pub dist_from_star_ls: Option<f32>,
+    pub has_large_pad: bool,
+    pub has_medium_pad: bool,
+    /// For a service with kinds (material trader, technology broker): the station's kind
+    /// (`encoded`, `guardian`), confirmed or likely (see `known`); `None` when unknown or
+    /// when the service has no kinds.
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// How `kind` is known; `None` for a service without kinds.
+    #[serde(default)]
+    pub known: Option<crate::station_service::TypeSource>,
+    /// When a commander's event there confirmed the kind.
+    #[serde(default)]
+    pub confirmed_at: Option<DateTime<Utc>>,
+    /// When the station was last seen (docked at, or its market or services reported).
+    pub last_seen: DateTime<Utc>,
 }
 
 // ── Galaxy map ───────────────────────────────────────────────────────────────

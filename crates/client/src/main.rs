@@ -68,13 +68,22 @@ fn main() -> Result<()> {
 /// window when nobody else shares it; a console the user launched us from stays.
 #[cfg(windows)]
 fn hide_own_console() {
-    use windows_sys::Win32::System::Console::{FreeConsole, GetConsoleProcessList};
+    use windows_sys::Win32::System::Console::{FreeConsole, GetConsoleProcessList, SetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE};
     let mut pids = [0u32; 2];
     // SAFETY: the buffer is valid for `pids.len()` entries.
     let attached = unsafe { GetConsoleProcessList(pids.as_mut_ptr(), pids.len() as u32) };
     if attached == 1 {
         // SAFETY: detaching from our own console has no preconditions.
-        unsafe { FreeConsole() };
+        unsafe {
+            FreeConsole();
+            // The process keeps the three handle values it had in the console it just left, now
+            // dead. `Command::spawn` copies them into every child it starts and fails with
+            // "request is not supported" (os error 50) on the copy: the updater's restart and
+            // `opener::open` both. Without a console the process has no standard streams.
+            for id in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+                SetStdHandle(id, std::ptr::null_mut());
+            }
+        }
     }
 }
 

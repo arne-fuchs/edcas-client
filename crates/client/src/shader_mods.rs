@@ -180,8 +180,11 @@ pub const GROUND_DETAIL: &str = include_str!("../shader_mods/edcas_ground_detail
 /// of its own (README-ELITE.md, "Black holes"), in its two forms: for one lensing body (the owner's game and another
 /// player's) and for three (`cb1[74]` to `cb1[76]`, a reporter's game at a black hole with one hole and no other
 /// lens, README.md "Black holes", 2026-12-07; what makes the game pick one or the other is not known). The game makes
-/// them only in a system with a black hole. In the order of [`STAR_FORMS`].
-pub const STAR_VS: [&str; 2] = ["ab7e8fbee0fdb6d1", "2800a1f8462cc4ed"];
+/// them only in a system with a black hole. Elite 4.5.0.0 moved its frame rows by one and so renamed them: the form
+/// for three is `0f9066188fcc9197` since (the owner's game at HIP 63835, 2026-12-11; `2800a1f8462cc4ed` before, the
+/// same but for the rows), the new name of the form for one is not known yet. [`star_lens`] tells the forms by
+/// their anchor, not by the name.
+pub const STAR_VS: [&str; 3] = ["ab7e8fbee0fdb6d1", "2800a1f8462cc4ed", "0f9066188fcc9197"];
 /// Elite's skybox pixel shader that bends the sky round a black hole, which `[ShaderOverrideEdcasBlackHole]` replaces
 /// (README-ELITE.md, "Black holes"), in its two forms like [`STAR_VS`]: one lensing body (`cb2[18]`, `cb2[21]`) and
 /// three (`cb2[18]` to `cb2[20]`, `cb2[21]` to `cb2[23]`, the first the same rows; `[ShaderOverrideEdcasBlackHole3]`).
@@ -202,16 +205,20 @@ struct StarForm {
     clear: &'static [&'static str],
     drawn: &'static str,
     magnitude: &'static str,
+    /// The form for three lensing bodies: the hole is in any of its three slots (`cb1[74]` to `cb1[76]` the
+    /// positions, `cb1[77]` to `cb1[79]` the strengths; the owner's HIP 63835 B in the third, ed_frame34983), and
+    /// the lens takes the strongest.
+    three: bool,
 }
 
 const STAR_FORMS: [StarForm; 2] = [
-    StarForm { anchor: "dp3 r2.x, cb1[64].xyzx, r0.xyzx", clear: &["r1.x", "r0.w"], drawn: "r1.y", magnitude: "r1.w" },
-    StarForm { anchor: "dp3 r4.x, cb1[64].xyzx, r0.xyzx", clear: &["r0.w", "r3.x", "r5.x", "r7.x"], drawn: "r2.y", magnitude: "r1.x" },
+    StarForm { anchor: "dp3 r2.x, cb1[64].xyzx, r0.xyzx", clear: &["r1.x", "r0.w"], drawn: "r1.y", magnitude: "r1.w", three: false },
+    StarForm { anchor: "dp3 r4.x, cb1[64].xyzx, r0.xyzx", clear: &["r0.w", "r3.x", "r5.x", "r7.x"], drawn: "r2.y", magnitude: "r1.x", three: true },
 ];
 /// The IniParams' declaration the lens's switch (`x553`) needs in [`STAR_VS`].
 const STAR_LENS_T120: &str = "dcl_resource_texture1d (float,float,float,float) t120";
 /// What marks EDCAS's copy of [`STAR_VS`].
-const STAR_LENS_MARK: &str = "// EDCAS star lens";
+pub(crate) const STAR_LENS_MARK: &str = "// EDCAS star lens";
 
 /// Elite's star vertex shader, either form, with the stars' images of a black hole's lens (`star_lens.py --patch`,
 /// its twin): the image's direction in place of Elite's (hidden behind the camera when not drawn), Elite's own
@@ -241,9 +248,24 @@ pub fn star_lens(asm: &str) -> Result<String, String> {
         format!("ge {h}.x, {h}.x, l(0.500000)"),
         format!("if_nz {h}.x"),
     ];
+    // The strongest of the three slots into two registers of its own, which the block then reads for the first's rows.
+    let (p, s) = (format!("r{}", n + k + 2), format!("r{}", n + k + 3));
+    if form.three {
+        out.extend([format!("mov {p}.xyzw, cb1[74].xyzw"), format!("mov {s}.xyzw, cb1[77].xyzw")]);
+        for i in 1..3 {
+            out.extend([
+                format!("lt {h}.x, {s}.x, cb1[{}].x", 77 + i),
+                format!("movc {p}.xyzw, {h}.xxxx, cb1[{}].xyzw, {p}.xyzw", 74 + i),
+                format!("movc {s}.xyzw, {h}.xxxx, cb1[{}].xyzw, {s}.xyzw", 77 + i),
+            ]);
+        }
+    }
     for line in block {
         // the magnitude first, while the block's own registers are still {r0} ... (r1.w is not in r11.w then)
         let mut l = line.replace("r1.w", form.magnitude).replace("{d}", &d).replace("{m}", &m);
+        if form.three {
+            l = l.replace("cb1[74]", &p).replace("cb1[77]", &s);
+        }
         for i in (0..k).rev() {
             l = l.replace(&format!("{{r{i}}}"), &format!("r{}", n + i));
         }
@@ -259,7 +281,7 @@ pub fn star_lens(asm: &str) -> Result<String, String> {
     out.extend([format!("log {h}.w, {m}.x"), format!("mad {0}, {h}.w, l(-0.752575), {0}", form.magnitude), "endif".to_string()]);
     let a = *a;
     lines.splice(a..a, out);
-    lines[*t] = format!("dcl_temps {}", n + k + 2);
+    lines[*t] = format!("dcl_temps {}", n + k + if form.three { 4 } else { 2 });
     if !lines.iter().any(|l| l.trim() == STAR_LENS_T120) {
         if let Some(last) = lines.iter().rposition(|l| l.trim().starts_with("dcl_constantbuffer")) {
             lines.insert(last + 1, STAR_LENS_T120.to_string());
@@ -464,7 +486,7 @@ const OLD_TEXTURES: [&str; 4] = ["edcas_ground_detail.dds", "edcas_ground_relief
 
 /// Every shader `edcas.ini` runs or they include, as `SKY_SHADERS` in `install.py` (a test
 /// checks they are the same list).
-pub const SKY_SHADERS: [(&str, &str); 56] = [
+pub const SKY_SHADERS: [(&str, &str); 59] = [
     ("edcas_noise.hlsl", include_str!("../shader_mods/edcas_noise.hlsl")),
     ("edcas_clouds.hlsl", include_str!("../shader_mods/edcas_clouds.hlsl")),
     ("edcas_clouds_final.hlsl", include_str!("../shader_mods/edcas_clouds_final.hlsl")),
@@ -512,6 +534,7 @@ pub const SKY_SHADERS: [(&str, &str); 56] = [
     ("edcas_post_dirtblur_h.hlsl", include_str!("../shader_mods/edcas_post_dirtblur_h.hlsl")),
     ("edcas_post_dirtblur_v.hlsl", include_str!("../shader_mods/edcas_post_dirtblur_v.hlsl")),
     ("edcas_star_mask.hlsl", include_str!("../shader_mods/edcas_star_mask.hlsl")),
+    ("edcas_disc_over.hlsl", include_str!("../shader_mods/edcas_disc_over.hlsl")),
     ("edcas_post_starlight.hlsl", include_str!("../shader_mods/edcas_post_starlight.hlsl")),
     ("edcas_post_flaregrid.hlsl", include_str!("../shader_mods/edcas_post_flaregrid.hlsl")),
     ("edcas_post_flaresum.hlsl", include_str!("../shader_mods/edcas_post_flaresum.hlsl")),
@@ -521,6 +544,8 @@ pub const SKY_SHADERS: [(&str, &str); 56] = [
     ("edcas_taa_ship_vs.hlsl", include_str!("../shader_mods/edcas_taa_ship_vs.hlsl")),
     ("edcas_taa_ship.hlsl", include_str!("../shader_mods/edcas_taa_ship.hlsl")),
     ("edcas_taa_way.hlsl", include_str!("../shader_mods/edcas_taa_way.hlsl")),
+    ("edcas_taa_hull.hlsl", include_str!("../shader_mods/edcas_taa_hull.hlsl")),
+    ("edcas_taa_planet.hlsl", include_str!("../shader_mods/edcas_taa_planet.hlsl")),
 ];
 
 /// SMAA's lookup textures for the post effects' anti-aliasing (`scripts/ed-shader/smaa_textures.py`, from SMAA's
@@ -535,7 +560,7 @@ pub const SMAA_TEXTURES: [(&str, &[u8]); 2] = [
 /// after an install or update compiles nothing. The cloud pass alone took 87 s there (the owner, 2026-12-02).
 /// 3DMigoto loads one only when its key is that of the text beside it ([`cache_key`]), so a wrong one costs a
 /// compile and nothing else; a test holds each to the embedded text.
-pub const SHADER_CACHES: [(&str, &[u8]); 44] = [
+pub const SHADER_CACHES: [(&str, &[u8]); 47] = [
     ("edcas_black_hole.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_black_hole.ps_5_0.8000.cache")),
     ("edcas_canopy_contact.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_canopy_contact.ps_5_0.8000.cache")),
     ("edcas_canopy_frost.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_canopy_frost.ps_5_0.8000.cache")),
@@ -573,6 +598,7 @@ pub const SHADER_CACHES: [(&str, &[u8]); 44] = [
     ("edcas_post_starlight.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_post_starlight.ps_5_0.8000.cache")),
     ("edcas_sky_vs.vs_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_sky_vs.vs_5_0.8000.cache")),
     ("edcas_star_mask.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_star_mask.ps_5_0.8000.cache")),
+    ("edcas_disc_over.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_disc_over.ps_5_0.8000.cache")),
     ("edcas_sun_ref.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_sun_ref.ps_5_0.8000.cache")),
     ("edcas_taa.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_taa.ps_5_0.8000.cache")),
     ("edcas_taa_move.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_taa_move.ps_5_0.8000.cache")),
@@ -580,6 +606,8 @@ pub const SHADER_CACHES: [(&str, &[u8]); 44] = [
     ("edcas_taa_ship.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_taa_ship.ps_5_0.8000.cache")),
     ("edcas_taa_ship_vs.vs_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_taa_ship_vs.vs_5_0.8000.cache")),
     ("edcas_taa_way.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_taa_way.ps_5_0.8000.cache")),
+    ("edcas_taa_hull.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_taa_hull.ps_5_0.8000.cache")),
+    ("edcas_taa_planet.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_taa_planet.ps_5_0.8000.cache")),
 ];
 
 /// The key EDCAS's 3DMigoto gives the compile of `name` (`CustomShaderCacheKey` in `ShaderCache.cpp` of

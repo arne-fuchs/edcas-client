@@ -15,7 +15,7 @@ pub(crate) fn dll_report(dir: &Path) -> String {
     let edup = slot.as_ref().is_ok_and(|b| is_edup_dll(b));
     let dll = match (migoto_dll(dir), &slot) {
         (_, Err(_)) => "no d3d11.dll".to_string(),
-        (None, Ok(b)) => format!("d3d11.dll is ED-UP's ({} bytes) and its {} chains to no dll in the game folder: no 3DMigoto runs", b.len(), EDUP_INIS.join(" / ")),
+        (None, Ok(b)) => format!("d3d11.dll is ED-UP's ({} bytes) and its {} chains to no dll in the game folder: no 3DMigoto runs", b.len(), edup_chain_file(dir)),
         (Some(name), Ok(b)) => {
             let what = if edup { format!("d3d11.dll is ED-UP's ({} bytes), chaining to {name}: ", b.len()) } else { String::new() };
             let dll = match fs::read(dir.join(&name)) {
@@ -135,9 +135,33 @@ pub(super) fn migoto_dll(dir: &Path) -> Option<String> {
     chainable(&chained).then_some(chained)
 }
 
+/// The ini file a player sets ED-UP's chain in (`real_dll` under `[advanced]`), named for the messages by the
+/// ED-UP found: since its 0.23.0 `edup.ini` in its own settings folder ([`EDUP_LOCAL_INIS`]; the game folder's
+/// `edvr.ini` is no longer read then, and a text that sent players there sent them to a file without effect), the
+/// folder itself when this game's is the only one there; up to 0.22 `edvr.ini` in the game folder; with neither
+/// found, both.
+pub(super) fn edup_chain_file(dir: &Path) -> String {
+    let installs: Vec<PathBuf> = edup_local_dirs(dir)
+        .into_iter()
+        .flat_map(|root| fs::read_dir(root).into_iter().flatten().flatten().map(|e| e.path()).collect::<Vec<_>>())
+        .filter(|install| EDUP_LOCAL_INIS.iter().any(|ini| install.join(ini).is_file()))
+        .collect();
+    match installs.as_slice() {
+        [one] => format!("edup.ini (in {})", one.display()),
+        [_, ..] => r"edup.ini (in %LOCALAPPDATA%\EDUP\, the folder of this game install)".to_string(),
+        [] if EDUP_INIS.iter().any(|ini| dir.join(ini).is_file()) => "edvr.ini (in the game folder)".to_string(),
+        [] => r"edup.ini (in %LOCALAPPDATA%\EDUP\<install>, ED-UP 0.23 and later) or edvr.ini (in the game folder, ED-UP 0.22 and older)".to_string(),
+    }
+}
+
 /// Why [`install`] and [`repair`] stop when ED-UP's `d3d11.dll` chains to no dll.
-pub(super) const EDUP_REFUSAL: &str = "ED-UP's d3d11.dll (the VR patch) is in the game folder and its edvr.ini chains to no other d3d11 mod. \
-    EDCAS doesn't move it aside (VR would stop working): set real_dll = d3d11_edcas.dll under [advanced] in edvr.ini, then press Update";
+pub(super) fn edup_refusal(dir: &Path) -> String {
+    let file = edup_chain_file(dir);
+    format!(
+        "ED-UP's d3d11.dll (the VR patch) is in the game folder and its {file} chains to no other d3d11 mod. \
+         EDCAS doesn't move it aside (VR would stop working): set real_dll = d3d11_edcas.dll under [advanced] in {file}, then press Update"
+    )
+}
 
 /// Whether the game folder's `d3d11.dll` is edloader's.
 pub(crate) fn edloader_in_place(dir: &Path) -> bool {
@@ -161,22 +185,25 @@ pub(super) fn is_edloader_dll(bytes: &[u8]) -> bool {
 /// is as EDCAS left it (or the mods aren't installed). EDHM_UI's install and repair write
 /// their own `d3d11.dll` and `d3dx.ini`: with their dll the shaders run but `edcas_params.txt`
 /// is never read; without the include nothing of EDCAS's runs at all.
-pub fn damage(dir: &Path) -> Vec<&'static str> {
+pub fn damage(dir: &Path) -> Vec<String> {
     if status(dir, VERSION) == Status::NotInstalled {
         return Vec::new();
     }
     let mut found = Vec::new();
     if migoto_dll(dir).is_none() {
-        found.push("ED-UP's d3d11.dll (the VR patch) is in place and its edvr.ini chains to no other d3d11 mod, so none of EDCAS's effects run: set real_dll = d3d11_edcas.dll under [advanced] in edvr.ini, then press Update");
+        let file = edup_chain_file(dir);
+        found.push(format!(
+            "ED-UP's d3d11.dll (the VR patch) is in place and its {file} chains to no other d3d11 mod, so none of EDCAS's effects run: set real_dll = d3d11_edcas.dll under [advanced] in {file}, then press Update"
+        ));
     } else if foreign_dll(dir) {
-        found.push("a d3d11.dll from another 3DMigoto is in place (EDHM's, or one left behind when EDHM was uninstalled), so EDCAS's per-planet values don't reach the game");
+        found.push("a d3d11.dll from another 3DMigoto is in place (EDHM's, or one left behind when EDHM was uninstalled), so EDCAS's per-planet values don't reach the game".into());
     }
     if let Some(ini) = read_ini(&dir.join("d3dx.ini")) {
         if !ini.split('\n').any(is_include) {
-            found.push("d3dx.ini no longer includes ShaderFixes\\edcas.ini, so none of EDCAS's effects run");
+            found.push("d3dx.ini no longer includes ShaderFixes\\edcas.ini, so none of EDCAS's effects run".into());
         }
         if get_option(&ini, "System", "params_file").is_none() {
-            found.push("d3dx.ini has no params_file line, so EDCAS's per-planet values don't reach the game");
+            found.push("d3dx.ini has no params_file line, so EDCAS's per-planet values don't reach the game".into());
         }
     }
     found
@@ -193,7 +220,7 @@ pub fn repair(dir: &Path) -> Result<Option<String>, String> {
         return Ok(None);
     }
     if migoto_dll(dir).is_none() {
-        return Err(EDUP_REFUSAL.into());
+        return Err(edup_refusal(dir));
     }
     if foreign_dll(dir) {
         let ours = fs::read(dir.join(EDCAS_DLL_COPY)).ok().filter(|b| is_edcas_dll(b)).ok_or("no copy of EDCAS's d3d11.dll to put back: press Update")?;
@@ -252,6 +279,38 @@ pub const CAMERA_ROWS_DLL_MARK: &[u8] = b"EDCAS camera rows: cb1 269 to 274 (gam
 /// Whether a `d3d11.dll` reads the camera from Elite's rows since build 27235210 ([`CAMERA_ROWS_DLL_MARK`]).
 pub(super) fn reads_new_camera_rows(bytes: &[u8]) -> bool {
     bytes.windows(CAMERA_ROWS_DLL_MARK.len()).any(|w| w == CAMERA_ROWS_DLL_MARK)
+}
+
+/// The text EDCAS's 3DMigoto carries since it can draw the ship's kit into the ship's hologram (0.43.436,
+/// `params-file.patch` HologramKit.cpp, `edcas_kit_marker`).
+pub const SHIP_KIT_DLL_MARK: &[u8] = b"EDCAS ship kit: drawn into the ship's hologram";
+
+/// Whether a `d3d11.dll` can draw the ship's kit into the ship's hologram ([`SHIP_KIT_DLL_MARK`]).
+pub fn draws_ship_kit(bytes: &[u8]) -> bool {
+    bytes.windows(SHIP_KIT_DLL_MARK.len()).any(|w| w == SHIP_KIT_DLL_MARK)
+}
+
+/// Whether the 3DMigoto the game loads is EDCAS's, but from before it could draw the ship's kit. Not part of
+/// [`runtime_outdated`]: who switched the kit off does not need the download. Reads the dll
+/// (megabytes): callers keep the answer a while.
+pub fn lacks_ship_kit(dir: &Path) -> bool {
+    migoto_dll(dir).and_then(|name| fs::read(dir.join(name)).ok()).is_some_and(|b| is_edcas_dll(&b) && !draws_ship_kit(&b))
+}
+
+/// What Settings says while the shader mods are not installed ([`ship_kit_problem`]).
+pub const SHIP_KIT_WAITS: &str = "Waits for EDCAS's shader mods: install them under Shader Mods";
+
+/// Why the ship's kit does not show in the ship's hologram of the game in `dir`, for the line under its switch;
+/// `None` when it does.
+pub fn ship_kit_problem(dir: &Path) -> Option<&'static str> {
+    if !crate::ground_tint::installed(dir) {
+        return Some(SHIP_KIT_WAITS);
+    }
+    match migoto_dll(dir).and_then(|name| fs::read(dir.join(name)).ok()) {
+        Some(b) if is_edcas_dll(&b) && draws_ship_kit(&b) => None,
+        Some(b) if is_edcas_dll(&b) => Some("⚠ Needs the newer 3DMigoto file. Close the game and press Update under Shader Mods"),
+        _ => Some("⚠ The game loads another program's d3d11.dll (often EDHM's installer puts its own back). Close the game and press Repair under Shader Mods"),
+    }
 }
 
 /// Whether a `d3d11.dll` knows the operators `&`, `|`, `^`, `~`, `<<` and `>>` in its ini

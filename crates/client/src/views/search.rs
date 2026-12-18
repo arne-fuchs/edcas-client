@@ -2,16 +2,23 @@
 //! shows a few matches of each kind; each other sub-tab searches one kind. Stations and
 //! Factions are their full views (pins, history, details), fed from the shared field.
 //! Stars finds the nearest known stars of a type, Bodies the nearest known planets of a
-//! class with filters; there the field is the reference system.
+//! class with filters; there the field is the reference system. Brokers lists what
+//! technology brokers sell, what one costs against the commander's materials and cargo, and
+//! the brokers nearest the commander that sell it. Services finds the stations nearest the
+//! commander with one service (a material trader of a kind, Interstellar Factors, a shipyard).
 
+mod brokers;
 mod gui;
+mod services;
+
+pub use brokers::station_search_error;
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use edcas_common::api::{
     star_size, FactionRank, FactionSearchResult, NearestCommodityQuery, NearestCommodityResult, NearestModuleResult,
-    BodyClassCatalog, NearestBodies, NearestStars, OutfittingModuleInfo, StarTypeCatalog, StarTypeGroup, PopularStation, PopularSystem, StationSuggestion, SystemSearchResult, SystemSuggestion,
+    BodyClassCatalog, NearestBodies, NearestStars, OutfittingModuleInfo, ShipInfo, ShipNearResponse, ShipNearRow, TechBrokerNearResponse, TechBrokerRow, ServiceNearResponse, ServiceRow, StarTypeCatalog, StarTypeGroup, PopularStation, PopularSystem, StationSuggestion, SystemSearchResult, SystemSuggestion,
 };
 
 use crate::api_client::{ApiClient, ServerMessage};
@@ -39,20 +46,27 @@ pub enum SearchTab {
     Factions,
     Commodities,
     Modules,
+    Ships,
     Stars,
     Bodies,
+    Brokers,
+    Services,
 }
 
 impl SearchTab {
-    pub const TABS: [SearchTab; 8] = [
+    /// The order of the buttons and of `[` / `]`: places, then what you buy, then services.
+    pub const TABS: [SearchTab; 11] = [
         SearchTab::All,
         SearchTab::Systems,
+        SearchTab::Stars,
+        SearchTab::Bodies,
         SearchTab::Stations,
         SearchTab::Factions,
         SearchTab::Commodities,
         SearchTab::Modules,
-        SearchTab::Stars,
-        SearchTab::Bodies,
+        SearchTab::Ships,
+        SearchTab::Brokers,
+        SearchTab::Services,
     ];
 
     pub fn label(self) -> &'static str {
@@ -63,8 +77,11 @@ impl SearchTab {
             SearchTab::Factions => "Factions",
             SearchTab::Commodities => "Commodities",
             SearchTab::Modules => "Modules",
+            SearchTab::Ships => "Ships",
             SearchTab::Stars => "Stars",
             SearchTab::Bodies => "Bodies",
+            SearchTab::Brokers => "Brokers",
+            SearchTab::Services => "Services",
         }
     }
 
@@ -76,7 +93,10 @@ impl SearchTab {
             SearchTab::Factions => "Search factions by name, Enter…",
             SearchTab::Commodities => "Commodity, e.g. Tritium…",
             SearchTab::Modules => "Module, e.g. Hpt_railgun…",
+            SearchTab::Ships => "Ship, e.g. Python, Panther or Type-9…",
             SearchTab::Stars | SearchTab::Bodies => "Reference system (empty: your current system), Enter…",
+            SearchTab::Brokers => "What a technology broker sells, e.g. SCO or Guardian…",
+            SearchTab::Services => "A station service, e.g. Material Trader or Interstellar Factors…",
         }
     }
 
@@ -566,6 +586,15 @@ pub struct SearchView {
     module_rows: Vec<NearestModuleResult>,
     module_slot: Slot<Vec<NearestModuleResult>>,
 
+    /// Every ship some shipyard lists, fetched once.
+    ships: Vec<ShipInfo>,
+    ships_slot: Slot<Vec<ShipInfo>>,
+    ships_asked: bool,
+    /// The ship (its lower-case code) whose nearest shipyards are shown.
+    ship: Option<String>,
+    ship_rows: Vec<ShipNearRow>,
+    ship_slot: Slot<ShipNearResponse>,
+
     /// The Stars sub-tab's reference system: what the field shows there.
     star_system: String,
     /// The type groups and types for the picker, fetched once.
@@ -595,6 +624,28 @@ pub struct SearchView {
     bodies_slot: Slot<NearestBodies>,
     /// The highlighted picker entry, while no results are shown.
     body_pick: usize,
+
+    /// Brokers: the picked item's catalogue key.
+    broker_item: Option<String>,
+    /// The highlighted entry of the item list.
+    broker_pick: usize,
+    /// Brokers and Services: only stations with this pad: 'L', 'M', or 'S' for any. Preset
+    /// from the ship on the first visit to either.
+    station_pad: Option<char>,
+    /// The system the shown stations are nearest to.
+    broker_from: String,
+    broker_rows: Vec<TechBrokerRow>,
+    broker_slot: Slot<TechBrokerNearResponse>,
+
+    /// Services: the picked service's key.
+    service: Option<&'static str>,
+    /// The highlighted entry of the service list.
+    service_pick: usize,
+    service_filters: services::ServiceFilters,
+    /// The system the shown stations are nearest to.
+    service_from: String,
+    service_rows: Vec<ServiceRow>,
+    service_slot: Slot<ServiceNearResponse>,
     clipboard: Option<arboard::Clipboard>,
 }
 
@@ -618,6 +669,14 @@ where
 
 fn take<T>(slot: &Slot<T>) -> Option<Result<T, String>> {
     slot.lock().unwrap().take()
+}
+
+/// How far from the commander the ship search looks (the server's own limit).
+const SHIP_RADIUS_LY: f64 = 1000.0;
+
+/// The lower-case words of a ship's name or code: `Type-9 Heavy` → `type`, `9`, `heavy`.
+fn ship_words(s: &str) -> Vec<String> {
+    s.split(|c: char| c.is_whitespace() || c == '_' || c == '-').filter(|w| !w.is_empty()).map(str::to_lowercase).collect()
 }
 
 fn contains_ci(haystack: &str, needle: &str) -> bool {
@@ -657,6 +716,12 @@ impl SearchView {
             module: None,
             module_rows: Vec::new(),
             module_slot: slot(),
+            ships: Vec::new(),
+            ships_slot: slot(),
+            ships_asked: false,
+            ship: None,
+            ship_rows: Vec::new(),
+            ship_slot: slot(),
             star_system: String::new(),
             star_catalog: None,
             star_catalog_slot: slot(),
@@ -677,6 +742,18 @@ impl SearchView {
             bodies: None,
             bodies_slot: slot(),
             body_pick: 0,
+            broker_item: None,
+            broker_pick: 0,
+            station_pad: None,
+            broker_from: String::new(),
+            broker_rows: Vec::new(),
+            broker_slot: slot(),
+            service: None,
+            service_pick: 0,
+            service_filters: services::ServiceFilters::default(),
+            service_from: String::new(),
+            service_rows: Vec::new(),
+            service_slot: slot(),
             clipboard: None,
         }
     }
@@ -695,11 +772,16 @@ impl SearchView {
             self.modules_asked = true;
             fetch(api, &self.modules_slot, |api| async move { api.outfitting_modules().await });
         }
+        if !self.ships_asked {
+            self.ships_asked = true;
+            fetch(api, &self.ships_slot, |api| async move { api.ships().await });
+        }
         match self.tab {
             SearchTab::Stations => stations.on_enter(api, journal),
             SearchTab::Factions => factions.on_enter(api),
             SearchTab::Stars => self.stars_enter(api, journal),
             SearchTab::Bodies => self.bodies_enter(api, journal),
+            SearchTab::Brokers | SearchTab::Services => self.preset_pad(journal),
             _ => {}
         }
     }
@@ -723,6 +805,11 @@ impl SearchView {
             }
             SearchTab::Bodies => {
                 self.bodies_enter(api, journal);
+                return;
+            }
+            SearchTab::Brokers | SearchTab::Services => {
+                // The field filters the item / service list; nothing is searched until one is picked.
+                self.preset_pad(journal);
                 return;
             }
             _ => {}
@@ -855,6 +942,165 @@ impl SearchView {
         self.copy_system_name(name);
     }
 
+    /// Opening Brokers or Services: the pad filter starts as the current ship's pad size.
+    fn preset_pad(&mut self, journal: &JournalData) {
+        if self.station_pad.is_none() {
+            self.station_pad = Some(journal.pilot.ship_pad_size);
+        }
+    }
+
+    /// The `pad` a station search asks for (see [`brokers::pad_param`]).
+    fn pad_param(&self, journal: &JournalData) -> Option<char> {
+        brokers::pad_param(self.station_pad.unwrap_or(journal.pilot.ship_pad_size))
+    }
+
+    /// The items the field's text matches (every item for none).
+    pub fn broker_items(&self) -> Vec<&'static edcas_common::tech_broker::BrokerItem> {
+        brokers::matching_items(edcas_common::tech_broker::catalogue(), &self.query)
+    }
+
+    /// The picked item.
+    fn broker_item(&self) -> Option<&'static edcas_common::tech_broker::BrokerItem> {
+        self.broker_item.as_deref().and_then(edcas_common::tech_broker::find_item)
+    }
+
+    /// Picks an item and searches its brokers.
+    fn pick_broker_item(&mut self, key: &str, api: &ApiClient, journal: &JournalData) {
+        self.broker_item = Some(key.to_string());
+        self.search_brokers(api, journal);
+    }
+
+    /// Sets the pad filter (Brokers and Services share it) and searches the open tab again.
+    fn set_station_pad(&mut self, pad: char, api: &ApiClient, journal: &JournalData) {
+        self.station_pad = Some(pad);
+        match self.tab {
+            SearchTab::Brokers if self.broker_item.is_some() => self.search_brokers(api, journal),
+            SearchTab::Services if self.service.is_some() => self.search_services(api, journal),
+            _ => {}
+        }
+    }
+
+    /// Searches the brokers nearest the commander that sell the picked item.
+    fn search_brokers(&mut self, api: &ApiClient, journal: &JournalData) {
+        let Some(item) = self.broker_item() else {
+            self.status = "Pick an item first".into();
+            return;
+        };
+        let Some(system) = journal.current_system.as_ref().map(|s| s.name.trim().to_string()).filter(|s| !s.is_empty()) else {
+            self.status = "Your current system isn't known yet — start the game first".into();
+            return;
+        };
+        let types: Vec<String> = item.broker_types().iter().map(|t| t.code().to_string()).collect();
+        let pad = self.pad_param(journal);
+        self.broker_rows.clear();
+        self.broker_from = system.clone();
+        self.selected = 0;
+        self.loading = true;
+        self.status = format!("{} brokers nearest {system}…", brokers::types_text(item));
+        fetch(api, &self.broker_slot, move |api| async move {
+            api.nearest_tech_brokers(&system, &types, pad, 25).await.map_err(|e| anyhow::anyhow!(station_search_error(&e)))
+        });
+    }
+
+    /// The services the field's text matches (every service for none).
+    pub fn service_items(&self) -> Vec<&'static edcas_common::station_service::Service> {
+        services::matching_services(&self.query)
+    }
+
+    /// The picked service.
+    fn service(&self) -> Option<&'static edcas_common::station_service::Service> {
+        self.service.and_then(edcas_common::station_service::find)
+    }
+
+    /// Picks a service and searches its stations; another service starts with all kinds.
+    fn pick_service(&mut self, key: &'static str, api: &ApiClient, journal: &JournalData) {
+        if self.service != Some(key) {
+            self.service_filters.kind = None;
+        }
+        self.service = Some(key);
+        self.search_services(api, journal);
+    }
+
+    /// Changes the Services filters and searches again.
+    fn set_service_filters(&mut self, filters: services::ServiceFilters, api: &ApiClient, journal: &JournalData) {
+        if filters != self.service_filters {
+            self.service_filters = filters;
+            if self.service.is_some() {
+                self.search_services(api, journal);
+            }
+        }
+    }
+
+    /// Opens Services on `service` (a key of `SERVICES`) with one kind or all and no other
+    /// filter but the pad, and searches, from another tab (the inventory's "nearest trader"
+    /// links).
+    pub fn open_service(
+        &mut self,
+        service: &str,
+        kind: Option<&str>,
+        api: &ApiClient,
+        journal: &JournalData,
+        stations: &mut StationsView,
+        factions: &mut FactionsView,
+    ) {
+        let Some(found) = edcas_common::station_service::find(service) else {
+            return;
+        };
+        self.set_tab(SearchTab::Services, api, journal, stations, factions);
+        self.preset_pad(journal);
+        self.query.clear();
+        self.service = Some(found.key);
+        self.service_pick = 0;
+        // The plain nearest station: space / surface and arrival filters set earlier are dropped.
+        let kind = kind.map(|k| k.trim().to_lowercase()).filter(|k| !k.is_empty());
+        self.service_filters = services::ServiceFilters { kind, ..Default::default() };
+        self.search_services(api, journal);
+        // The results are what was asked for: w/s and Enter go to them, not into the field.
+        self.focus_field = false;
+    }
+
+    /// Searches the stations nearest the commander with the picked service.
+    fn search_services(&mut self, api: &ApiClient, journal: &JournalData) {
+        let Some(service) = self.service() else {
+            self.status = "Pick a service first".into();
+            return;
+        };
+        let Some(system) = journal.current_system.as_ref().map(|s| s.name.trim().to_string()).filter(|s| !s.is_empty()) else {
+            self.status = "Your current system isn't known yet — start the game first".into();
+            return;
+        };
+        let f = self.service_filters.clone();
+        let pad = self.pad_param(journal);
+        self.service_rows.clear();
+        self.service_from = system.clone();
+        self.selected = 0;
+        self.loading = true;
+        self.status = format!("{} nearest {system}…", services::search_what(service, f.kind.as_deref()));
+        let key = service.key;
+        fetch(api, &self.service_slot, move |api| async move {
+            api.nearest_services(&system, key, &f.kinds(), pad, f.placement, f.max_ls.map(f64::from), 25)
+                .await
+                .map_err(|e| anyhow::anyhow!(station_search_error(&e)))
+        });
+    }
+
+    /// Row `i` of the open station list (Brokers or Services): market id, station, system.
+    fn station_row(&self, i: usize) -> Option<(i64, String, String)> {
+        match self.tab {
+            SearchTab::Brokers => self.broker_rows.get(i).map(|r| (r.market_id, r.station_name.clone(), r.system_name.clone())),
+            SearchTab::Services => self.service_rows.get(i).map(|r| (r.market_id, r.station_name.clone(), r.system_name.clone())),
+            _ => None,
+        }
+    }
+
+    /// Copies the selected Brokers / Services station's system name.
+    fn copy_station_system(&mut self) {
+        let Some((_, _, system)) = self.station_row(self.selected) else {
+            return;
+        };
+        self.copy_system_name(system.trim().to_string());
+    }
+
     fn copy_system_name(&mut self, name: String) {
         if self.clipboard.is_none() {
             self.clipboard = arboard::Clipboard::new().ok();
@@ -924,6 +1170,11 @@ impl SearchView {
                     self.pick_module(&name, api, journal);
                 }
             }
+            SearchTab::Ships => {
+                if let Some(code) = self.ship_matches(1).first().map(|s| s.name.clone()) {
+                    self.pick_ship(&code, api, journal);
+                }
+            }
             SearchTab::Stars => {
                 if self.star_choice.is_none() {
                     if let Some((c, _)) = self.star_choices().get(self.star_pick).cloned() {
@@ -941,6 +1192,19 @@ impl SearchView {
                     }
                 }
                 self.search_bodies(api, journal);
+            }
+            SearchTab::Brokers => {
+                let items = self.broker_items();
+                if let Some(item) = items.get(self.broker_pick.min(items.len().saturating_sub(1))) {
+                    let key = item.key.clone();
+                    self.pick_broker_item(&key, api, journal);
+                }
+            }
+            SearchTab::Services => {
+                let items = self.service_items();
+                if let Some(s) = items.get(self.service_pick.min(items.len().saturating_sub(1))) {
+                    self.pick_service(s.key, api, journal);
+                }
             }
         }
     }
@@ -1002,6 +1266,45 @@ impl SearchView {
         fetch(api, &self.module_slot, move |api| async move { api.nearest_outfitting(&name, &system, 20).await });
     }
 
+    /// Shows the shipyards nearest the commander that sell the ship with `code`.
+    fn pick_ship(&mut self, code: &str, api: &ApiClient, journal: &JournalData) {
+        let Some(system) = journal.current_system.as_ref().map(|s| s.name.clone()) else {
+            self.status = "Your current system isn't known yet — start the game first".into();
+            return;
+        };
+        let name = edcas_common::names::ship(code);
+        self.ship = Some(code.to_string());
+        self.query = name.clone();
+        self.ship_rows.clear();
+        self.selected = 0;
+        self.loading = true;
+        self.status = format!("Shipyards selling {name} nearest {system}…");
+        let code = code.to_string();
+        fetch(api, &self.ship_slot, move |api| async move { api.ship_near(&code, &system, SHIP_RADIUS_LY, 20).await });
+    }
+
+    /// Ships whose game name ("Type-9 Heavy", never the journal's code) holds every word
+    /// of the field's text, the most listed first. Hyphens count as spaces, so "type-9",
+    /// "type 9" and "type9" all find the Type-9.
+    fn ship_matches(&self, n: usize) -> Vec<&ShipInfo> {
+        let words = ship_words(&self.query);
+        if words.is_empty() {
+            return Vec::new();
+        }
+        let mut hits: Vec<&ShipInfo> = self
+            .ships
+            .iter()
+            .filter(|s| {
+                let name = ship_words(&edcas_common::names::ship(&s.name));
+                let (spaced, joined) = (name.join(" "), name.concat());
+                words.iter().all(|w| spaced.contains(w.as_str()) || joined.contains(w.as_str()))
+            })
+            .collect();
+        hits.sort_by_key(|s| std::cmp::Reverse(s.market_count));
+        hits.truncate(n);
+        hits
+    }
+
     /// Commodities whose name contains the field's text, those starting with it first.
     fn commodity_matches(&self, n: usize) -> Vec<&'static str> {
         let q = self.query.trim().to_lowercase();
@@ -1050,6 +1353,30 @@ impl SearchView {
                     self.modules_asked = false;
                     self.status = format!("Couldn't load the module list: {e}");
                 }
+            }
+        }
+        if let Some(r) = take(&self.ships_slot) {
+            match r {
+                Ok(s) => self.ships = s,
+                Err(e) => {
+                    self.ships_asked = false;
+                    self.status = format!("Couldn't load the ship list: {e}");
+                }
+            }
+        }
+        if let Some(r) = take(&self.ship_slot) {
+            self.loading = false;
+            match r {
+                Ok(resp) => {
+                    let name = self.ship.as_deref().map(edcas_common::names::ship).unwrap_or_default();
+                    self.status = match (resp.reference_found, resp.rows.is_empty()) {
+                        (false, _) => "Your current system isn't in the database yet".to_string(),
+                        (true, true) => format!("No shipyard within {SHIP_RADIUS_LY:.0} ly is known to sell {name}"),
+                        _ => String::new(),
+                    };
+                    self.ship_rows = resp.rows;
+                }
+                Err(e) => self.status = format!("Search failed: {e}"),
             }
         }
         if let Some(r) = take(&self.matches_slot) {
@@ -1134,6 +1461,49 @@ impl SearchView {
                 Err(e) => self.status = e,
             }
         }
+        if let Some(r) = take(&self.broker_slot) {
+            self.loading = false;
+            match r {
+                Ok(resp) => {
+                    let from = self.broker_from.clone();
+                    self.status = if !resp.reference_found {
+                        format!("The server doesn't know your current system, {from}, yet")
+                    } else if resp.rows.is_empty() {
+                        let types = self.broker_item().map(brokers::types_text).unwrap_or_default();
+                        format!("No {types} broker is known near {from} with a pad for your ship")
+                    } else {
+                        String::new()
+                    };
+                    self.broker_rows = resp.rows;
+                }
+                Err(e) => {
+                    self.broker_rows.clear();
+                    self.status = e;
+                }
+            }
+        }
+        if let Some(r) = take(&self.service_slot) {
+            self.loading = false;
+            match r {
+                Ok(resp) => {
+                    let from = self.service_from.clone();
+                    self.status = if !resp.reference_found {
+                        format!("The server doesn't know your current system, {from}, yet")
+                    } else if resp.rows.is_empty() {
+                        let what = self.service().map(|s| services::search_what(s, self.service_filters.kind.as_deref())).unwrap_or_default();
+                        let pad = self.station_pad.and_then(brokers::pad_param);
+                        services::none_found(&what, &from, &self.service_filters, pad)
+                    } else {
+                        String::new()
+                    };
+                    self.service_rows = resp.rows;
+                }
+                Err(e) => {
+                    self.service_rows.clear();
+                    self.status = e;
+                }
+            }
+        }
         if let Some(r) = take(&self.module_slot) {
             self.loading = false;
             match r {
@@ -1194,8 +1564,16 @@ impl SearchView {
             SearchTab::Commodities => self.commodity_rows.len(),
             SearchTab::Modules if self.module_rows.is_empty() => self.module_matches(TAB_ROWS).len(),
             SearchTab::Modules => self.module_rows.len(),
+            SearchTab::Ships if self.ship_rows.is_empty() => self.ship_matches(TAB_ROWS).len(),
+            SearchTab::Ships => self.ship_rows.len(),
             SearchTab::Stars => return self.stars_key(key, api, journal),
             SearchTab::Bodies => return self.bodies_key(key, api, journal),
+            SearchTab::Brokers | SearchTab::Services => {
+                if key.code == KeyCode::Enter && self.station_row(self.selected).is_some() {
+                    return self.open_station_row(self.selected, api, journal, stations, factions);
+                }
+                return self.picker_key(key, api, journal);
+            }
             _ => 0,
         };
         match key.code {
@@ -1283,6 +1661,63 @@ impl SearchView {
         ViewEvent::Consumed
     }
 
+    /// Brokers and Services without a focused field: w/s move through the stations (or the
+    /// item / service list while there are none), Enter picks the highlighted entry (opening
+    /// a station is [`Self::list_key`]'s), `c` copies the system name.
+    fn picker_key(&mut self, key: &KeyEvent, api: &ApiClient, journal: &JournalData) -> ViewEvent {
+        let (results, entries) = match self.tab {
+            SearchTab::Services => (self.service_rows.len(), self.service_items().len()),
+            _ => (self.broker_rows.len(), self.broker_items().len()),
+        };
+        let picking = results == 0;
+        let pick = match self.tab {
+            SearchTab::Services => &mut self.service_pick,
+            _ => &mut self.broker_pick,
+        };
+        match key.code {
+            KeyCode::Char('w') | KeyCode::Up => {
+                if picking {
+                    *pick = pick.saturating_sub(1);
+                } else {
+                    self.selected = self.selected.saturating_sub(1);
+                }
+            }
+            KeyCode::Char('s') | KeyCode::Down => {
+                if picking {
+                    if *pick + 1 < entries {
+                        *pick += 1;
+                    }
+                } else if self.selected + 1 < results {
+                    self.selected += 1;
+                }
+            }
+            KeyCode::Enter if picking => match self.tab {
+                SearchTab::Services => {
+                    if let Some(k) = self.service_items().get(self.service_pick).map(|s| s.key) {
+                        self.pick_service(k, api, journal);
+                    }
+                }
+                _ => {
+                    if let Some(k) = self.broker_items().get(self.broker_pick).map(|i| i.key.clone()) {
+                        self.pick_broker_item(&k, api, journal);
+                    }
+                }
+            },
+            KeyCode::Char('c') => self.copy_station_system(),
+            _ => return ViewEvent::None,
+        }
+        ViewEvent::Consumed
+    }
+
+    /// Opens Brokers / Services station `i` in the Stations sub-tab.
+    fn open_station_row(&mut self, i: usize, api: &ApiClient, journal: &JournalData, stations: &mut StationsView, factions: &mut FactionsView) -> ViewEvent {
+        self.selected = i;
+        if let Some((market_id, name, _)) = self.station_row(i) {
+            self.open_station(market_id, &name, api, journal, stations, factions);
+        }
+        ViewEvent::Consumed
+    }
+
     /// Shows result `i`'s system on the galaxy map.
     fn open_body_row(&mut self, i: usize) -> ViewEvent {
         self.selected = i;
@@ -1331,6 +1766,16 @@ impl SearchView {
                     self.open_station(r.market_id, &r.station_name, api, journal, stations, factions);
                 }
             }
+            SearchTab::Ships if self.ship_rows.is_empty() => {
+                if let Some(code) = self.ship_matches(TAB_ROWS).get(i).map(|s| s.name.clone()) {
+                    self.pick_ship(&code, api, journal);
+                }
+            }
+            SearchTab::Ships => {
+                if let Some(r) = self.ship_rows.get(i).cloned() {
+                    self.open_station(r.market_id, &r.station_name, api, journal, stations, factions);
+                }
+            }
             _ => {}
         }
         ViewEvent::Consumed
@@ -1370,6 +1815,8 @@ impl SearchView {
             SearchTab::Factions => &[("/", "search"), ("[ ]", "kind"), ("w/s", "navigate"), ("tab", "panel"), ("a/d", "sub-tabs"), ("c", "copy system"), ("p", "pin")],
             SearchTab::Stars => &[("/", "reference system"), ("[ ]", "kind"), ("w/s", "navigate"), ("enter", "search / map"), ("c", "copy system"), ("m", "main star only")],
             SearchTab::Bodies => &[("/", "reference system"), ("[ ]", "kind"), ("w/s", "navigate"), ("enter", "search / map"), ("c", "copy system")],
+            SearchTab::Brokers => &[("/", "filter items"), ("[ ]", "kind"), ("w/s", "navigate"), ("enter", "pick / open"), ("c", "copy system")],
+            SearchTab::Services => &[("/", "filter services"), ("[ ]", "kind"), ("w/s", "navigate"), ("enter", "pick / open"), ("c", "copy system")],
             _ => &[("/", "search"), ("[ ]", "kind"), ("w/s", "navigate"), ("enter", "open")],
         }
     }

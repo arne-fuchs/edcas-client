@@ -4,9 +4,10 @@ use edcas_common::api::{
     GalaxySample, GalaxySystem, InfluencePoint, MultiCommodityQuery, MultiCommodityResult, NearestCommodityQuery,
     NearestCommodityResult, StationQuery, StationResponse, StationSearchResult, SystemResponse,
     SystemSuggestion, TradeLoopResponse, TradeRouteResponse, FactionRank, FactionSearchResult,
-    NearestModuleResult, NearestStars, OutfittingModuleInfo, BodyClassCatalog, NearestBodies, StarTypeCatalog, PopularStation, PopularSystem, StationSuggestion,
+    NearestModuleResult, NearestStars, OutfittingModuleInfo, ShipInfo, ShipNearResponse, TechBrokerNearResponse, ServiceNearResponse, BodyClassCatalog, NearestBodies, StarTypeCatalog, PopularStation, PopularSystem, StationSuggestion,
     SystemSearchResult,
 };
+use edcas_common::station_service::Placement;
 
 // ─── Native (async) implementation ────────────────────────────────────────────
 
@@ -600,6 +601,95 @@ impl ApiClient {
     /// Every module some station sells, with how many stations do.
     pub async fn outfitting_modules(&self) -> anyhow::Result<Vec<OutfittingModuleInfo>> {
         self.get_json("/api/v1/outfitting/modules", &[], "outfitting modules").await
+    }
+
+    /// Every ship type the shipyards list (seen in the last 30 days), with how many do.
+    pub async fn ships(&self) -> anyhow::Result<Vec<ShipInfo>> {
+        self.get_json("/api/v1/ships", &[], "ships").await
+    }
+
+    /// `GET /api/v1/ship-near`: the shipyards nearest `reference_system` that sell `ship`
+    /// (its lower-case code), within `max_ly`, nearest first.
+    pub async fn ship_near(&self, ship: &str, reference_system: &str, max_ly: f64, limit: u32) -> anyhow::Result<ShipNearResponse> {
+        let query = [
+            ("ship", ship.to_string()),
+            ("reference_system", reference_system.to_string()),
+            ("max_ly", max_ly.to_string()),
+            ("limit", limit.to_string()),
+        ];
+        self.get_json("/api/v1/ship-near", &query, "ship near").await
+    }
+
+    /// `GET /api/v1/nearest-tech-brokers`: stations with a technology broker nearest
+    /// `reference_system`, kept to `types` (any when empty) and to stations with a `pad`
+    /// (`L`/`M`). A refusal comes back as a [`ServerMessage`]: a 404 is a server without
+    /// this search (see [`crate::views::search::station_search_error`]).
+    pub async fn nearest_tech_brokers(
+        &self,
+        reference_system: &str,
+        types: &[String],
+        pad: Option<char>,
+        limit: u32,
+    ) -> anyhow::Result<TechBrokerNearResponse> {
+        let mut query = vec![("reference_system", reference_system.to_string()), ("limit", limit.to_string())];
+        if !types.is_empty() {
+            query.push(("type", types.join(",")));
+        }
+        if let Some(pad) = pad {
+            query.push(("pad", pad.to_string()));
+        }
+        self.get_station_search("/api/v1/nearest-tech-brokers", &query, "nearest_tech_brokers").await
+    }
+
+    /// `GET /api/v1/nearest-services`: stations with `service` (a key of
+    /// `station_service::SERVICES`) nearest `reference_system`, kept to `kinds` (any when
+    /// empty), to stations with a `pad` (`L`/`M`), in space or on a surface, and at most
+    /// `max_ls` from the arrival star. Refusals as [`Self::nearest_tech_brokers`].
+    #[allow(clippy::too_many_arguments)]
+    pub async fn nearest_services(
+        &self,
+        reference_system: &str,
+        service: &str,
+        kinds: &[String],
+        pad: Option<char>,
+        placement: Placement,
+        max_ls: Option<f64>,
+        limit: u32,
+    ) -> anyhow::Result<ServiceNearResponse> {
+        let mut query = vec![
+            ("reference_system", reference_system.to_string()),
+            ("service", service.to_string()),
+            ("limit", limit.to_string()),
+        ];
+        if !kinds.is_empty() {
+            query.push(("type", kinds.join(",")));
+        }
+        if let Some(pad) = pad {
+            query.push(("pad", pad.to_string()));
+        }
+        if placement != Placement::Any {
+            query.push(("placement", placement.code().to_string()));
+        }
+        if let Some(ls) = max_ls {
+            query.push(("max_ls", ls.to_string()));
+        }
+        self.get_station_search("/api/v1/nearest-services", &query, "nearest_services").await
+    }
+
+    /// A station search whose refusal keeps the server's status and text as a
+    /// [`ServerMessage`], so the view can tell an old server (404) from a busy one.
+    async fn get_station_search<T: serde::de::DeserializeOwned>(&self, path: &str, query: &[(&str, String)], what: &str) -> anyhow::Result<T> {
+        let url = format!("{}{path}", self.base_url);
+        debug!(url, ?query, "API call: {what}");
+        let resp = self.client.get(&url).query(query).send().await?;
+        let status = resp.status();
+        if status.is_success() {
+            Ok(resp.json().await?)
+        } else {
+            let text = resp.text().await.unwrap_or_default();
+            warn!(url, %status, text, "API response: {what} failed");
+            Err(ServerMessage::new(status.as_u16(), &text).into())
+        }
     }
 
     /// The stations nearest `reference_system` that sell `module`.

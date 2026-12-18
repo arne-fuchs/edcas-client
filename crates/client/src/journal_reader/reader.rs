@@ -30,6 +30,8 @@ pub struct Place {
     /// In witch space, between systems ([`JournalData::witch_space`]; not the countdown): the
     /// class of the star being jumped to, for its light to fade in at arrival.
     pub jump: Option<String>,
+    /// The system the pending hyperspace jump goes to, from its countdown on; `None` without one.
+    pub jump_system: Option<i64>,
     pub bodies: Vec<BodyScan>,
     /// The current system's name, cut from the bodies' names by the in-game info panel
     /// ([`crate::info_panel`]); empty when unknown.
@@ -38,6 +40,9 @@ pub struct Place {
     /// panel looks up the commander's finds and what can grow here with them.
     pub system_address: i64,
     pub position: Option<[f32; 3]>,
+    /// The current system is inhabited (`Population` above 0): its bodies' `WasDiscovered: false`
+    /// is then pre-charting, not a first find ([`Discovery::standing`]).
+    pub populated: bool,
     /// What the scans say of life on the body of [`Self::near_body_name`]; `None` away from
     /// a scanned body.
     pub near_signs: Option<Signs>,
@@ -86,10 +91,12 @@ impl Place {
             body_name: data.body_name_here().to_string(),
             near_body_name: data.status.body_name.clone(),
             jump: data.witch_space.then(|| data.jump_star_class.clone()),
+            jump_system: data.jump_system(),
             bodies: data.bodies.clone(),
             system_name: data.current_system.as_ref().map(|s| s.name.clone()).unwrap_or_default(),
             system_address: data.current_system.as_ref().map_or(0, |s| s.system_address),
             position: data.current_system.as_ref().and_then(|s| s.star_pos),
+            populated: data.current_system.as_ref().is_some_and(|s| s.population > 0),
             route_ahead: data.current_system.as_ref().and_then(|here| data.route.iter().position(|s| s.system_address == here.system_address)).map(|i| data.route[i + 1..].to_vec()).unwrap_or_default(),
             bio_bodies: data.bodies.iter().filter_map(|b| Signs::of(data, b.body_id).bio.filter(|n| *n > 0).map(|n| (b.body_id, n))).collect(),
             sampling: data.sampling.clone(),
@@ -538,6 +545,14 @@ pub(super) fn backfill_current_system(dir: &Path, data: &mut JournalData) {
             earlier.saa_data.len()
         );
     }
+    merge_earlier_scans(data, earlier);
+    // The walk ends at this visit's arrival: the visits before it come through the scan index.
+    data.needs_history = true;
+}
+
+/// Adds older scans of the current system to `data`: what `data` holds wins, the older
+/// journals only fill in what it hasn't.
+pub(super) fn merge_earlier_scans(data: &mut JournalData, earlier: JournalData) {
     for body in earlier.bodies {
         match data.bodies.iter_mut().find(|b| b.body_id == body.body_id) {
             Some(current) => {
@@ -705,6 +720,17 @@ pub(super) fn watch_latest_file(
     publish(sinks, data);
     let mut last_status_mtime = mtime_of("Status.json");
     let mut status_seq: u64 = 0;
+    // The scan index's first build reads every journal (1.4 GB, 1,961 journals: 3.1 s from
+    // disk, 0.9 s from the cache in a release build, 2026-12-17), so it runs on a thread of
+    // its own and the reader goes on meanwhile; earlier visits wait for it.
+    let mut scan_index: Option<ScanIndex> = None;
+    let (index_tx, index_rx) = mpsc::channel();
+    let index_dir = dir.to_path_buf();
+    thread::spawn(move || {
+        let mut index = ScanIndex::default();
+        index.refresh(&find_all_journal_files(&index_dir));
+        let _ = index_tx.send(index);
+    });
 
     loop {
         if stop_flag.load(Ordering::SeqCst) {
@@ -769,6 +795,14 @@ pub(super) fn watch_latest_file(
                     }
                 }
             }
+        }
+
+        // An arrival: the commander's scans of this system from visits before this one.
+        if scan_index.is_none() {
+            scan_index = index_rx.try_recv().ok();
+        }
+        if let Some(index) = scan_index.as_mut().filter(|_| data.needs_history) {
+            changed |= backfill_earlier_visits(dir, data, index);
         }
 
         // ── Inventory JSON files ──────────────────────────────────

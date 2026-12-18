@@ -177,7 +177,8 @@ fn coverage_reads_in_words() {
 
 #[test]
 fn brackets_cycle_the_sub_tabs() {
-    assert_eq!(SearchTab::TABS[(SearchTab::All.index() as isize - 1).rem_euclid(8) as usize], SearchTab::Bodies);
+    let n = SearchTab::TABS.len() as isize;
+    assert_eq!(SearchTab::TABS[(SearchTab::All.index() as isize - 1).rem_euclid(n) as usize], SearchTab::Services);
     assert_eq!(SearchTab::TABS[SearchTab::Stars.index() + 1], SearchTab::Bodies);
     assert!(!SearchTab::Stars.live() && !SearchTab::Bodies.live());
     assert!(SearchTab::Bodies.takes_reference() && !SearchTab::Commodities.takes_reference());
@@ -318,4 +319,57 @@ fn body_refusals_read_as_their_own_text() {
     assert!(body_error(&anyhow::anyhow!("connection refused"), "Sol").starts_with("Search failed: "));
     assert_eq!(known_bodies_line(32_592), "32,592 known planets of this kind");
     assert_eq!(known_bodies_line(1), "1 known planet of this kind");
+}
+
+#[test]
+fn the_buttons_run_places_then_purchases_then_services() {
+    let labels: Vec<&str> = SearchTab::TABS.iter().map(|t| t.label()).collect();
+    assert_eq!(labels, ["All", "Systems", "Stars", "Bodies", "Stations", "Factions", "Commodities", "Modules", "Ships", "Brokers", "Services"]);
+    // `]` walks the buttons in that order and wraps; every tab is listed once.
+    for (i, t) in SearchTab::TABS.iter().enumerate() {
+        assert_eq!(t.index(), i);
+    }
+    assert_eq!(SearchTab::default(), SearchTab::TABS[0]);
+}
+
+fn ship_list() -> Vec<ShipInfo> {
+    let s = |name: &str, market_count| ShipInfo { name: name.into(), market_count };
+    vec![s("python", 400), s("python_nx", 60), s("panthermkii", 30), s("type9", 500), s("type9_military", 90), s("anaconda", 800)]
+}
+
+#[test]
+fn ships_are_found_by_their_game_names_most_listed_first() {
+    let mut view = SearchView::new();
+    view.ships = ship_list();
+    let codes = |view: &SearchView| view.ship_matches(10).iter().map(|s| s.name.clone()).collect::<Vec<_>>();
+    view.query = "python".into();
+    assert_eq!(codes(&view), ["python", "python_nx"]);
+    view.query = "PANTHER".into();
+    assert_eq!(codes(&view), ["panthermkii"]);
+    // "type-9" and "type 9" both find the Type-9 Heavy; the military one is the Type-10.
+    for q in ["type-9", "type 9", "type9", "Type-9 Heavy"] {
+        view.query = q.into();
+        assert_eq!(codes(&view), ["type9"], "query {q}");
+    }
+    view.query = "type-10".into();
+    assert_eq!(codes(&view), ["type9_military"]);
+    view.query = "  ".into();
+    assert!(codes(&view).is_empty());
+}
+
+#[test]
+fn a_shipyard_row_shows_system_distance_pad_and_age() {
+    let now = chrono::Utc::now();
+    let row = ShipNearRow {
+        market_id: 1,
+        system_address: 2,
+        system_name: "Sol".into(),
+        station_name: "Daedalus".into(),
+        station_type: None,
+        distance_ly: 12.34,
+        has_large_pad: true,
+        has_medium_pad: true,
+        updated_at: now - chrono::Duration::hours(5),
+    };
+    assert_eq!(gui::ship_row_line(&row, now), "Sol · 12.3 ly · pad L · seen 5 h ago");
 }

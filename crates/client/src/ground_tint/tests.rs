@@ -162,7 +162,7 @@ fn the_file_keeps_the_lines_that_are_not_written_now() {
     let star = StarLight { colour: [1.9, 0.8, 0.2], strength: 1.0, rainbow: false };
     let text = params_text(existing, &Look { tint: tinted, clouds: cloudy, dust: Dust::NONE, detail: Detail::NONE, star, hud: HudLook { gauges: [[1.0, 0.0, 0.0, 0.0], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4]], ..HudLook::NONE }, disc: black_hole::Disc::NONE, post: PostLook::NONE, panel: PanelLook::NONE });
     let names: Vec<_> = text.lines().filter_map(|l| l.split_once(" = ")).map(|(n, _)| n).collect();
-    assert_eq!(names, ["x500", "y500", "z500", "w500", "x503", "y503", "z503", "w503", "x504", "y504", "w504", "z505", "x501", "y501", "z501", "w501", "x502", "y502", "z502", "x550", "y550", "z550", "w550", "x507", "w507", "y507", "x508", "x509", "w509", "x521", "y521", "z521", "w521", "x529", "y529", "z529", "w529", "x530", "y530", "z530", "w530", "x522", "x515", "x531", "x511", "z511", "x520", "w520", "x526", "y526", "z526", "w526", "x527", "x533", "y533", "z533", "w533", "x535", "y535", "z535", "w535", "x536", "y536", "z536", "w536", "x537", "y537", "z537", "w537", "x538", "y538", "z538", "w538", "x539", "y539", "z539", "w539", "x534", "y534", "x542", "y542", "x543", "y543", "y540", "z540", "w540", "y541", "z541", "w541", "y544", "z544", "w544", "y545", "z545", "w545", "y546", "z546", "w546", "x547", "y547", "z547", "w547", "x548", "y548", "z548", "w548", "x549", "y549", "z549", "w549", "x554", "y554", "z554", "w554", "y592", "z592", "w592", "x555", "y555", "z555", "w555", "y593", "z593", "w593", "x556", "y556", "z556", "w556", "y594", "z594", "w594", "x557", "y557", "z557", "w557", "y595", "z595", "w595", "x558", "y558", "z558", "w558", "y596", "z596", "w596", "x559", "y559", "z559", "w559", "y597", "z597", "w597", "x598", "y598", "z598", "w598", "y599", "z599", "w599", "y613", "z613", "w613", "x551", "x553", "$\\ShaderFixes\\edcas.ini\\post_w602", "$\\ShaderFixes\\edcas.ini\\post_x602", "$\\ShaderFixes\\edcas.ini\\post_y602", "$\\ShaderFixes\\edcas.ini\\post_z602", "$\\ShaderFixes\\edcas.ini\\post_z611", "$\\ShaderFixes\\edcas.ini\\post_w600", "$\\ShaderFixes\\edcas.ini\\post_y603", "$\\ShaderFixes\\edcas.ini\\post_z603", "$\\ShaderFixes\\edcas.ini\\post_y600", "$\\ShaderFixes\\edcas.ini\\post_w603", "$\\ShaderFixes\\edcas.ini\\post_z600", "$\\ShaderFixes\\edcas.ini\\post_x601", "$\\ShaderFixes\\edcas.ini\\post_z601", "$\\ShaderFixes\\edcas.ini\\post_x600", "$\\ShaderFixes\\edcas.ini\\post_x603", "$\\ShaderFixes\\edcas.ini\\post_y601", "$\\ShaderFixes\\edcas.ini\\post_x607", "$\\ShaderFixes\\edcas.ini\\post_z609", "$\\ShaderFixes\\edcas.ini\\post_x610", "$\\ShaderFixes\\edcas.ini\\post_y610", "$\\ShaderFixes\\edcas.ini\\post_z610", "$\\ShaderFixes\\edcas.ini\\post_x609", "$\\ShaderFixes\\edcas.ini\\post_y609", "$\\ShaderFixes\\edcas.ini\\post_x611", "$\\ShaderFixes\\edcas.ini\\post_y611", "$\\ShaderFixes\\edcas.ini\\post_x604", "$\\ShaderFixes\\edcas.ini\\post_y604", "$\\ShaderFixes\\edcas.ini\\post_z604", "$\\ShaderFixes\\edcas.ini\\post_x605", "$\\ShaderFixes\\edcas.ini\\post_y605", "$\\ShaderFixes\\edcas.ini\\post_z605", "$\\ShaderFixes\\edcas.ini\\post_x606", "$\\ShaderFixes\\edcas.ini\\post_y606", "$\\ShaderFixes\\edcas.ini\\post_z606", "$\\ShaderFixes\\edcas.ini\\post_w609", "$\\ShaderFixes\\edcas.ini\\daltonize_type", "$\\ShaderFixes\\edcas.ini\\post_x608", "$\\ShaderFixes\\edcas.ini\\taa", "$\\ShaderFixes\\edcas.ini\\taa_gui", "$\\ShaderFixes\\edcas.ini\\info_panel", "x505", "X1"], "{text}");
+    assert_eq!(names, ["x500", "y500", "z500", "w500", "x503", "y503", "z503", "w503", "x504", "y504", "w504", "z505", "x501", "y501", "z501", "w501", "x502", "y502", "z502", "x550", "y550", "z550", "w550", "x507", "w507", "y507", "x508", "x509", "w509", "x521", "y521", "z521", "w521", "x529", "y529", "z529", "w529", "x530", "y530", "z530", "w530", "x522", "x515", "x531", "x511", "z511", "x520", "w520", "x526", "y526", "z526", "w526", "x527", "x533", "y533", "z533", "w533", "x535", "y535", "z535", "w535", "x536", "y536", "z536", "w536", "x537", "y537", "z537", "w537", "x538", "y538", "z538", "w538", "x539", "y539", "z539", "w539", "x534", "y534", "x542", "y542", "x543", "y543", "y540", "z540", "w540", "y541", "z541", "w541", "x540", "y544", "z544", "w544", "y545", "z545", "w545", "y546", "z546", "w546", "x547", "y547", "z547", "w547", "x548", "y548", "z548", "w548", "x549", "y549", "z549", "w549", "x554", "y554", "z554", "w554", "y592", "z592", "w592", "x555", "y555", "z555", "w555", "y593", "z593", "w593", "x556", "y556", "z556", "w556", "y594", "z594", "w594", "x557", "y557", "z557", "w557", "y595", "z595", "w595", "x558", "y558", "z558", "w558", "y596", "z596", "w596", "x559", "y559", "z559", "w559", "y597", "z597", "w597", "x598", "y598", "z598", "w598", "y599", "z599", "w599", "y613", "z613", "w613", "x551", "x553", "$\\ShaderFixes\\edcas.ini\\post_w602", "$\\ShaderFixes\\edcas.ini\\post_x602", "$\\ShaderFixes\\edcas.ini\\post_y602", "$\\ShaderFixes\\edcas.ini\\post_z602", "$\\ShaderFixes\\edcas.ini\\post_z611", "$\\ShaderFixes\\edcas.ini\\post_w600", "$\\ShaderFixes\\edcas.ini\\post_y603", "$\\ShaderFixes\\edcas.ini\\post_z603", "$\\ShaderFixes\\edcas.ini\\post_y600", "$\\ShaderFixes\\edcas.ini\\post_w603", "$\\ShaderFixes\\edcas.ini\\post_z600", "$\\ShaderFixes\\edcas.ini\\post_x601", "$\\ShaderFixes\\edcas.ini\\post_z601", "$\\ShaderFixes\\edcas.ini\\post_x600", "$\\ShaderFixes\\edcas.ini\\post_x603", "$\\ShaderFixes\\edcas.ini\\post_y601", "$\\ShaderFixes\\edcas.ini\\post_x607", "$\\ShaderFixes\\edcas.ini\\post_z609", "$\\ShaderFixes\\edcas.ini\\post_x610", "$\\ShaderFixes\\edcas.ini\\post_y610", "$\\ShaderFixes\\edcas.ini\\post_z610", "$\\ShaderFixes\\edcas.ini\\post_x609", "$\\ShaderFixes\\edcas.ini\\post_y609", "$\\ShaderFixes\\edcas.ini\\post_x611", "$\\ShaderFixes\\edcas.ini\\post_y611", "$\\ShaderFixes\\edcas.ini\\post_x604", "$\\ShaderFixes\\edcas.ini\\post_y604", "$\\ShaderFixes\\edcas.ini\\post_z604", "$\\ShaderFixes\\edcas.ini\\post_x605", "$\\ShaderFixes\\edcas.ini\\post_y605", "$\\ShaderFixes\\edcas.ini\\post_z605", "$\\ShaderFixes\\edcas.ini\\post_x606", "$\\ShaderFixes\\edcas.ini\\post_y606", "$\\ShaderFixes\\edcas.ini\\post_z606", "$\\ShaderFixes\\edcas.ini\\post_w609", "$\\ShaderFixes\\edcas.ini\\daltonize_type", "$\\ShaderFixes\\edcas.ini\\post_x608", "$\\ShaderFixes\\edcas.ini\\taa", "$\\ShaderFixes\\edcas.ini\\taa_gui", "$\\ShaderFixes\\edcas.ini\\info_panel", "x505", "X1"], "{text}");
     assert!(text.contains("x533 = 1.000\n"), "the fuel bar in the spectrum: {text}");
     assert!(text.contains("x505 = 0.35\n") && text.contains("y503 = 8.000\n"), "{text}");
 
@@ -375,6 +375,47 @@ fn the_star_light_and_the_rainbow_are_reset_when_edcas_closes_in_open_space() {
     std::fs::remove_dir_all(&game).unwrap();
 }
 
+/// The owner's arrival at GRS 1915+105 (2026-12-17): the disc came seconds late. With the next system's bodies asked
+/// for at the countdown it is written in witch space and stays through the arrival.
+#[test]
+fn the_next_systems_disc_is_there_before_the_arrival() {
+    use crate::journal_reader::{BodyParent, OrbitScan};
+    let star = |id: i32, class: &str, mass: f32, radius: f32, a: f32| BodyScan {
+        body_id: id,
+        star_type: class.to_string(),
+        scan_type: "API".to_string(),
+        radius,
+        parents: vec![BodyParent { body_id: 0 }],
+        orbit: Some(OrbitScan { stellar_mass: mass, semi_major_axis: a, eccentricity: 0.453_639, ..OrbitScan::default() }),
+        ..BodyScan::default()
+    };
+    let next = [star(2, "H", 14.0, 41_000.0, 7.078e9), star(1, "K_OrangeGiant", 0.695_313, 1.7e10, 1.425_195e11)];
+    // A game folder of the test's own with the star shader's copy in it: the status waits for that copy, and
+    // without a folder set the client looks for the player's game next to the journals (none on the CI machine).
+    let game = game_folder("next-disc");
+    std::fs::write(game.join("ShaderFixes").join(format!("{}-vs.txt", crate::shader_mods::STAR_VS[0])), crate::shader_mods::STAR_LENS_MARK).unwrap();
+    let mut settings = test_settings();
+    settings.game_graphics.game_folder = game.display().to_string();
+    let feed = Feed::new(&settings);
+    let disc = |place: Place| {
+        *feed.place().lock().unwrap() = place;
+        tick(&feed, &mut Updater::default());
+        let said = locked(&feed.black_hole_status).clone();
+        let (place, next) = (locked(&feed.place).clone(), locked(&feed.next_bodies).clone());
+        (next_disc(&place, &next).unwrap_or_else(|| black_hole::at(None, &known_bodies(&place, &[], &next))), said)
+    };
+    let here = Place { system_address: 1, ..Place::default() };
+    feed.set_next_bodies(7, &next);
+    assert_eq!(disc(here.clone()).0.kind, black_hole::Kind::None, "not while still in the old system");
+    let jump = Place { jump: Some("H".to_string()), jump_system: Some(7), ..here.clone() };
+    assert_eq!(disc(jump.clone()).0.kind, black_hole::Kind::Companion);
+    assert_eq!(disc(Place { jump_system: Some(8), ..jump }).0.kind, black_hole::Kind::None, "another system's");
+    let (arrived, said) = disc(Place { system_address: 7, ..Place::default() });
+    assert_eq!(arrived.kind, black_hole::Kind::Companion);
+    assert!(said.contains("fed by its companion star") && said.contains("larger than it is"), "{said}");
+    std::fs::remove_dir_all(&game).unwrap();
+}
+
 #[test]
 fn the_huds_accents_are_elites_unless_the_player_picks_or_folds_them() {
     let mut settings = test_settings();
@@ -409,13 +450,16 @@ fn the_huds_colours_follow_their_settings_and_stay_when_edcas_closes() {
     settings.game_graphics.game_folder = game.display().to_string();
     let read = || std::fs::read_to_string(game.join(PARAMS_FILE)).unwrap();
 
-    // Off by default: every row of the HUD is 0, Elite's colours.
+    // Off by default: every row of the HUD is 0, Elite's colours. The ship's kit alone is on.
     let feed = Feed::new(&settings);
     let mut updater = Updater::default();
     tick(&feed, &mut updater);
     for name in HUD_COLOUR_ROWS.iter().flatten().chain(GAUGE_ROWS.iter().flatten()).chain(HOLOGRAM_ROWS.iter().flatten()).chain(HUD_OWN_ROWS.iter().flatten()).chain(HUD_FADE_ROWS.iter().flatten()).chain(GAUGE_FADE_ROWS.iter().flatten()).chain(GAUGE_FADE_END_ROWS.iter().flatten()) {
         assert_eq!(value(&read(), name), 0.0, "{name}: {}", read());
     }
+    assert_eq!(value(&read(), SHIP_KIT_ROW), 1.0, "{}", read());
+    let before: GameGraphicsSettings = serde_json::from_str("{}").unwrap();
+    assert!(before.hud_ship_kit, "a settings file from before the switch has it on too");
     // On with the settings, wherever the ship is: the fuel bar's spectrum, the hue's turn in
     // degrees and the brightness over Elite's, a gauge to the spectrum, a gauge to a colour
     // (as light, its largest part 1).
@@ -425,6 +469,7 @@ fn the_huds_colours_follow_their_settings_and_stay_when_edcas_closes() {
     g.hud_gauges.heat = crate::settings::game_graphics::GaugeSetting::of(GaugeLook::Colour, "#ff8000");
     (g.hud_hologram, g.hud_hologram_colour) = (true, "#0080ff".to_string());
     (g.hud_target_hologram, g.hud_target_hologram_colour) = (true, "#ff0000".to_string());
+    g.hud_ship_kit = false;
     feed.set_settings(&settings);
     tick(&feed, &mut updater);
     let now = |name: &str| value(&read(), name);
@@ -488,6 +533,7 @@ fn the_huds_colours_follow_their_settings_and_stay_when_edcas_closes() {
     assert_eq!((now("y540"), now("w540")), (0.0, 1.0), "the hologram: {}", read());
     assert!((now("z540") - (128.0f32 / 255.0).powf(2.2)).abs() < 0.001, "the hologram's green as light: {}", read());
     assert_eq!((now("y541"), now("z541"), now("w541")), (1.0, 0.0, 0.0), "the target's hologram: {}", read());
+    assert_eq!(now("x540"), 0.0, "the ship's kit switched off: {}", read());
     // The hue and the brightness count only with the HUD's colour switched on.
     settings.game_graphics.hud_colour = false;
     feed.set_settings(&settings);
@@ -839,4 +885,39 @@ fn the_writer_thread_follows_the_journal_reader_and_the_settings_by_itself() {
 
 fn value_below(text: &str, name: &str, limit: f32) -> bool {
     text.lines().any(|l| l.strip_prefix(&format!("{name} = ")).and_then(|v| v.trim().parse::<f32>().ok()).is_some_and(|v| v < limit))
+}
+
+// Issue 14: the explorer tells a body without clouds from one without the numbers for them.
+#[test]
+fn the_explorer_tells_no_clouds_from_no_data() {
+    let mut settings = test_settings();
+    settings.game_graphics.planet_clouds = true;
+    let g = &settings.game_graphics;
+    let landable = |b: BodyScan| BodyScan { landable: true, ..b };
+    let mars = landable(BodyScan { planet_class: "Rocky body".to_string(), ..six_e() });
+
+    match cloud_outlook(g, &mars) {
+        Some(CloudOutlook::Clouds { forecast, fog }) => {
+            assert!(forecast.starts_with("carbon dioxide ice"), "{forecast}");
+            assert!(fog.is_some(), "6 e fogs up at night");
+        }
+        other => panic!("{other:?}"),
+    }
+    // The server's copy: the atmosphere's name, no pressure, no gases.
+    let server = BodyScan { exo: None, atmosphere: "Thin Carbon dioxide atmosphere".to_string(), ..mars.clone() };
+    assert_eq!(cloud_outlook(g, &server), Some(CloudOutlook::NoData { server: true }));
+    assert_eq!(cloud_outlook(g, &BodyScan { atmosphere: "No atmosphere".to_string(), ..server.clone() }), None);
+    assert_eq!(cloud_outlook(g, &BodyScan { atmosphere: String::new(), ..server.clone() }), None);
+    // A scan with the type but no pressure.
+    let mut thin = mars.clone();
+    thin.exo.as_mut().unwrap().surface_pressure = 0.0;
+    assert_eq!(cloud_outlook(g, &thin), Some(CloudOutlook::NoData { server: false }));
+    // Nitrogen 70 K above nothing freezing: clear.
+    let warm = landable(BodyScan { planet_class: "Icy body".to_string(), surface_temperature: 300.0, ..cold_n2() });
+    assert!(matches!(cloud_outlook(g, &warm), Some(CloudOutlook::Clear(_))), "{:?}", cloud_outlook(g, &warm));
+    // Not landable: EDCAS draws none there.
+    assert_eq!(cloud_outlook(g, &BodyScan { landable: false, ..mars.clone() }), None);
+    // Switched off: what they would be.
+    settings.game_graphics.planet_clouds = false;
+    assert!(matches!(cloud_outlook(&settings.game_graphics, &mars), Some(CloudOutlook::Off(f)) if f.starts_with("carbon dioxide ice")));
 }

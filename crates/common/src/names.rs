@@ -38,6 +38,16 @@ pub fn commodity(code: &str) -> String {
     lookup(data::COMMODITY, &key).map_or_else(|| tidy(&key), str::to_string)
 }
 
+/// An engineering material's name: "Chemical Processors" for `chemicalprocessors`,
+/// "Tellurium" for `tellurium` (raw materials carry no English name in the journal).
+pub fn material(code: &str) -> String {
+    let key = commodity_key(code);
+    if key.is_empty() {
+        return UNKNOWN.into();
+    }
+    lookup(data::MATERIAL, &key).map_or_else(|| tidy(&key), str::to_string)
+}
+
 /// A market category's name: "Industrial materials" for `$MARKET_category_industrial_materials;`.
 pub fn commodity_category(code: &str) -> String {
     let key = commodity_key(code);
@@ -425,6 +435,7 @@ mod tests {
             data::HAPPINESS,
             data::MODULE,
             data::SHIP,
+            data::MATERIAL,
         ] {
             assert!(table.windows(2).all(|w| w[0].0 < w[1].0), "unsorted near {:?}", table.first());
             assert!(table.iter().all(|(k, v)| !k.is_empty() && !v.is_empty() && !v.starts_with('$')));

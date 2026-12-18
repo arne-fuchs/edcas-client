@@ -87,6 +87,18 @@ impl JournalEvent {
                 None => check_id(e.system_address)?,
             },
             Self::ColonisationConstructionDepot(e) => check_id(e.market_id)?,
+            Self::TechnologyBroker(e) => {
+                check_id(e.market_id)?;
+                if e.broker_type.trim().is_empty() {
+                    return Err("empty broker type");
+                }
+            }
+            Self::MaterialTrade(e) => {
+                check_id(e.market_id)?;
+                if e.trader_type.trim().is_empty() {
+                    return Err("empty trader type");
+                }
+            }
             _ => {}
         }
         Ok(())

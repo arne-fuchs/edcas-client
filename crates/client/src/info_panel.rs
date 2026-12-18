@@ -19,7 +19,10 @@
 //! What it shows: close to a planet (the game names a body in orbital cruise, landed and on
 //! foot) that planet's facts and its life ([`planet`]); else the bodies of the current system
 //! that are worth mapping and not yet mapped ([`worth_mapping`]); under either, with a route
-//! plotted, the next star on it to scoop fuel at ([`fuel_stop`]). With nothing to show the
+//! plotted, the next star on it to scoop fuel at ([`fuel_stop`]); and, away from a planet, a
+//! line first when nobody has been to the system before ([`undiscovered`]). A body with life
+//! signals in the system's list shows its distance or, as chosen ([`LifeShows`]), the range of
+//! what its life can pay ([`life_range`]). With nothing to show the
 //! panel is off. While a species is being sampled, the distance to the samples taken and a
 //! compass stand over the rows ([`sample`]).
 
@@ -36,8 +39,8 @@ use edcas_common::format::group_thousands as thousands;
 use edcas_common::exobiology::{closest_species, genus_name, possible_species, sort_by_likelihood, BodyFacts, Species};
 
 use crate::body_finds::{BodyFinds, Find, FindKind};
-use crate::journal_reader::{BodyScan, Place, RouteStop, Sampling, Stand};
-use crate::settings::game_graphics::{FadeWay, GameGraphicsSettings, PanelParts, PartLook};
+use crate::journal_reader::{undiscovered_system, BodyScan, Place, RouteStop, Sampling, Stand};
+use crate::settings::game_graphics::{FadeWay, GameGraphicsSettings, LifeShows, PanelParts, PartLook};
 
 /// The picture's file in the game folder.
 pub const FILE: &str = "ShaderFixes/edcas_info_panel.rgba";
@@ -225,6 +228,30 @@ pub fn with_route(content: Option<Content>, place: &Place) -> Option<Content> {
             content
         }
         None => Content { title: "Route".to_string(), rows: vec![row], foot: String::new(), paint: Paint::plain(ELITE_ORANGE), sample: None },
+    })
+}
+
+/// The row that says nobody has been to the system before ([`crate::journal_reader::undiscovered_system`]).
+/// `None` while the system is not known to be new, and with the part switched off.
+pub fn undiscovered(place: &Place, parts: &PanelParts) -> Option<Row> {
+    if !parts.undiscovered || place.jump.is_some() || !undiscovered_system(&place.bodies, place.populated) {
+        return None;
+    }
+    Some(Row { dots: None, name: "Undiscovered system".to_string(), kind: String::new(), value: String::new(), distance: String::new() })
+}
+
+/// The content with the undiscovered-system row first; with nothing else to show, a panel of
+/// that row alone.
+pub fn with_undiscovered(content: Option<Content>, row: Option<Row>) -> Option<Content> {
+    let Some(row) = row else { return content };
+    Some(match content {
+        Some(mut content) => {
+            content.rows.insert(0, row);
+            // The list is no longer only what is worth mapping.
+            content.title = "System".to_string();
+            content
+        }
+        None => Content { title: "System".to_string(), rows: vec![row], foot: String::new(), paint: Paint::plain(ELITE_ORANGE), sample: None },
     })
 }
 
@@ -425,7 +452,7 @@ fn atmospheres(pascal: f32) -> String {
 /// the nearest to the arrival star first (of more than fit, those with the most signals): the body, its class, its distance from the arrival star, and the
 /// signals ("5 bio", or "2 of 5 bio" with some analysed). Up to [`MAX_SIGNAL_ROWS`]; the second
 /// value counts the rest.
-pub fn life_signals(place: &Place, finds: Option<&BodyFinds>) -> (Vec<Row>, usize) {
+pub fn life_signals(place: &Place, finds: Option<&BodyFinds>, shows: LifeShows) -> (Vec<Row>, usize) {
     let analysed = |body_id: i32| finds.map_or(0, |f| f.on(place.system_address, body_id).iter().filter(|f| f.kind == FindKind::Biological && f.samples >= 3).count() as u32);
     let mut open: Vec<(u32, u32, &BodyScan)> = place
         .bio_bodies
@@ -443,18 +470,71 @@ pub fn life_signals(place: &Place, finds: Option<&BodyFinds>) -> (Vec<Row>, usiz
             dots: None,
             name: short_name(&place.system_name, &b.body_name),
             kind: class(b).to_string(),
-            distance: format!("{} ls", thousands(b.distance_from_arrival_ls.round() as i64)),
+            distance: (shows == LifeShows::ValueRange)
+                .then(|| life_range(place, b, *signals))
+                .flatten()
+                .map(|(low, high)| million_range(low, high))
+                .unwrap_or_else(|| format!("{} ls", thousands(b.distance_from_arrival_ls.round() as i64))),
             value: if *done > 0 { format!("{done} of {signals} bio") } else { format!("{signals} bio") },
         })
         .collect();
     (rows, more)
 }
 
+/// What the life of a landable body can pay at Vista Genomics, whole planet: `signals` genera
+/// grow there, each once. Per genus the cheapest and the dearest species that can grow here;
+/// the low end sums the `signals` cheapest of the cheapest, the high end the `signals` dearest
+/// of the dearest (fewer genera fitting: what there is). A species without a known payout is
+/// left out. First footfall (the scan says nobody has walked there) pays [`FIRST_FOOTFALL`]
+/// times, as on the explorer page. `None` without facts (not scanned in detail, not landable),
+/// without signals or without a species with a payout.
+fn life_range(place: &Place, body: &BodyScan, signals: u32) -> Option<(i64, i64)> {
+    if signals == 0 {
+        return None;
+    }
+    let stars: Vec<&BodyScan> = place.bodies.iter().collect();
+    let facts = crate::views::explorer::exobiology_facts_among(&stars, place.position, body)
+        .map(|facts| BodyFacts { bio_signals: Some(signals as i32), ..facts })?;
+    let mut likely = possible_species(&facts);
+    if likely.is_empty() {
+        likely = closest_species(&facts);
+    }
+    let bonus = if body.discovery.as_ref().is_some_and(|d| d.footfalled == Some(false)) { edcas_common::exploration::FIRST_FOOTFALL } else { 1 };
+    let (low, high) = range_of(likely.iter().map(|p| (p.species.genus.as_str(), value(p.species))), signals as usize)?;
+    Some((low * bonus, high * bonus))
+}
+
+/// The range of `signals` genera from (genus, payout) options, see [`life_range`]. `None`
+/// when no option has a payout.
+fn range_of<'a>(options: impl Iterator<Item = (&'a str, i64)>, signals: usize) -> Option<(i64, i64)> {
+    let mut by_genus: HashMap<&str, (i64, i64)> = HashMap::new();
+    for (genus, v) in options.filter(|(_, v)| *v > 0) {
+        let (low, high) = by_genus.entry(genus).or_insert((v, v));
+        *low = (*low).min(v);
+        *high = (*high).max(v);
+    }
+    if by_genus.is_empty() {
+        return None;
+    }
+    let mut lows: Vec<i64> = by_genus.values().map(|v| v.0).collect();
+    let mut highs: Vec<i64> = by_genus.values().map(|v| v.1).collect();
+    lows.sort_unstable();
+    highs.sort_unstable_by(|a, b| b.cmp(a));
+    Some((lows.iter().take(signals).sum(), highs.iter().take(signals).sum()))
+}
+
+/// Two sums of credits as one range of millions with the unit once ("1.0–19.0 M"); one
+/// figure where both round to the same.
+fn million_range(low: i64, high: i64) -> String {
+    let (low, high) = (format!("{:.1}", low as f64 / 1e6), format!("{:.1}", high as f64 / 1e6));
+    if low == high { format!("{low} M") } else { format!("{low}–{high} M") }
+}
+
 /// The system's list: the bodies worth mapping ([`worth_mapping`]) and those with life
 /// signals ([`life_signals`]), each when `parts` asks for it. `None` with neither.
 pub fn system(place: &Place, finds: Option<&BodyFinds>, parts: &PanelParts) -> Option<Content> {
     let mapping = if parts.mapping { worth_mapping(&place.system_name, &place.bodies) } else { None };
-    let (signals, more) = if parts.life_signals { life_signals(place, finds) } else { (Vec::new(), 0) };
+    let (signals, more) = if parts.life_signals { life_signals(place, finds, parts.life_shows) } else { (Vec::new(), 0) };
     if signals.is_empty() {
         return mapping;
     }
@@ -548,6 +628,15 @@ fn millions(credits: i64) -> String {
 const WIDTH: f32 = 330.0;
 const TITLE_HEIGHT: f32 = 32.0;
 const ROW_HEIGHT: f32 = 37.0;
+
+/// The height of a row with nothing under its name (the undiscovered system's).
+const SHORT_ROW_HEIGHT: f32 = 25.0;
+
+impl Row {
+    fn height(&self) -> f32 {
+        if self.dots.is_none() && self.kind.is_empty() && self.distance.is_empty() { SHORT_ROW_HEIGHT } else { ROW_HEIGHT }
+    }
+}
 /// The sample block's height: its three lines beside the compass.
 const SAMPLE_HEIGHT: f32 = 76.0;
 
@@ -641,7 +730,7 @@ impl Painter {
 /// How far down the picture the panel reaches.
 fn panel_height(content: &Content) -> f32 {
     let sample = if content.sample.is_some() { SAMPLE_HEIGHT } else { 0.0 };
-    (TITLE_HEIGHT + sample + content.rows.len() as f32 * ROW_HEIGHT + 22.0).min(SIZE as f32)
+    (TITLE_HEIGHT + sample + content.rows.iter().map(Row::height).sum::<f32>() + 22.0).min(SIZE as f32)
 }
 
 /// The panel's width and height in the picture for `content`, as [`PanelLook::size`] takes it.
@@ -720,7 +809,7 @@ fn draw(ctx: &egui::Context, content: &Content) {
             }
         }
         text(Pos2::new(right, y + 19.0), Align2::RIGHT_TOP, &row.distance, theme::body(13.0), dim);
-        y += ROW_HEIGHT;
+        y += row.height();
     }
     painter.hline(left..=right, y + 0.5, Stroke::new(1.0, theme::alpha(colour, 110)));
     text(Pos2::new(right, y + 5.0), Align2::RIGHT_TOP, &content.foot, theme::body(13.0), dim);
@@ -863,6 +952,7 @@ mod tests {
     use edcas_common::exploration::ScanValue;
     use crate::settings::game_graphics::PartSetting;
     use edcas_common::journal::Scan;
+    use crate::journal_reader::Discovery;
 
     use super::*;
 
@@ -894,6 +984,116 @@ mod tests {
             scanned("Sys AB-C d1 4", "High metal content body", true, 0.4, 88.0),
             scanned("Sys AB-C d1 5", "Icy body", false, 0.1, 3000.0),
         ]
+    }
+
+    /// A system as the reader sees it: its arrival (`population` as the jump says), then the
+    /// star's scan with the given `WasDiscovered` text (empty: the field is missing).
+    fn arrive(j: &mut crate::journal_reader::JournalData, address: i64, population: i64, star: &str) {
+        j.process_line(&format!(r#"{{ "timestamp":"2026-12-17T10:00:00Z", "event":"FSDJump", "StarSystem":"S{address}", "SystemAddress":{address}, "StarPos":[0.0,0.0,0.0], "Population":{population} }}"#));
+        if !star.is_empty() {
+            j.process_line(&format!(r#"{{ "timestamp":"2026-12-17T10:00:05Z", "event":"Scan", "ScanType":"AutoScan", "BodyName":"S{address}", "BodyID":0, "StarSystem":"S{address}", "SystemAddress":{address}, "DistanceFromArrivalLS":0.0, "StarType":"G"{star} }}"#));
+        }
+    }
+
+    fn line(j: &crate::journal_reader::JournalData) -> Option<Row> {
+        undiscovered(&Place::of(j), &PanelParts::default())
+    }
+
+    #[test]
+    fn says_so_when_the_main_star_is_undiscovered() {
+        let mut j = crate::journal_reader::JournalData::new();
+        arrive(&mut j, 1, 0, r#", "WasDiscovered":false, "WasMapped":false"#);
+        let row = line(&j).expect("the line");
+        assert_eq!(row.name, "Undiscovered system");
+        // On its own the line is the whole panel.
+        let content = with_undiscovered(None, Some(row.clone())).unwrap();
+        assert_eq!((content.title.as_str(), content.rows.len()), ("System", 1));
+        // Over other rows it comes first.
+        let content = with_undiscovered(Some(sample_content()), Some(row)).unwrap();
+        assert_eq!((content.rows[0].name.as_str(), content.title.as_str()), ("Undiscovered system", "System"));
+        assert_eq!(content.rows.len(), sample_content().rows.len() + 1);
+    }
+
+    #[test]
+    fn no_line_for_a_discovered_populated_reported_or_unknown_star() {
+        let mut j = crate::journal_reader::JournalData::new();
+        arrive(&mut j, 1, 0, r#", "WasDiscovered":true, "WasMapped":false"#);
+        assert!(line(&j).is_none(), "discovered");
+        // Sol and the bubble report WasDiscovered:false forever.
+        arrive(&mut j, 2, 7_000_000, r#", "WasDiscovered":false, "WasMapped":false"#);
+        assert!(line(&j).is_none(), "populated");
+        // A scan without the field (old journals) is unknown.
+        arrive(&mut j, 3, 0, "");
+        assert!(line(&j).is_none(), "no scan yet");
+        arrive(&mut j, 4, 0, r#", "StarType":"G""#);
+        assert!(line(&j).is_none(), "WasDiscovered missing");
+        // Another commander's scan, through EDDN: someone was there.
+        let mut here = Place::of(&j);
+        here.bodies = vec![BodyScan { star_type: "G".to_string(), discovery: Some(Discovery { discovered: false, mapped: false, footfalled: None, reported: true }), ..Default::default() }];
+        assert!(undiscovered(&here, &PanelParts::default()).is_none(), "reported");
+    }
+
+    #[test]
+    fn another_body_decides_only_without_a_verdict_of_the_main_star() {
+        let own = |discovered: bool| Some(Discovery { discovered, mapped: false, footfalled: None, reported: false });
+        let star = |discovery| BodyScan { star_type: "G".to_string(), distance_from_arrival_ls: 0.0, discovery, ..Default::default() };
+        let planet = |discovered| BodyScan { planet_class: "Icy body".to_string(), distance_from_arrival_ls: 300.0, discovery: own(discovered), ..Default::default() };
+        assert!(undiscovered_system(&[planet(false)], false), "no star scan: a planet of ours decides");
+        assert!(undiscovered_system(&[star(None), planet(false)], false), "a star scan without the mark: so does it");
+        assert!(!undiscovered_system(&[star(own(true)), planet(false)], false), "the main star's word wins");
+        assert!(undiscovered_system(&[star(own(false)), planet(true)], false));
+        assert!(!undiscovered_system(&[planet(false)], true), "populated");
+        assert!(!undiscovered_system(&[], false), "nothing scanned");
+    }
+
+    #[test]
+    fn nothing_of_the_last_system_stays_after_a_jump() {
+        let mut j = crate::journal_reader::JournalData::new();
+        arrive(&mut j, 1, 0, r#", "WasDiscovered":false, "WasMapped":false"#);
+        assert!(line(&j).is_some());
+        // The countdown and witch space: no line, though the old scans may still be held.
+        j.process_line(r#"{ "timestamp":"2026-12-17T10:10:00Z", "event":"StartJump", "JumpType":"Hyperspace", "StarSystem":"S2", "SystemAddress":2, "StarClass":"G" }"#);
+        j.process_line(r#"{ "timestamp":"2026-12-17T10:10:05Z", "event":"Music", "MusicTrack":"NoTrack" }"#);
+        assert!(line(&j).is_none(), "in witch space");
+        // Arrived, the star not scanned yet.
+        arrive(&mut j, 2, 0, "");
+        assert!(line(&j).is_none(), "before the scan");
+        arrive(&mut j, 2, 0, r#", "WasDiscovered":false, "WasMapped":false"#);
+        assert!(line(&j).is_some());
+        // Back to a system the commander knows from an earlier visit: counts as discovered.
+        arrive(&mut j, 1, 0, r#", "WasDiscovered":true"#);
+        assert!(line(&j).is_none());
+    }
+
+    #[test]
+    fn the_part_has_its_own_switch() {
+        let mut j = crate::journal_reader::JournalData::new();
+        arrive(&mut j, 1, 0, r#", "WasDiscovered":false, "WasMapped":false"#);
+        let off = PanelParts { undiscovered: false, ..PanelParts::default() };
+        assert!(undiscovered(&Place::of(&j), &off).is_none());
+        // With nothing else to show and the line off, the panel is off.
+        assert!(with_undiscovered(None, undiscovered(&Place::of(&j), &off)).is_none());
+    }
+
+    #[test]
+    fn old_settings_files_have_the_part_on() {
+        let parts: PanelParts = serde_json::from_str(r#"{ "mapping": false, "fuel_star": false }"#).unwrap();
+        assert!(parts.undiscovered && !parts.mapping && !parts.fuel_star);
+        let parts: PanelParts = serde_json::from_str("{}").unwrap();
+        assert_eq!(parts, PanelParts::default());
+        assert!(PanelParts::default().undiscovered);
+    }
+
+    #[test]
+    fn paints_the_undiscovered_line() {
+        let row = Row { dots: None, name: "Undiscovered system".to_string(), kind: String::new(), value: String::new(), distance: String::new() };
+        let content = with_undiscovered(Some(sample_content()), Some(row)).unwrap();
+        let pixels = Painter::default().paint(&content);
+        if let Ok(path) = std::env::var("EDCAS_PANEL_OUT") {
+            std::fs::write(path, &pixels).unwrap();
+        }
+        let [_, height] = size_of(&content);
+        assert!((0..SIZE * SIZE).all(|i| pixels[i * 4 + 3] == 0 || ((i % SIZE) as f32 <= WIDTH && (i / SIZE) as f32 <= height)), "inside the size the shader is told");
     }
 
     #[test]
@@ -1080,6 +1280,104 @@ mod tests {
     }
 
     #[test]
+    fn a_bodys_value_range_sums_its_cheapest_and_its_dearest_genera() {
+        let (place, body) = living_planet();
+        // One signal: the cheapest species of all to the dearest. Three: the three cheapest
+        // genera's cheapest species, the three dearest genera's dearest (Osseus has two
+        // species and counts once).
+        assert_eq!(life_range(&place, &body, 1), Some((1_000_000, 19_010_800)));
+        assert_eq!(life_range(&place, &body, 3), Some((3_483_000, 29_867_800)));
+        // More signals than genera fit: what there is.
+        assert_eq!(life_range(&place, &body, 7), life_range(&place, &body, 20));
+        // No signals, not scanned in detail, not landable: nothing to say.
+        assert_eq!(life_range(&place, &body, 0), None);
+        assert_eq!(life_range(&place, &BodyScan { exo: None, ..body.clone() }, 3), None);
+        assert_eq!(life_range(&place, &BodyScan { landable: false, ..body.clone() }, 3), None);
+        // First footfall pays five times, only when the scan says nobody has walked there.
+        let discovery = |footfalled| Some(crate::journal_reader::Discovery { discovered: true, mapped: false, footfalled, reported: false });
+        let first = BodyScan { discovery: discovery(Some(false)), ..body.clone() };
+        assert_eq!(life_range(&place, &first, 3), Some((17_415_000, 149_339_000)));
+        for was in [Some(true), None] {
+            assert_eq!(life_range(&place, &BodyScan { discovery: discovery(was), ..body.clone() }, 3), Some((3_483_000, 29_867_800)));
+        }
+    }
+
+    #[test]
+    fn a_species_without_a_payout_leaves_the_range_alone() {
+        let options = [("a", 0), ("a", 3), ("a", 5), ("b", 0), ("c", 2), ("c", 9)];
+        assert_eq!(range_of(options.into_iter(), 1), Some((2, 9)));
+        assert_eq!(range_of(options.into_iter(), 2), Some((5, 14)));
+        assert_eq!(range_of([("b", 0)].into_iter(), 2), None);
+        assert_eq!(range_of(std::iter::empty(), 2), None);
+    }
+
+    #[test]
+    fn a_range_is_written_with_the_unit_once() {
+        assert_eq!(million_range(1_000_000, 19_010_800), "1.0–19.0 M");
+        assert_eq!(million_range(3_483_000, 29_867_800), "3.5–29.9 M");
+        assert_eq!(million_range(1_000_000, 1_040_000), "1.0 M");
+        assert_eq!(million_range(1_000_000, 1_000_000), "1.0 M");
+    }
+
+    #[test]
+    fn the_life_row_shows_the_range_in_place_of_the_distance_when_asked_and_known() {
+        let (mut place, body) = living_planet();
+        place.system_address = 7;
+        place.bio_bodies = vec![(4, 3)];
+        let row = |place: &Place, shows| life_signals(place, None, shows).0.remove(0);
+        assert_eq!(row(&place, LifeShows::Distance).distance, "0 ls");
+        let ranged = row(&place, LifeShows::ValueRange);
+        assert_eq!((ranged.distance.as_str(), ranged.value.as_str(), ranged.name.as_str()), ("3.5–29.9 M", "3 bio", "2 a"));
+        // Some analysed already: the range stays the planet's.
+        let mut finds = BodyFinds::default();
+        let line = r#"{ "timestamp":"2026-10-13T07:05:52Z", "event":"ScanOrganic", "ScanType":"Analyse", "Genus":"$Codex_Ent_Stratum_Genus_Name;", "Species":"$Codex_Ent_Stratum_07_Name;", "Species_Localised":"Stratum 7", "SystemAddress":7, "Body":4 }"#;
+        crate::journal_follow::feed(&mut finds, format!("{line}\n").as_bytes());
+        let ranged = life_signals(&place, Some(&finds), LifeShows::ValueRange).0.remove(0);
+        assert_eq!((ranged.distance.as_str(), ranged.value.as_str()), ("3.5–29.9 M", "1 of 3 bio"));
+        // Without facts the distance stays, never an empty place.
+        place.bodies.iter_mut().for_each(|b| b.exo = None);
+        assert_eq!(row(&place, LifeShows::ValueRange).distance, "0 ls");
+        // The mapping rows and the planet keep their distance.
+        let all = PanelParts { life_shows: LifeShows::ValueRange, ..PanelParts::default() };
+        assert!(system(&place, None, &all).unwrap().rows.iter().all(|r| r.distance.ends_with(" ls")));
+        let _ = body;
+    }
+
+    /// With `EDCAS_PANEL_RANGE_OUT` set (a folder), the long range's panel and the distance's
+    /// are written there as raw RGBA, to look at.
+    #[test]
+    fn paints_the_long_range() {
+        let (mut place, body) = living_planet();
+        place.system_address = 7;
+        place.bio_bodies = vec![(4, 5), (5, 4), (6, 3)];
+        let discovery = Some(crate::journal_reader::Discovery { discovered: true, mapped: false, footfalled: Some(false), reported: false });
+        let mut bodies = vec![BodyScan { discovery, distance_from_arrival_ls: 1902.0, ..body.clone() }];
+        bodies[0].body_name = "Sys 2 a".to_string();
+        for (id, name) in [(5, "Sys 3"), (6, "Sys 12 b")] {
+            bodies.push(BodyScan { body_id: id, body_name: name.to_string(), discovery, distance_from_arrival_ls: 120_000.0 * f32::from(id as u8), ..body.clone() });
+        }
+        place.bodies.extend(bodies.into_iter().skip(0).map(|mut b| {
+            b.discovery = discovery;
+            b
+        }));
+        place.bodies.retain(|b| b.body_id != 4 || b.discovery.is_some());
+        let painter = &mut Painter::default();
+        for shows in [LifeShows::Distance, LifeShows::ValueRange] {
+            let parts = PanelParts { life_shows: shows, mapping: false, ..PanelParts::default() };
+            let content = system(&place, None, &parts).unwrap();
+            if shows == LifeShows::ValueRange {
+                assert!(content.rows.iter().any(|r| r.distance.contains('–')), "{:?}", content.rows);
+            }
+            let pixels = painter.paint(&content);
+            let [_, height] = size_of(&content);
+            assert!((0..SIZE * SIZE).all(|i| pixels[i * 4 + 3] == 0 || ((i % SIZE) as f32 <= WIDTH && (i / SIZE) as f32 <= height)));
+            if let Ok(dir) = std::env::var("EDCAS_PANEL_RANGE_OUT") {
+                std::fs::write(format!("{dir}/{shows:?}.rgba"), &pixels).unwrap();
+            }
+        }
+    }
+
+    #[test]
     fn the_systems_bodies_with_life_signals_and_the_parts_switched_off() {
         let (mut place, body) = living_planet();
         place.system_address = 7;
@@ -1103,9 +1401,9 @@ mod tests {
         let line = |n: u8| format!(r#"{{ "timestamp":"2026-10-13T07:05:52Z", "event":"ScanOrganic", "ScanType":"Analyse", "Genus":"$Codex_Ent_Stratum_Genus_Name;", "Species":"$Codex_Ent_Stratum_0{n}_Name;", "Species_Localised":"Stratum {n}", "SystemAddress":7, "Body":4 }}"#);
         let mut finds = BodyFinds::default();
         feed(&mut finds, format!("{}\n", line(7)).as_bytes());
-        assert_eq!(life_signals(&place, Some(&finds)).0[0].value, "1 of 3 bio");
+        assert_eq!(life_signals(&place, Some(&finds), LifeShows::Distance).0[0].value, "1 of 3 bio");
         feed(&mut finds, format!("{}\n{}\n", line(1), line(2)).as_bytes());
-        assert!(life_signals(&place, Some(&finds)).0.is_empty());
+        assert!(life_signals(&place, Some(&finds), LifeShows::Distance).0.is_empty());
 
         // The planet's parts.
         let facts = planet(&place, &body, &[], &PanelParts { planet_life: false, ..all }).unwrap();
