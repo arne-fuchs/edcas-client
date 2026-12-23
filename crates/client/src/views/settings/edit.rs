@@ -366,6 +366,47 @@ impl SettingsView {
                     }
                     None => {}
                 },
+                SettingsSection::Cuppy => match self.row_label(settings).as_deref() {
+                    Some(CUPPY_READING) => match CUPPY_READINGS.iter().position(|r| r.eq_ignore_ascii_case(value.trim())) {
+                        Some(i) => {
+                            settings.game_graphics.cuppy.reading = CUPPY_READING_CHOICES[i];
+                            info!("Updated how long Cuppy's bubble stays: {}", CUPPY_READINGS[i]);
+                        }
+                        None => self.feedback = Some("Expected: Normal, Long or Very Long".to_string()),
+                    },
+                    Some(CUPPY_TRADE) => match CUPPY_TRADES.iter().position(|t| t.eq_ignore_ascii_case(value.trim())) {
+                        Some(i) => {
+                            settings.game_graphics.cuppy.trade = CUPPY_TRADE_CHOICES[i];
+                            info!("Updated the trade Cuppy goes by: {}", CUPPY_TRADES[i]);
+                        }
+                        None => self.feedback = Some(format!("Expected: {}", CUPPY_TRADES.join(", "))),
+                    },
+                    Some(label) if CUPPY_ROWS.contains(&label) => {
+                        let c = &mut settings.game_graphics.cuppy;
+                        let row = CUPPY_ROWS.iter().position(|r| *r == label).unwrap_or(0);
+                        let percent = value.trim().trim_end_matches('%').trim().parse::<u16>().ok();
+                        match (row, percent) {
+                            (0, _) => match CUPPY_TALKS.iter().position(|t| t.eq_ignore_ascii_case(value.trim())) {
+                                Some(i) => {
+                                    c.talk = CUPPY_TALK_CHOICES[i];
+                                    info!("Updated how often Cuppy talks: {}", CUPPY_TALKS[i]);
+                                }
+                                None => self.feedback = Some("Expected: Warnings Only, Rarely, Sometimes or Often".to_string()),
+                            },
+                            (3, Some(n)) if CUPPY_SIZE_RANGE.contains(&n) => {
+                                c.size = n;
+                                info!("Updated Cuppy's size: {n} %");
+                            }
+                            (3, _) => self.feedback = Some(format!("Must be a whole number {}-{} (percent)", CUPPY_SIZE_RANGE.start(), CUPPY_SIZE_RANGE.end())),
+                            (_, Some(n)) if n <= 100 => {
+                                *(if row == 1 { &mut c.x } else { &mut c.y }) = n as u8;
+                                info!("Updated Cuppy's place: {} % across, {} % down", c.x, c.y);
+                            }
+                            _ => self.feedback = Some("Must be a whole number 0-100".to_string()),
+                        }
+                    }
+                    _ => {}
+                },
                 SettingsSection::Alerts => {
                     let label = self.row_label(settings);
                     if let Ok(n) = value.trim().parse::<u8>() {
@@ -561,6 +602,46 @@ impl SettingsView {
                     }
                 }
                 None => {}
+            },
+            SettingsSection::Cuppy => match self.row_label(settings).as_deref() {
+                Some(CUPPY) => {
+                    let on = !settings.game_graphics.cuppy.enabled;
+                    // Off always works; on only where it can be drawn.
+                    match cuppy_missing(settings).filter(|_| on) {
+                        Some(missing) => self.feedback = Some(missing.to_string()),
+                        None => {
+                            self.feedback = None;
+                            settings.game_graphics.cuppy.enabled = on;
+                            info!("Toggled Cuppy: {on}");
+                        }
+                    }
+                }
+                Some(CUPPY_IN_HUD) => {
+                    let c = &mut settings.game_graphics.cuppy;
+                    c.in_hud = !c.in_hud;
+                    info!("Toggled Cuppy in the ship's HUD: {}", c.in_hud);
+                }
+                Some(CUPPY_PLAY) => {
+                    let c = &mut settings.game_graphics.cuppy;
+                    c.play = !c.play;
+                    info!("Toggled whether Cuppy notices how you play: {}", c.play);
+                }
+                Some(CUPPY_SIDE) => {
+                    let c = &mut settings.game_graphics.cuppy;
+                    c.side = !c.side;
+                    info!("Toggled whether Cuppy takes the side of your Power: {}", c.side);
+                }
+                Some(CUPPY_LORE) => {
+                    let c = &mut settings.game_graphics.cuppy;
+                    c.lore = !c.lore;
+                    info!("Toggled whether Cuppy talks about the galaxy: {}", c.lore);
+                }
+                Some(CUPPY_PLANETS) => {
+                    let c = &mut settings.game_graphics.cuppy;
+                    c.special_planets = !c.special_planets;
+                    info!("Toggled Cuppy's remarks on special planets: {}", c.special_planets);
+                }
+                _ => {}
             },
             SettingsSection::Explorer => {
                 settings.explorer.include_system_name = !settings.explorer.include_system_name;

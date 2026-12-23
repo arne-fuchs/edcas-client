@@ -105,6 +105,8 @@ pub(super) fn setup_ini(dir: &Path) -> Result<(), String> {
         // shader's text and every file it includes): the cloud pass alone takes 30 to 50 s to
         // compile, which the game paid at every start (2026-11-27). Another 3DMigoto ignores it.
         let ini = set_option(&ini, "Rendering", "cache_custom_shaders", "1");
+        // The shaders EDCAS's 3DMigoto hands out and replaces while the game runs (live.rs).
+        let ini = set_option(&ini, "Rendering", "live_shaders", &live_shaders());
         // F10 is Elite's screenshot key: no reload of every shader on it.
         // Nor a wipe and reload on Ctrl+Alt+F10: AltGr is Ctrl+Alt, and Alt+F10 is Elite's large screenshot.
         comment_out(&unbind_plain(&unbind_plain(&ini, "reload_fixes"), "reload_config"), "wipe_user_config")
@@ -436,7 +438,7 @@ pub fn remove(dir: &Path) -> Result<String, String> {
     let ini_path = dir.join("d3dx.ini");
     if ini_path.is_file() {
         edit_ini(&ini_path, |ini| {
-            let ini = remove_include(&ini);
+            let ini = comment_out(&remove_include(&ini), "live_shaders");
             if get_option(&ini, "Rendering", "export_shaders").as_deref() == Some("1") {
                 set_option(&ini, "Rendering", "export_shaders", "0")
             } else {
@@ -448,7 +450,7 @@ pub fn remove(dir: &Path) -> Result<String, String> {
     // edcas.ini first: it is what marks the mods as installed (and EDCAS's params writer
     // stops with it).
     let fixes = dir.join(FIXES);
-    let mut doomed = vec![fixes.join(INI_FILE), fixes.join(VERSION_FILE)];
+    let mut doomed = vec![fixes.join(INI_FILE), fixes.join(VERSION_FILE), fixes.join(LIVE_REPORT), dir.join(crate::cuppy::sight::SEEN_FILE)];
     doomed.extend(GROUND_SHADERS.iter().copied().chain(star_light_shaders().map(|(h, _)| h)).map(|h| fixes.join(format!("{h}-ps.txt"))));
     doomed.extend(STALE_SHADERS.iter().map(|n| fixes.join(n)));
     // EDCAS's copies of the HUD's shaders, not another mod's files of those names (EDHM's).

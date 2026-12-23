@@ -56,11 +56,27 @@ pub(super) const EDUP_LOCAL_INIS: [&str; 2] = ["edup.ini", "edup-flat.ini"];
 
 /// The journal folder of the settings, for [`edup_local_dirs`]: it lies in the same user folder as ED-UP's
 /// settings, also inside a Proton or Wine prefix, which nothing else here knows the place of.
-pub(super) static JOURNAL_DIR: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+#[cfg(not(test))]
+static JOURNAL_DIR: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+// One for each test: they run side by side, and one test's folder with ED-UP's settings in it was read by
+// another that expected none (2026-12-23).
+#[cfg(test)]
+thread_local!(static JOURNAL_DIR: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) });
 
 /// Tells this module where the journals are (the client's start, a changed setting).
 pub fn set_journal_dir(dir: &Path) {
-    *JOURNAL_DIR.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(dir.to_path_buf());
+    #[cfg(not(test))]
+    JOURNAL_DIR.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).replace(dir.to_path_buf());
+    #[cfg(test)]
+    JOURNAL_DIR.replace(Some(dir.to_path_buf()));
+}
+
+/// The folder [`set_journal_dir`] was told last.
+fn journal_dir() -> Option<PathBuf> {
+    #[cfg(not(test))]
+    return JOURNAL_DIR.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+    #[cfg(test)]
+    JOURNAL_DIR.with_borrow(Clone::clone)
 }
 
 /// The `AppData\Local\EDUP` folders ED-UP's settings of the game in `dir` may lie in: the user folder the
@@ -68,7 +84,7 @@ pub fn set_journal_dir(dir: &Path) {
 /// own `%LOCALAPPDATA%`, and for a Steam game on Linux its Proton prefix (`steamapps/compatdata/359320`).
 pub(super) fn edup_local_dirs(dir: &Path) -> Vec<PathBuf> {
     let mut roots: Vec<PathBuf> = Vec::new();
-    let journal = JOURNAL_DIR.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+    let journal = journal_dir();
     if let Some(user) = journal.as_deref().and_then(|j| j.ancestors().nth(3)) {
         roots.push(user.join("AppData").join("Local").join("EDUP"));
     }
@@ -290,11 +306,18 @@ pub fn draws_ship_kit(bytes: &[u8]) -> bool {
     bytes.windows(SHIP_KIT_DLL_MARK.len()).any(|w| w == SHIP_KIT_DLL_MARK)
 }
 
-/// Whether the 3DMigoto the game loads is EDCAS's, but from before it could draw the ship's kit. Not part of
+/// The text it carries since the kit stays in the hologram through a hyperspace jump (0.43.461,
+/// `edcas_kit_jump_marker`). Before, it went for seconds at the start of a jump and at the arrival.
+pub const SHIP_KIT_JUMP_DLL_MARK: &[u8] = b"EDCAS ship kit: kept through hyperspace jumps";
+
+/// Whether the 3DMigoto the game loads is EDCAS's, but from before it could draw the ship's kit, or lost it in
+/// every hyperspace jump ([`SHIP_KIT_JUMP_DLL_MARK`]). Not part of
 /// [`runtime_outdated`]: who switched the kit off does not need the download. Reads the dll
 /// (megabytes): callers keep the answer a while.
 pub fn lacks_ship_kit(dir: &Path) -> bool {
-    migoto_dll(dir).and_then(|name| fs::read(dir.join(name)).ok()).is_some_and(|b| is_edcas_dll(&b) && !draws_ship_kit(&b))
+    migoto_dll(dir).and_then(|name| fs::read(dir.join(name)).ok()).is_some_and(|b| {
+        is_edcas_dll(&b) && !(draws_ship_kit(&b) && b.windows(SHIP_KIT_JUMP_DLL_MARK.len()).any(|w| w == SHIP_KIT_JUMP_DLL_MARK))
+    })
 }
 
 /// What Settings says while the shader mods are not installed ([`ship_kit_problem`]).
@@ -339,6 +362,22 @@ pub fn live_textures(dir: &Path) -> bool {
     migoto_dll(dir).and_then(|name| fs::read(dir.join(name)).ok()).is_some_and(|b| is_edcas_dll(&b) && b.windows(mark.len()).any(|w| w == mark.as_slice()))
 }
 
+/// The text EDCAS's 3DMigoto carries since it tells EDCAS a pixel of the game (`report_file`, 0.43.500,
+/// `params-file.patch`, ReportTexture.cpp `edcas_report_marker`): whether Cuppy is on the screen.
+pub const REPORT_FILE_DLL_MARK: &[u8] = b"EDCAS report file: a pixel of the game told while it runs";
+
+/// Whether the 3DMigoto the game loads tells whether Cuppy is on the screen ([`crate::cuppy::sight`]). Reads the dll
+/// (megabytes): callers keep the answer a while.
+pub fn tells_sight(dir: &Path) -> bool {
+    migoto_dll(dir).and_then(|name| fs::read(dir.join(name)).ok()).is_some_and(|b| is_edcas_dll(&b) && b.windows(REPORT_FILE_DLL_MARK.len()).any(|w| w == REPORT_FILE_DLL_MARK))
+}
+
+/// Whether it is EDCAS's, but from before that: Settings then offers Update to who has Cuppy on. Without it Cuppy
+/// goes by `Status.json` and talks in the camera suite. Not part of [`runtime_outdated`], as [`lacks_ship_kit`].
+pub fn lacks_sight(dir: &Path) -> bool {
+    !tells_sight(dir) && migoto_dll(dir).and_then(|name| fs::read(dir.join(name)).ok()).is_some_and(|b| is_edcas_dll(&b))
+}
+
 /// The text EDCAS's 3DMigoto carries since it can shift the camera for the temporal anti-aliasing (2026-12-07,
 /// `params-file.patch`, HackerContext.cpp `edcas_taa_marker`; it logs it at the start).
 pub const TAA_DLL_MARK: &[u8] = b"EDCAS temporal anti-aliasing: camera jitter and filter moment";
@@ -369,7 +408,7 @@ pub fn taa_gate(dir: &Path) -> crate::post_effects::TaaGate {
     if edup_temporal_aa(dir) {
         return TaaGate::EdupTaa;
     }
-    let journal = JOURNAL_DIR.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+    let journal = journal_dir();
     let options = journal.map(|j| crate::diagnostics::options_dirs(&j.to_string_lossy())).unwrap_or_default();
     if options.iter().any(|d| read_ini(&d.join("Settings.xml")).is_some_and(|x| stereoscopic(&x))) {
         return TaaGate::Vr;

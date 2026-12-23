@@ -568,6 +568,11 @@ impl ApiClient {
         Ok(resp.json().await?)
     }
 
+    /// `GET /api/v1/ship-engineering`: what commanders engineered on a kind of ship (its code).
+    pub async fn ship_engineering(&self, ship: &str) -> anyhow::Result<edcas_common::ship_builds::ShipEngineeringResponse> {
+        self.get_json("/api/v1/ship-engineering", &[("ship", ship.to_string())], "ship engineering").await
+    }
+
     /// Systems whose name contains `q`.
     pub async fn search_systems(&self, q: &str, limit: u32) -> anyhow::Result<Vec<SystemSearchResult>> {
         self.get_json("/api/v1/systems", &[("name", q.to_string()), ("limit", limit.to_string())], "system search").await

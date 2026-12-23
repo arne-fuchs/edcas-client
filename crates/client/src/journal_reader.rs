@@ -65,8 +65,18 @@ pub struct JournalData {
     pub backpack: OnFootInventory,
     pub shiplocker: OnFootInventory,
     pub modules: Vec<ShipModule>,
-    pub loadout_health: HashMap<String, f32>,
-    pub loadout_engineering: HashMap<String, Option<EngineeringData>>,
+    /// What the last `Loadout` listed, with the rolls since; it knows no power draw.
+    loadout_modules: Vec<ShipModule>,
+    /// What `ModulesInfo.json` listed; it knows neither the hull nor any engineering.
+    modules_info: Vec<ShipModule>,
+    /// The last `Loadout` with the rolls since, as EDSY takes it ([`crate::edsy`]).
+    pub build: Option<std::sync::Arc<serde_json::Value>>,
+    /// Counts up with every `Loadout` and roll, for those who act on a change.
+    pub loadout_changes: u64,
+    /// The engineers the commander knows, by name.
+    pub engineers: HashMap<String, EngineerStanding>,
+    /// The modules in storage; `None` until a `StoredModules` was read.
+    pub stored_modules: Option<Vec<StoredModule>>,
     pub pilot: PilotData,
     /// Live telemetry from Status.json (fuel, hull, pips, flags). File-based.
     pub status: StatusData,
@@ -173,8 +183,12 @@ impl JournalData {
             backpack: OnFootInventory::default(),
             shiplocker: OnFootInventory::default(),
             modules: Vec::new(),
-            loadout_health: HashMap::new(),
-            loadout_engineering: HashMap::new(),
+            loadout_modules: Vec::new(),
+            modules_info: Vec::new(),
+            build: None,
+            loadout_changes: 0,
+            engineers: HashMap::new(),
+            stored_modules: None,
             pilot: PilotData::default(),
             status: StatusData::default(),
             carrier_jump_departure: None,
@@ -231,6 +245,21 @@ impl JournalData {
             if list.iter().any(|i| i.name.to_lowercase() == lower) {
                 adjust_material_count(list, name, name_localised, delta);
                 return;
+            }
+        }
+    }
+
+    /// The fitted modules from both sources: the `Loadout`'s, each with its power draw from
+    /// `ModulesInfo.json`; that file's alone before the first `Loadout`.
+    fn merge_modules(&mut self) {
+        if self.loadout_modules.is_empty() {
+            self.modules = self.modules_info.clone();
+            return;
+        }
+        self.modules = self.loadout_modules.clone();
+        for m in &mut self.modules {
+            if let Some(info) = self.modules_info.iter().find(|i| i.slot == m.slot && i.item.eq_ignore_ascii_case(&m.item)) {
+                m.power = info.power;
             }
         }
     }
@@ -389,22 +418,22 @@ impl JournalData {
             self.pilot.fuel_capacity  = value["FuelCapacity"]["Main"].as_f64().unwrap_or(0.0) as f32;
             self.pilot.reserve_fuel_capacity = value["FuelCapacity"]["Reserve"].as_f64().unwrap_or(0.0) as f32;
 
+            self.pilot.ship_id = value["ShipID"].as_i64().unwrap_or(-1);
+            self.pilot.ship_code = ship_internal.to_lowercase();
+
             if let Some(mods) = value["Modules"].as_array() {
-                self.loadout_health.clear();
-                self.loadout_engineering.clear();
-                for m in mods {
-                    let slot = m["Slot"].as_str().unwrap_or("").to_string();
-                    if let Some(h) = m["Health"].as_f64() {
-                        self.loadout_health.insert(slot.clone(), h as f32);
-                    }
-                    let eng = parse_engineering(&m["Engineering"]);
-                    self.loadout_engineering.insert(slot, eng);
-                }
-                for i in 0..self.modules.len() {
-                    let slot = self.modules[i].slot.clone();
-                    self.modules[i].health = self.loadout_health.get(&slot).copied();
-                    self.modules[i].engineering = self.loadout_engineering.get(&slot).cloned().flatten();
-                }
+                self.build = Some(std::sync::Arc::new(crate::edsy::build(&value)));
+                self.loadout_modules = mods.iter().map(|m| ShipModule {
+                    slot: m["Slot"].as_str().unwrap_or("").to_string(),
+                    item: m["Item"].as_str().unwrap_or("").to_string(),
+                    power: 0.0,
+                    priority: m["Priority"].as_u64().unwrap_or(0) as u8,
+                    health: m["Health"].as_f64().map(|h| h as f32),
+                    value: m["Value"].as_i64(),
+                    engineering: parse_engineering(&m["Engineering"]),
+                }).collect();
+                self.loadout_changes += 1;
+                self.merge_modules();
             }
         }
 
@@ -697,7 +726,24 @@ impl JournalData {
                                 );
                             }
                         }
+                        // At the start all of them, later one at a time.
+                        Some("EngineerProgress") => {
+                            for (name, standing) in engineer_standings(&v) {
+                                self.engineers.insert(name, standing);
+                            }
+                        }
+                        Some("StoredModules") => self.stored_modules = Some(parse_stored_modules(&v)),
                         Some("EngineerCraft") => {
+                            // The game rarely writes a `Loadout` after the last roll.
+                            let slot = v["Slot"].as_str().unwrap_or("");
+                            if let Some(m) = self.loadout_modules.iter_mut().find(|m| m.slot == slot) {
+                                m.engineering = parse_engineering(&v);
+                                if let Some(build) = &mut self.build {
+                                    crate::edsy::roll(std::sync::Arc::make_mut(build), &v);
+                                }
+                                self.loadout_changes += 1;
+                                self.merge_modules();
+                            }
                             if let Some(ingredients) = v["Ingredients"].as_array() {
                                 for ing in ingredients {
                                     let name = ing["Name"].as_str().unwrap_or("");

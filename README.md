@@ -46,7 +46,7 @@ The EDCAS server and the web site are not part of this repository.
 
 ## Build
 
-Rust stable; `crates/client/Cargo.toml` names the native libraries a Linux build needs.
+Rust stable; `crates/client/README.md` ("Install") names the packages a Linux build needs.
 
     cargo build --release -p edcas-client
 

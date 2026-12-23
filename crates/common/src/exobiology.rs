@@ -682,6 +682,21 @@ mod tests {
     }
 
     #[test]
+    fn names_and_colours_are_the_english_games() {
+        // Commanders' games upload them in their own language; scripts/exobiology/build.py translates.
+        const COLOURS: [&str; 24] = [
+            "Amethyst", "Aquamarine", "Blue", "Cobalt", "Cyan", "Emerald", "Gold", "Green", "Grey", "Indigo", "Lime", "Magenta",
+            "Maroon", "Mauve", "Mulberry", "Ocher", "Orange", "Peach", "Red", "Sage", "Teal", "Turquoise", "White", "Yellow",
+        ];
+        for (variant, colour) in &data().variants {
+            assert!(COLOURS.contains(&colour.as_str()), "{variant}: {colour}");
+        }
+        for name in all_species().iter().map(|s| &s.name).chain(data().genera.values()) {
+            assert!(name.is_ascii() && name.split(' ').all(|w| w.starts_with(|c: char| c.is_ascii_uppercase())), "{name}");
+        }
+    }
+
+    #[test]
     fn star_types_group_into_classes() {
         assert_eq!(star_class("K_OrangeGiant"), "K");
         assert_eq!(star_class("DAB"), "D");

@@ -1091,6 +1091,21 @@ float sunShade(int2 pixel)
 	return SunShade.Load(int3(clamp(int2(at), 0, int2(width, height) - 1), 0));
 }
 
+// The frame's camera shift for the temporal anti-aliasing (client 0.43.470; 0 with it off): the dll draws each of eight
+// frames a part of a pixel aside (row 691, the scene's pixels), and the filter's mean of them is a picture of eight
+// samples a pixel. The clouds' pass has a viewport of its own and stood still: every frame had the same steps, so the
+// planet's rim kept its teeth (captures 282730 to 282732). Now each texel of the half-size picture looks from another
+// place inside itself each frame, as many texels aside as the scene goes pixels; edcas_clouds_composite.hlsl puts the
+// texel back where it looked. 0.95: at 1 some frames' rays fall on the line between two of the depth's pixels, where
+// rounding picks one or the other (viewRay). Half of it goes off again with the scene's own shift, so the looks cover half
+// the texel: the rim's dots go, its larger teeth stay. At 1.4 they cover all of it and a plain mean of the eight frames is
+// smooth, but the filter refuses more of it and the stars beside the clouds get tails (TAA-FIXES.md, "Tried and dropped").
+float2 cloudShift()
+{
+	float4 moved = IniParams.Load(int2(691, 0));
+	return moved.z > 0 ? 0.95 * moved.xy : 0;
+}
+
 struct Ray
 {
 	float3 dir;    // in the planet's frame
@@ -1104,6 +1119,11 @@ Ray rayOf(float3 v0, float3 v1)
 	ray.ground = viewRay(v0, v1, ray.dir, ray.pixel);
 	return ray;
 }
+
+// How far along the pixel's ray the clouds that cloudsMain and highClouds drew lie (atmosphere radii), weighed by how
+// much of each is seen; 0 without any. For the temporal anti-aliasing (edcas_clouds_final.hlsl, client 0.43.470).
+static float slabAlong = 0;
+static float highAlong = 0;
 
 // The frame's one cloud pass (EDCAS_FINAL) runs this as a function and adds the fog
 // (edcas_clouds_final.hlsl): what would end the pixel there gives no clouds instead.
@@ -1328,7 +1348,11 @@ void CLOUDS_MAIN(float3 v0, float3 v1, float3 v2, float3 v3, Ray ray, out float4
 		// pattern showed none on ed_frame511315.
 #ifdef EDCAS_FINAL
 		// The half-size buffer: the pattern on its own pixels, smoothed by the composite.
-		float jitter = bayerJitter(uint2(floor(float2(pixel.xy) * 0.5)));
+		// With the temporal anti-aliasing on the pattern moves by an eighth of a step and its multiples from frame to
+		// frame (the eight shifts' x), and the filter averages it: eight times the samples at the same cost. Along the
+		// planet's rim, where a ray stays in the slab for hundreds of kilometres, the standing pattern showed as
+		// rows of dots (client 0.43.470).
+		float jitter = frac(bayerJitter(uint2(floor(float2(pixel.xy) * 0.5))) + (IniParams.Load(int2(691, 0)).z > 0 ? IniParams.Load(int2(691, 0)).x : 0));
 #else
 		float jitter = bayerJitter(uint2(pixel.xy));
 #endif
@@ -1340,7 +1364,8 @@ void CLOUDS_MAIN(float3 v0, float3 v1, float3 v2, float3 v3, Ray ray, out float4
 		[loop] for (int i = 0; i < steps; i++) {
 			float u0 = float(i) / steps, u1 = float(i + 1) / steps;
 			float dtStep = L * (pow(u1, power) - pow(u0, power));
-			float3 p = p0 + dir * (t0 + L * pow(lerp(u0, u1, jitter), power));
+			float alongRay = t0 + L * pow(lerp(u0, u1, jitter), power);
+			float3 p = p0 + dir * alongRay;
 			float r = length(p);
 			if (r < bottom)
 				continue;  // inside the bottom sphere, under the slab
@@ -1436,10 +1461,13 @@ void CLOUDS_MAIN(float3 v0, float3 v1, float3 v2, float3 v3, Ray ray, out float4
 			float stepAlpha = 1 - exp(-sigma * density * dtStep);
 			col += T * stepAlpha * radiance;
 			dayWeighed += T * stepAlpha * day;
+			slabAlong += T * stepAlpha * alongRay;
 			T *= 1 - stepAlpha;
 			if (T < 0.01)
 				break;
 		}
+
+		slabAlong /= max(1 - T, 1e-6);
 
 		// Fall streaks (x530) hang under the base, in the shell between it and the tails' bottom: their
 		// own VIRGA_SAMPLES samples, jittered as the march's, over the ray's stretch in that shell (one
@@ -1524,6 +1552,7 @@ void CLOUDS_MAIN(float3 v0, float3 v1, float3 v2, float3 v3, Ray ray, out float4
 	float t = c < 0 ? -b + sqrt(disc) : -b - sqrt(disc);
 	if (t <= 0 || t >= ground)
 		DISCARD;
+	slabAlong = t / top;  // atmosphere radii (this branch counts in kilometres)
 	float3 up = (pos + t * dir) / shell;  // unit vector at the hit point
 
 	// Thin out towards the horizon, where the shell is seen at a grazing angle through haze:
@@ -1651,6 +1680,7 @@ float4 highClouds(float3 v0, float3 v1, Ray ray, out bool inFront)
 	if (t <= 0 || (groundN >= 0 && t >= groundN))
 		return 0;
 	inFront = c > 0;
+	highAlong = t;
 	float3 up = (cam + t * dir) / shellN;
 	// The horizon fade of the shell, and the distance fade from orbit (y505), as the main layer's.
 	float fade = c < 0 ? smoothstep(-0.02, 0.25, dot(dir, normalize(cam))) : smoothstep(0.02, 0.25, -dot(dir, up));

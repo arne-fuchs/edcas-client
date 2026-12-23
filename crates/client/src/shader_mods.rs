@@ -44,6 +44,7 @@
 //! - `shader_mods/hud.rs`: the HUD's colours, patches and state;
 //! - `shader_mods/ini.rs`: edits of `d3dx.ini`;
 //! - `shader_mods/install.rs`: install, update, remove and the upkeep after a client update;
+//! - `shader_mods/live.rs`: the black hole's shaders, handed out and loaded while the game runs;
 //! - `shader_mods/other_mods.rs`: other mods' `d3d11.dll` (EDHM, ED-UP, edloader);
 //! - `shader_mods/tests.rs`: the tests, the comparisons with the twins among them.
 
@@ -62,12 +63,14 @@ mod asm_patch;
 mod hud;
 mod ini;
 mod install;
+mod live;
 mod other_mods;
 
 pub use asm_patch::*;
 pub use hud::*;
 pub use ini::*;
 pub use install::*;
+pub use live::*;
 pub use other_mods::*;
 
 /// The client version, written next to the installed files.
@@ -188,8 +191,7 @@ pub const STAR_VS: [&str; 3] = ["ab7e8fbee0fdb6d1", "2800a1f8462cc4ed", "0f90661
 /// Elite's skybox pixel shader that bends the sky round a black hole, which `[ShaderOverrideEdcasBlackHole]` replaces
 /// (README-ELITE.md, "Black holes"), in its two forms like [`STAR_VS`]: one lensing body (`cb2[18]`, `cb2[21]`) and
 /// three (`cb2[18]` to `cb2[20]`, `cb2[21]` to `cb2[23]`, the first the same rows; `[ShaderOverrideEdcasBlackHole3]`).
-/// Made, like [`STAR_VS`], only in a system with a black hole; the diagnostics say whether the player's game ever
-/// exported it.
+/// Made, like [`STAR_VS`], only in a system with a black hole; [`sky_lens`] says whether the player's game ever made it.
 pub const SKY_LENS_PS: [&str; 2] = ["aa79b1b7c92b01ac", "9a46ec18c031f1de"];
 /// The star lens spliced into [`STAR_VS`] (`scripts/ed-shader/star_lens.py` from `edcas_star_lens.hlsl`):
 /// the first line says how many temporaries it takes, `{r0}` ... are its scratch registers, `{d}` the image's
@@ -290,9 +292,8 @@ pub fn star_lens(asm: &str) -> Result<String, String> {
     Ok(lines.join("\n") + "\n")
 }
 
-/// How the copy of [`STAR_VS`] stands after [`finish_game_shaders`]. Its export is never waited for: the game
-/// makes the shader only near a black hole, and an export left on until then would cost every player hitches;
-/// the copy is made whenever an export is at hand (another copy's export, or the player's own).
+/// How the copy of [`STAR_VS`] stands after [`finish_game_shaders`]. Its export is never waited for there: the game
+/// makes the shader only near a black hole, where [`black_hole_lens`] makes the copy while the game runs.
 #[derive(Clone, Debug, PartialEq)]
 pub enum StarLens {
     Done,
@@ -301,56 +302,62 @@ pub enum StarLens {
     Failed(String),
 }
 
-/// Writes the star lens's copy of each form of [`STAR_VS`] from its export: anew whenever the export is there.
-/// Done when one form has its copy (the game draws a hole with one of them).
-fn make_star_lens(dir: &Path) -> StarLens {
-    let mut result = StarLens::NoExport;
-    for hash in STAR_VS {
-        let out = dir.join(FIXES).join(format!("{hash}-vs.txt"));
-        let export = dir.join("ShaderCache").join(format!("{hash}-vs.txt"));
-        let this = if !export.is_file() {
-            if out.is_file() { StarLens::Done } else { StarLens::NoExport }
-        } else {
-            match fs::read_to_string(&export).map_err(|e| io_error("read", &export, &e)).and_then(|asm| star_lens(&asm)) {
-                Ok(text) => match fs::write(&out, text) {
-                    Ok(()) => StarLens::Done,
-                    Err(e) => StarLens::Failed(io_error("write", &out, &e)),
-                },
-                Err(e) => StarLens::Failed(format!("{hash}-vs.txt: {e}")),
-            }
-        };
-        result = match (result, this) {
-            (StarLens::Failed(e), _) | (_, StarLens::Failed(e)) => StarLens::Failed(e),
-            (StarLens::Done, _) | (_, StarLens::Done) => StarLens::Done,
-            _ => StarLens::NoExport,
-        };
+fn star_copy_path(dir: &Path, hash: &str) -> PathBuf {
+    dir.join(FIXES).join(format!("{hash}-vs.txt"))
+}
+
+/// Writes the star lens's copy of one form of [`STAR_VS`] from its export: anew whenever the export is there and gives
+/// another text. In one step, as the game's 3DMigoto may be about to read it.
+fn make_star_copy(dir: &Path, hash: &str) -> StarLens {
+    let out = star_copy_path(dir, hash);
+    let export = dir.join("ShaderCache").join(format!("{hash}-vs.txt"));
+    if !export.is_file() {
+        return if out.is_file() { StarLens::Done } else { StarLens::NoExport };
     }
-    result
+    let text = match fs::read_to_string(&export).map_err(|e| io_error("read", &export, &e)).and_then(|asm| star_lens(&asm)) {
+        Ok(text) => text,
+        Err(e) => return StarLens::Failed(format!("{hash}-vs.txt: {e}")),
+    };
+    if fs::read_to_string(&out).is_ok_and(|now| now == text) {
+        return StarLens::Done;
+    }
+    let tmp = out.with_extension("txt.tmp");
+    match fs::write(&tmp, text).and_then(|()| fs::rename(&tmp, &out)) {
+        Ok(()) => StarLens::Done,
+        Err(e) => StarLens::Failed(io_error("write", &out, &e)),
+    }
+}
+
+/// [`make_star_copy`] for every form. Done when one form has its copy (the game draws a hole with one of them).
+fn make_star_lens(dir: &Path) -> StarLens {
+    STAR_VS.iter().map(|hash| make_star_copy(dir, hash)).fold(StarLens::NoExport, |result, this| match (result, this) {
+        (StarLens::Failed(e), _) | (_, StarLens::Failed(e)) => StarLens::Failed(e),
+        (StarLens::Done, _) | (_, StarLens::Done) => StarLens::Done,
+        _ => StarLens::NoExport,
+    })
+}
+
+/// Whether EDCAS's copy of one form of [`STAR_VS`] is in `ShaderFixes`.
+fn has_star_copy(dir: &Path, hash: &str) -> bool {
+    fs::read_to_string(star_copy_path(dir, hash)).is_ok_and(|t| t.contains(STAR_LENS_MARK))
 }
 
 /// Whether EDCAS's copy of a form of [`STAR_VS`], the star lens, is in `ShaderFixes`.
 pub fn star_lens_installed(dir: &Path) -> bool {
-    STAR_VS.iter().any(|hash| fs::read_to_string(dir.join(FIXES).join(format!("{hash}-vs.txt"))).is_ok_and(|t| t.contains(STAR_LENS_MARK)))
+    STAR_VS.iter().any(|hash| has_star_copy(dir, hash))
 }
 
 /// The game folders whose commander is in a system with a black hole (the params writer's last word,
 /// [`black_hole_lens`]), with the time the writer first saw the hole: one per folder, so that tests of their own
 /// folders do not meet.
-static BLACK_HOLE_DIRS: std::sync::Mutex<Vec<(PathBuf, std::time::SystemTime)>> = std::sync::Mutex::new(Vec::new());
+static BLACK_HOLE_DIRS: std::sync::Mutex<Vec<(PathBuf, std::time::Instant)>> = std::sync::Mutex::new(Vec::new());
 
-fn black_hole_since(dir: &Path) -> Option<std::time::SystemTime> {
-    BLACK_HOLE_DIRS.lock().unwrap_or_else(|p| p.into_inner()).iter().find(|(d, _)| d == dir).map(|(_, t)| *t)
-}
+/// The star shader's copy could not be made from the game's export (the folder and why): said once, not tried again
+/// four times a second.
+static STAR_COPY_FAILED: std::sync::Mutex<Vec<(PathBuf, String)>> = std::sync::Mutex::new(Vec::new());
 
-fn in_black_hole_system(dir: &Path) -> bool {
-    black_hole_since(dir).is_some()
-}
-
-/// Whether the game must export its shaders at a black hole: the commander is in a system with one (the only place
-/// the game makes [`STAR_VS`] and [`SKY_LENS_PS`]) and either the star lens's copy is not there yet or the game has
-/// not yet shown whether it makes the sky shader `edcas.ini` replaces ([`sky_lens`]). Off again once both are known.
-fn star_lens_wanted(dir: &Path) -> bool {
-    in_black_hole_system(dir) && (!star_lens_installed(dir) || sky_lens(dir) == SkyLens::Unknown)
+fn star_copy_failed(dir: &Path) -> Option<String> {
+    STAR_COPY_FAILED.lock().unwrap_or_else(|p| p.into_inner()).iter().find(|(d, _)| d == dir).map(|(_, why)| why.clone())
 }
 
 /// What the game showed of [`SKY_LENS_PS`] (`ShaderFixes/edcas_sky_lens.txt`, kept as the export may be deleted).
@@ -362,10 +369,10 @@ pub const SKY_LENS_FILE: &str = "edcas_sky_lens.txt";
 /// nothing told the player.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SkyLens {
-    /// No game session at a black hole with the export on has shown it yet.
+    /// No game session at a black hole has shown it yet.
     Unknown,
     Made,
-    /// A game session exported shaders after the commander reached a black hole, and this one was not among them.
+    /// A game session made the star shader, which belongs to the same scene, but not this one.
     NotMade,
 }
 
@@ -385,87 +392,166 @@ pub fn sky_lens(dir: &Path) -> SkyLens {
     }
 }
 
-/// At the game's close, in a system with a black hole: [`SKY_LENS_PS`]'s export is there, or the game exported other
-/// shaders after the commander reached the hole and not this one (it is made as soon as the hole's sky is drawn).
-/// Neither: no word yet. Written to [`SKY_LENS_FILE`].
-fn judge_sky_lens(dir: &Path) {
-    let Some(since) = black_hole_since(dir) else { return };
-    let cache = dir.join("ShaderCache");
-    let made = sky_lens_exported(dir);
-    let verdict = if made.is_some() {
-        "made"
-    } else {
-        // A file system's clock is coarser than SystemTime::now(): two seconds of slack.
-        let since = since - std::time::Duration::from_secs(2);
-        let exported_since = fs::read_dir(&cache).into_iter().flatten().flatten().any(|e| e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t >= since));
-        if !exported_since {
-            return;
-        }
-        "not made"
-    };
+/// How long the game may draw a black hole's stars before its sky shader counts as not made.
+const SKY_LENS_PATIENCE: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Judges from the DLL's `report`, at a black hole for the time `here`: the game made [`SKY_LENS_PS`], or it made the
+/// star shader and after [`SKY_LENS_PATIENCE`] still not this one. Neither: no word yet. Written to [`SKY_LENS_FILE`].
+fn judge_sky_lens(dir: &Path, report: &[(String, Live)], here: std::time::Duration) {
     let path = dir.join(FIXES).join(SKY_LENS_FILE);
-    if fs::read_to_string(&path).is_ok_and(|t| t.starts_with(&format!("{verdict}:"))) {
+    let said = fs::read_to_string(&path).unwrap_or_default();
+    if said.starts_with("made:") {
+        return;
+    }
+    let drawn = |hashes: &[&'static str]| hashes.iter().copied().find(|h| live_state(report, h) != Live::Watched);
+    let made = sky_lens_exported(dir).or_else(|| drawn(&SKY_LENS_PS));
+    let verdict = match made {
+        Some(_) => "made",
+        None if here >= SKY_LENS_PATIENCE && drawn(&STAR_VS).is_some() => "not made",
+        None => return,
+    };
+    if said.starts_with(&format!("{verdict}:")) {
         return;
     }
     let hashes = made.map_or_else(|| SKY_LENS_PS.join(" or "), str::to_string);
     let text = format!("{verdict}: {hashes}, the game's sky shader at a black hole that edcas.ini replaces ({})\n", chrono::Utc::now().format("%Y-%m-%d %H:%M UTC"));
     match fs::write(&path, text) {
         Ok(()) if verdict == "made" => info!("Shader mods: the game made its black hole sky shader {hashes}: EDCAS's lens can replace it"),
-        Ok(()) => warn!("Shader mods: the game exported shaders at a black hole but not its sky shader {hashes}: EDCAS's lens can not show on this game"),
+        Ok(()) => warn!("Shader mods: the game made its black hole star shader but not its sky shader {hashes}: EDCAS's lens can not show on this game"),
         Err(e) => warn!("Shader mods: could not write {}: {e}", path.display()),
     }
 }
 
-/// The switch of EDCAS's lens (`x553`) for the params writer: `hole` (the body Elite bends the light round is a
-/// black hole) and the star lens's copy in `ShaderFixes`. Without the copy Elite's own star shader would place the
-/// stars for Elite's small dark disc, inside the larger physical shadow: so the sky's lens waits for it. Entering
-/// or leaving such a system sets the game's shader export for the copy and the sky shader's check
-/// ([`star_lens_wanted`]; `d3dx.ini` is read at the game's start: it counts from the next start there; the copy is
-/// made and the check judged when the game closes, [`maintain`]).
-pub fn black_hole_lens(dir: &Path, hole: bool, want: Wanted) -> bool {
-    let changed = {
+/// What the params writer sends for EDCAS's lens ([`black_hole_lens`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LensSwitch {
+    /// The switch of the lens (`x553`).
+    pub on: bool,
+    /// The forms of [`STAR_VS`] the DLL is to load from `ShaderFixes` into the running game (the line `load_shaders`).
+    pub load: LoadStars,
+}
+
+/// One flag for each of [`STAR_VS`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LoadStars([bool; STAR_VS.len()]);
+
+impl LoadStars {
+    pub const NONE: LoadStars = LoadStars([false; STAR_VS.len()]);
+
+    /// The params file's line for it; none while there is nothing to load.
+    pub fn assignments(&self) -> Vec<(&'static str, String)> {
+        let hashes: Vec<&str> = STAR_VS.iter().zip(self.0).filter(|(_, load)| *load).map(|(h, _)| *h).collect();
+        if hashes.is_empty() { vec![] } else { vec![("load_shaders", hashes.join(" "))] }
+    }
+}
+
+/// The switch of EDCAS's lens for the params writer, four times a second: `hole` (the body Elite bends the light round
+/// is a black hole) and the star lens's copy running in the game. With Elite's own star shader the stars would stand
+/// where Elite's small dark disc wants them, inside the larger physical shadow: so the sky's lens waits for it.
+///
+/// Brings the copy in: when the DLL's report says that the game made the star shader ([`Live::Made`]), the copy is made
+/// from the export and the DLL told to load it. With a DLL from before it has no report: the copy then counts as
+/// running when it is there, as that DLL loads it only at a game start ([`lens_copy`] tells the player to update).
+pub fn black_hole_lens(dir: &Path, hole: bool) -> LensSwitch {
+    let here = {
         let mut dirs = BLACK_HOLE_DIRS.lock().unwrap_or_else(|p| p.into_inner());
-        let was = dirs.iter().any(|(d, _)| d == dir);
-        if hole && !was {
-            dirs.push((dir.to_path_buf(), std::time::SystemTime::now()));
-        } else if !hole && was {
+        if !hole {
             dirs.retain(|(d, _)| d != dir);
+            return LensSwitch::default();
         }
-        was != hole
+        match dirs.iter().find(|(d, _)| d == dir) {
+            Some((_, since)) => since.elapsed(),
+            None => {
+                dirs.push((dir.to_path_buf(), std::time::Instant::now()));
+                std::time::Duration::ZERO
+            }
+        }
     };
-    if changed && (!star_lens_installed(dir) || sky_lens(dir) == SkyLens::Unknown) {
-        if let Ok(_guard) = JOB_LOCK.try_lock() {
-            let on = export_needed(dir, want);
-            match set_export(dir, on) {
-                Ok(true) => info!("Shader mods: the game's shader export is {} from its next start (a black hole's shaders)", if on { "on" } else { "off" }),
-                Ok(false) => {}
-                Err(e) => warn!("Shader mods: could not set the game's shader export for a black hole's shaders: {e}"),
+    let report = live_report(dir);
+    judge_sky_lens(dir, &report, here);
+    let mut load = LoadStars::NONE;
+    let mut elites_own = false;
+    for (i, hash) in STAR_VS.into_iter().enumerate() {
+        match live_state(&report, hash) {
+            Live::Watched | Live::Replaced => {}
+            Live::Loaded => load.0[i] = true,
+            Live::Made | Live::Failed(_) => {
+                elites_own = true;
+                load.0[i] = has_star_copy(dir, hash) || bring_star_copy(dir, hash);
             }
         }
     }
-    hole && star_lens_installed(dir)
+    LensSwitch { on: !elites_own && star_lens_installed(dir), load }
+}
+
+/// Makes the copy of one form of [`STAR_VS`] while the game runs. Whether it is there; false too while another job
+/// works in the game folder (the next call tries again).
+fn bring_star_copy(dir: &Path, hash: &str) -> bool {
+    if star_copy_failed(dir).is_some() {
+        return false;
+    }
+    // The tests share the one lock and run side by side: there the call waits for it, so a test does not see
+    // "another job works" by chance.
+    #[cfg(test)]
+    let _guard = JOB_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    #[cfg(not(test))]
+    let Ok(_guard) = JOB_LOCK.try_lock() else { return false };
+    match make_star_copy(dir, hash) {
+        StarLens::Done => {
+            info!("Shader mods: the game made its black hole star shader {hash}: EDCAS's copy is made, the running game loads it");
+            crate::activity::note("Game shader copies", Ok("EDCAS's copy of the game's black hole star shader is made. The running game loads it, no restart."));
+            true
+        }
+        StarLens::NoExport => false,
+        StarLens::Failed(why) => {
+            warn!("Shader mods: the copy of the game's black hole star shader failed: {why}");
+            crate::activity::note("Game shader copies", Err(&format!("EDCAS could not make its copy of the game's black hole star shader: {why}")));
+            STAR_COPY_FAILED.lock().unwrap_or_else(|p| p.into_inner()).push((dir.to_path_buf(), why));
+            false
+        }
+    }
 }
 
 /// How the star lens's copy and the sky shader's check stand in `dir` (a game folder with the shader mods), for the
 /// black hole status line.
 pub fn lens_copy(dir: &Path) -> crate::black_hole::LensCopy {
     use crate::black_hole::LensCopy;
-    if star_lens_installed(dir) {
-        match sky_lens(dir) {
-            SkyLens::Made => LensCopy::Ready,
-            SkyLens::Unknown => LensCopy::Unconfirmed,
-            SkyLens::NotMade => LensCopy::SkyNotMade,
+    let installed = star_lens_installed(dir);
+    if brings_in_shaders(dir) {
+        let report = live_report(dir);
+        let states = STAR_VS.map(|hash| live_state(&report, hash));
+        if star_copy_failed(dir).is_some() || states.iter().any(|s| matches!(s, Live::Failed(_))) {
+            return LensCopy::Failed;
         }
-    } else if star_lens_pending(dir) {
-        LensCopy::Exported
-    } else {
-        LensCopy::Missing
+        if states.contains(&Live::Made) {
+            return LensCopy::Loading;
+        }
+        if !installed {
+            return LensCopy::Waiting;
+        }
+    } else if !installed {
+        return LensCopy::OldDll;
     }
+    match sky_lens(dir) {
+        SkyLens::Made => LensCopy::Ready,
+        SkyLens::Unknown => LensCopy::Unconfirmed,
+        SkyLens::NotMade => LensCopy::SkyNotMade,
+    }
+}
+
+/// Why the star shader's copy does not run, for the diagnostics; empty when nothing failed.
+pub fn star_lens_failure(dir: &Path) -> String {
+    let report = live_report(dir);
+    let said = STAR_VS.iter().filter_map(|h| match live_state(&report, h) {
+        Live::Failed(why) => Some(format!("{h}: {why}")),
+        _ => None,
+    });
+    star_copy_failed(dir).into_iter().chain(said).collect::<Vec<_>>().join("; ")
 }
 
 /// Whether an export of a form of [`STAR_VS`] waits to become the star lens's copy.
 fn star_lens_pending(dir: &Path) -> bool {
-    STAR_VS.iter().any(|hash| !dir.join(FIXES).join(format!("{hash}-vs.txt")).is_file() && dir.join("ShaderCache").join(format!("{hash}-vs.txt")).is_file())
+    STAR_VS.iter().any(|hash| !star_copy_path(dir, hash).is_file() && dir.join("ShaderCache").join(format!("{hash}-vs.txt")).is_file())
 }
 
 /// Scratch registers the detail block uses, by their names in the template, in register order
@@ -486,7 +572,7 @@ const OLD_TEXTURES: [&str; 4] = ["edcas_ground_detail.dds", "edcas_ground_relief
 
 /// Every shader `edcas.ini` runs or they include, as `SKY_SHADERS` in `install.py` (a test
 /// checks they are the same list).
-pub const SKY_SHADERS: [(&str, &str); 59] = [
+pub const SKY_SHADERS: [(&str, &str); 63] = [
     ("edcas_noise.hlsl", include_str!("../shader_mods/edcas_noise.hlsl")),
     ("edcas_clouds.hlsl", include_str!("../shader_mods/edcas_clouds.hlsl")),
     ("edcas_clouds_final.hlsl", include_str!("../shader_mods/edcas_clouds_final.hlsl")),
@@ -511,6 +597,8 @@ pub const SKY_SHADERS: [(&str, &str); 59] = [
     ("edcas_copy.hlsl", include_str!("../shader_mods/edcas_copy.hlsl")),
     ("edcas_debug_overlay.hlsl", include_str!("../shader_mods/edcas_debug_overlay.hlsl")),
     ("edcas_info_panel.hlsl", include_str!("../shader_mods/edcas_info_panel.hlsl")),
+    ("edcas_cuppy.hlsl", include_str!("../shader_mods/edcas_cuppy.hlsl")),
+    ("edcas_cuppy_anchor.hlsl", include_str!("../shader_mods/edcas_cuppy_anchor.hlsl")),
     ("edcas_post.hlsl", include_str!("../shader_mods/edcas_post.hlsl")),
     ("edcas_post_colour.hlsl", include_str!("../shader_mods/edcas_post_colour.hlsl")),
     ("edcas_post_blur.hlsl", include_str!("../shader_mods/edcas_post_blur.hlsl")),
@@ -546,6 +634,8 @@ pub const SKY_SHADERS: [(&str, &str); 59] = [
     ("edcas_taa_way.hlsl", include_str!("../shader_mods/edcas_taa_way.hlsl")),
     ("edcas_taa_hull.hlsl", include_str!("../shader_mods/edcas_taa_hull.hlsl")),
     ("edcas_taa_planet.hlsl", include_str!("../shader_mods/edcas_taa_planet.hlsl")),
+    ("edcas_taa_cloud.hlsl", include_str!("../shader_mods/edcas_taa_cloud.hlsl")),
+    ("edcas_taa_lines.hlsl", include_str!("../shader_mods/edcas_taa_lines.hlsl")),
 ];
 
 /// SMAA's lookup textures for the post effects' anti-aliasing (`scripts/ed-shader/smaa_textures.py`, from SMAA's
@@ -560,7 +650,7 @@ pub const SMAA_TEXTURES: [(&str, &[u8]); 2] = [
 /// after an install or update compiles nothing. The cloud pass alone took 87 s there (the owner, 2026-12-02).
 /// 3DMigoto loads one only when its key is that of the text beside it ([`cache_key`]), so a wrong one costs a
 /// compile and nothing else; a test holds each to the embedded text.
-pub const SHADER_CACHES: [(&str, &[u8]); 47] = [
+pub const SHADER_CACHES: [(&str, &[u8]); 50] = [
     ("edcas_black_hole.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_black_hole.ps_5_0.8000.cache")),
     ("edcas_canopy_contact.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_canopy_contact.ps_5_0.8000.cache")),
     ("edcas_canopy_frost.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_canopy_frost.ps_5_0.8000.cache")),
@@ -576,6 +666,8 @@ pub const SHADER_CACHES: [(&str, &[u8]); 47] = [
     ("edcas_fullscreen_vs.vs_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_fullscreen_vs.vs_5_0.8000.cache")),
     ("edcas_ground_grid.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_ground_grid.ps_5_0.8000.cache")),
     ("edcas_ground_ref.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_ground_ref.ps_5_0.8000.cache")),
+    ("edcas_cuppy.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_cuppy.ps_5_0.8000.cache")),
+    ("edcas_cuppy_anchor.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_cuppy_anchor.ps_5_0.8000.cache")),
     ("edcas_info_panel.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_info_panel.ps_5_0.8000.cache")),
     ("edcas_post_blur.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_post_blur.ps_5_0.8000.cache")),
     ("edcas_post_blur_v.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_post_blur_v.ps_5_0.8000.cache")),
@@ -608,6 +700,7 @@ pub const SHADER_CACHES: [(&str, &[u8]); 47] = [
     ("edcas_taa_way.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_taa_way.ps_5_0.8000.cache")),
     ("edcas_taa_hull.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_taa_hull.ps_5_0.8000.cache")),
     ("edcas_taa_planet.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_taa_planet.ps_5_0.8000.cache")),
+    ("edcas_taa_lines.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_taa_lines.ps_5_0.8000.cache")),
 ];
 
 /// The key EDCAS's 3DMigoto gives the compile of `name` (`CustomShaderCacheKey` in `ShaderCache.cpp` of
@@ -796,15 +889,14 @@ pub fn finish_game_shaders(dir: &Path, want: Wanted) -> Result<Patched, String> 
     let star_light = make_star_light(dir);
     let hud = make_hud(dir, want.hud);
     let star_lens = make_star_lens(dir);
-    judge_sky_lens(dir);
-    let export = (want.ground && ground_tint == GroundTint::NeedsLanding) || (want.star_light && !star_light.done()) || hud == Hud::NeedsExport || star_lens_wanted(dir);
+    let export = (want.ground && ground_tint == GroundTint::NeedsLanding) || (want.star_light && !star_light.done()) || hud == Hud::NeedsExport;
     set_export(dir, export)?;
     Ok(Patched { ground_tint, star_light, hud, star_lens })
 }
 
 /// Whether the game has to export its shaders for `want`: a copy asked for is not in `ShaderFixes`.
 fn export_needed(dir: &Path, want: Wanted) -> bool {
-    (want.ground && !ground_tint_done(dir)) || (want.star_light && star_light_made(dir) < StarLightShaders::TOTAL) || hud_state(dir, want.hud) == Hud::NeedsExport || star_lens_wanted(dir)
+    (want.ground && !ground_tint_done(dir)) || (want.star_light && star_light_made(dir) < StarLightShaders::TOTAL) || hud_state(dir, want.hud) == Hud::NeedsExport
 }
 
 /// Writes `export_shaders` in `d3dx.ini`, only when it says something else. Returns whether it changed.

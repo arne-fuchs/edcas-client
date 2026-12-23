@@ -11,14 +11,17 @@ use std::collections::HashMap;
 use eframe::egui::{self, vec2, Align, Color32, Id, Layout, RichText, Sense, Stroke, Ui};
 use egui_extras::{Column, Size, StripBuilder, TableBuilder};
 
+use edcas_common::material_exchange::Plan;
+
 use super::{SelectedKind, TodoFocus, TodoView};
+use crate::engineering_data::grade_label;
 use crate::event_shim::{KeyCode, KeyEvent};
 use crate::gui::theme::{self, accent, accent_hi, alpha, mix, BG, CYAN, GREEN, GREY, RED, TEXT, TEXT_DIM, YELLOW};
 use crate::gui::widgets;
 use crate::journal_reader::JournalData;
 use crate::todo::ModKind;
-use crate::views::util::{have_count, normalize_commodity_name};
-use crate::views::ViewEvent;
+use crate::views::util::{have_count, material_label, normalize_commodity_name};
+use crate::views::{material_trades, ViewEvent};
 
 const ROW_H: f32 = 30.0;
 
@@ -166,16 +169,21 @@ impl TodoView {
         let item = &self.todo.items[i];
         let current = i == self.selected_idx;
         let filled = current && self.focus == TodoFocus::Left;
-        let (name, grade, count, kind) = (item.mod_name.clone(), item.grade, item.count, item.kind.clone());
+        let (name, grade, count) = (item.mod_name.clone(), item.grade, item.count);
+        // The ship's own entries say which module; its name is in the detail.
+        let tag = match &item.fit {
+            Some(_) => item.module_type.clone(),
+            None => kind_tag(&item.kind).to_string(),
+        };
         let resp = widgets::selectable_row(ui, filled, ROW_H, |ui| {
             let fg = widgets::row_text_color(filled, TEXT);
             ui.add(egui::Label::new(RichText::new(&name).color(fg).font(theme::body_semi(16.0))).selectable(false).truncate());
-            ui.add(egui::Label::new(RichText::new(format!("G{grade}")).color(widgets::row_text_color(filled, accent_hi())).font(theme::head(10.0))).selectable(false));
+            ui.add(egui::Label::new(RichText::new(grade_label(grade)).color(widgets::row_text_color(filled, accent_hi())).font(theme::head(10.0))).selectable(false));
             if count > 1 {
                 ui.add(egui::Label::new(RichText::new(format!("×{count}")).color(widgets::row_text_color(filled, YELLOW)).font(theme::body_semi(15.0))).selectable(false));
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.add(egui::Label::new(widgets::job(&kind_tag(&kind).to_uppercase(), theme::head(8.5), widgets::row_text_color(filled, TEXT_DIM), 1.2)).selectable(false));
+                ui.add(egui::Label::new(widgets::job(&tag.to_uppercase(), theme::head(8.5), widgets::row_text_color(filled, TEXT_DIM), 1.2)).selectable(false));
             });
         });
         outline_if(ui, current && !filled, resp.rect);
@@ -219,27 +227,35 @@ impl TodoView {
         }
         ui.add_space(8.0);
         if self.show_aggregate {
-            self.aggregate_ui(ui, journal);
+            self.aggregate_ui(ui, journal, ev);
             return;
         }
         match self.selected_kind() {
             None => widgets::empty_state(ui, "Select an item to see details."),
-            Some(SelectedKind::Engineering(idx)) => self.engineering_detail(ui, idx, journal),
+            Some(SelectedKind::Engineering(idx)) => self.engineering_detail(ui, idx, journal, ev),
             Some(SelectedKind::Construction(idx)) => self.construction_detail(ui, idx, journal, ev),
         }
     }
 
-    fn engineering_detail(&self, ui: &mut Ui, idx: usize, journal: &JournalData) {
+    fn engineering_detail(&self, ui: &mut Ui, idx: usize, journal: &JournalData, ev: &mut ViewEvent) {
         let item = &self.todo.items[idx];
         ui.horizontal(|ui| {
             let count = if item.count > 1 { format!("  ×{}", item.count) } else { String::new() };
-            ui.label(RichText::new(format!("{}  G{}{count}", item.mod_name, item.grade)).color(YELLOW).font(theme::body_semi(21.0)));
+            ui.label(RichText::new(format!("{}  {}{count}", item.mod_name, grade_label(item.grade))).color(YELLOW).font(theme::body_semi(21.0)));
             widgets::badge(ui, kind_tag(&item.kind), CYAN);
         });
         ui.label(RichText::new(format!("Module: {}", item.module_type)).color(TEXT_DIM).font(theme::body(15.0)));
+        if let Some(fit) = &item.fit {
+            let text = format!("On {}, {}. It leaves this list by itself once it is done.", fit.ship, crate::ship_upgrades::slot_label(&fit.slot));
+            ui.label(RichText::new(text).color(TEXT_DIM).font(theme::body(15.0)));
+        }
+        if item.rolls() > 1 {
+            let text = format!("{} rolls at the engineer's rank 5; a lower rank needs more.", item.rolls());
+            ui.label(RichText::new(text).color(TEXT_DIM).font(theme::body(15.0)));
+        }
         ui.add_space(8.0);
 
-        let costs = Self::grade_costs(&item.mod_id, item.grade, &item.kind);
+        let costs = item.costs();
         widgets::section(ui, "Materials required", Some(costs.len()));
         if costs.is_empty() {
             widgets::empty_state(ui, "No material data found.");
@@ -247,42 +263,47 @@ impl TodoView {
         }
         let rows: Vec<(String, i32, i32)> = costs
             .iter()
-            .map(|c| (c.name.clone(), have_count(&c.name, &item.kind, journal), c.count as i32 * item.count as i32))
+            .map(|(name, need)| (material_label(name, &item.kind), have_count(name, &item.kind, journal), *need as i32))
             .collect();
         let missing = rows.iter().filter(|(_, have, need)| have < need).count();
-        materials_table(ui, "todo-eng-materials", &rows, footer_height(), |ui| {
+        let plan = if item.kind == ModKind::Ship { crate::ship_upgrades::trades(journal, &costs) } else { Default::default() };
+        materials_table(ui, "todo-eng-materials", &rows, footer_height() + trades_height(&plan), |ui| {
             if missing == 0 {
                 ui.label(RichText::new("✓ Ready to engineer!").color(GREEN).font(theme::body_semi(16.0)));
             } else {
                 ui.label(RichText::new(format!("{missing} material(s) still needed.")).color(YELLOW).font(theme::body_semi(16.0)));
             }
         });
+        trades_ui(ui, &plan, ev);
     }
 
-    fn aggregate_ui(&self, ui: &mut Ui, journal: &JournalData) {
+    fn aggregate_ui(&self, ui: &mut Ui, journal: &JournalData, ev: &mut ViewEvent) {
         if self.todo.items.is_empty() {
             widgets::empty_state(ui, "No engineering todos.");
             return;
         }
         ui.label(RichText::new(format!("All materials for {} mod(s)", self.todo.items.len())).color(YELLOW).font(theme::body_semi(21.0)));
         ui.add_space(8.0);
-        let rows: Vec<(String, i32, i32)> = self
-            .aggregate_materials(journal)
+        let all = self.aggregate_materials(journal);
+        let ship: Vec<(String, u32)> = all.iter().filter(|m| m.2 == ModKind::Ship).map(|m| (m.0.clone(), m.1.max(0) as u32)).collect();
+        let plan = crate::ship_upgrades::trades(journal, &ship);
+        let rows: Vec<(String, i32, i32)> = all
             .into_iter()
             .map(|(name, need, kind)| {
                 let have = have_count(&name, &kind, journal);
-                (name, have, need)
+                (material_label(&name, &kind), have, need)
             })
             .collect();
         widgets::section(ui, "Materials", Some(rows.len()));
         let missing = rows.iter().filter(|(_, have, need)| have < need).count();
-        materials_table(ui, "todo-all-materials", &rows, footer_height(), |ui| {
+        materials_table(ui, "todo-all-materials", &rows, footer_height() + trades_height(&plan), |ui| {
             if missing == 0 {
                 ui.label(RichText::new("✓ All materials ready!").color(GREEN).font(theme::body_semi(16.0)));
             } else {
                 ui.label(RichText::new(format!("{missing} material(s) still needed.")).color(YELLOW).font(theme::body_semi(16.0)));
             }
         });
+        trades_ui(ui, &plan, ev);
     }
 
     fn construction_detail(&mut self, ui: &mut Ui, idx: usize, journal: &JournalData, ev: &mut ViewEvent) {
@@ -423,6 +444,23 @@ fn keep(ev: &mut ViewEvent, new: ViewEvent) {
     if !matches!(new, ViewEvent::None | ViewEvent::Consumed) || matches!(ev, ViewEvent::None) {
         *ev = new;
     }
+}
+
+/// The room the trades take under a materials table: up to about half a dozen lines, then they scroll.
+fn trades_height(plan: &Plan) -> f32 {
+    let lines = plan.trades.len() + plan.missing.len();
+    if lines == 0 { 0.0 } else { (lines as f32 * 24.0 + 110.0).min(260.0) }
+}
+
+fn trades_ui(ui: &mut Ui, plan: &Plan, ev: &mut ViewEvent) {
+    if plan.trades.is_empty() && plan.missing.is_empty() {
+        return;
+    }
+    egui::ScrollArea::vertical().id_salt("todo-trades").auto_shrink([false, true]).show(ui, |ui| {
+        if let Some(event) = material_trades::ui(ui, plan) {
+            keep(ev, event);
+        }
+    });
 }
 
 fn footer_height() -> f32 {

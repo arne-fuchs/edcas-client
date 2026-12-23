@@ -342,15 +342,19 @@ fn pair_scanned(hole: &BodyScan, bodies: &[&BodyScan]) -> bool {
 pub enum LensCopy {
     /// No game folder with EDCAS's shader mods in it.
     NotInstalled,
-    /// Neither the copy nor an export of the shader: the game makes it only at a black hole, and exports it only
-    /// from a start with the export on.
-    Missing,
-    /// The game exported the shader: the copy is made when the game closes.
-    Exported,
+    /// No copy, and the game's 3DMigoto file is from before it could bring one into the running game
+    /// (`shader_mods::brings_in_shaders`): Update replaces it, with the game closed.
+    OldDll,
+    /// No copy yet, and the game has not made the shader in this session: it does so when it draws the hole's sky.
+    Waiting,
+    /// The game made the shader: EDCAS's copy is being made and loaded, a matter of seconds.
+    Loading,
+    /// The copy could not be made or the game did not take it (`shader_mods::star_lens_failure`): the game's own runs.
+    Failed,
     /// The copy is there; whether this game makes the sky shader EDCAS replaces (`shader_mods::SKY_LENS_PS`) is not
-    /// known yet: the export stays on at a black hole until a game session there shows it.
+    /// known yet: the game session at a black hole shows it.
     Unconfirmed,
-    /// The copy is there, but a game session at a black hole with the export on made no `shader_mods::SKY_LENS_PS`:
+    /// The copy is there, but a game session at a black hole made no `shader_mods::SKY_LENS_PS`:
     /// `edcas.ini`'s override never runs, the game's own black hole stays.
     SkyNotMade,
     Ready,
@@ -367,15 +371,25 @@ pub fn status(on: bool, near: Option<&BodyScan>, lists: &[&[BodyScan]], copy: Le
     }
     match copy {
         LensCopy::NotInstalled => return format!("{name} is a black hole, but EDCAS's shader mods are not installed in the game folder"),
-        LensCopy::Missing => {
+        LensCopy::OldDll => {
             return format!(
-                "{name} is a black hole. EDCAS's lens and disc wait for a copy of the game's star shader, which the game makes only at a black hole: restart the game while in this system (it exports its shaders for that start, with some stutter), then once more"
+                "{name} is a black hole, but the 3DMigoto file in the game folder is too old to bring EDCAS's lens and disc into the running game: close the game, press Update under Shader Mods and start it again (once; later black holes need no restart)"
             )
         }
-        LensCopy::Exported => return format!("{name} is a black hole. The game's star shader is exported: EDCAS makes its copy when the game closes, and the lens and disc come on at the next start"),
+        LensCopy::Waiting => {
+            return format!(
+                "{name} is a black hole. EDCAS's lens and disc come on by themselves, without a restart, a few seconds after the game first draws its sky. If they do not come with the hole in view, please send the diagnostics (Settings, Save Diagnostics)"
+            )
+        }
+        LensCopy::Loading => return format!("{name} is a black hole. EDCAS's lens and disc are being brought into the running game: a few seconds, no restart"),
+        LensCopy::Failed => {
+            return format!(
+                "{name} is a black hole, but the game did not take EDCAS's star shader: the game's own black hole stays. Please send the diagnostics (Settings, Save Diagnostics)"
+            )
+        }
         LensCopy::SkyNotMade => {
             return format!(
-                "{name} is a black hole, but this game did not make the sky shader EDCAS replaces ({}) while it ran at a black hole with the shader export on: EDCAS's lens and disc cannot show, the game's own black hole stays. Please send the diagnostics (Settings, Save Diagnostics)",
+                "{name} is a black hole, but this game did not make the sky shader EDCAS replaces ({}) while it drew a black hole's stars: EDCAS's lens and disc cannot show, the game's own black hole stays. Please send the diagnostics (Settings, Save Diagnostics)",
                 crate::shader_mods::SKY_LENS_PS.join(" or ")
             )
         }
@@ -391,7 +405,7 @@ pub fn status(on: bool, near: Option<&BodyScan>, lists: &[&[BodyScan]], copy: Le
         Kind::None => "no disc, as no star of its pair fills its Roche lobe: a lone black hole is dark",
     };
     let check = if copy == LensCopy::Unconfirmed {
-        ". Not yet confirmed that this game makes the sky shader EDCAS replaces: the shader export is on in a black hole's system until a game start there shows it (some stutter)"
+        ". Not yet confirmed that this game makes the sky shader EDCAS replaces: if the game's own black hole stays, please send the diagnostics (Settings, Save Diagnostics)"
     } else {
         ""
     };
@@ -989,8 +1003,11 @@ mod tests {
         let at_hole = |copy| status(true, None, &[&lists], copy);
         let ready = at_hole(LensCopy::Ready);
         assert!(ready.starts_with("Scaulo MI-S e4-261: EDCAS's lens, to scale") && ready.contains("no disc"), "{ready}");
-        assert!(at_hole(LensCopy::Missing).contains("restart the game while in this system"));
-        assert!(at_hole(LensCopy::Exported).contains("when the game closes"));
+        // an older 3DMigoto file: the one case that still takes a restart
+        assert!(at_hole(LensCopy::OldDll).contains("press Update under Shader Mods"));
+        assert!(at_hole(LensCopy::Waiting).contains("without a restart"));
+        assert!(at_hole(LensCopy::Loading).contains("no restart"));
+        assert!(at_hole(LensCopy::Failed).contains("Save Diagnostics"));
         assert!(at_hole(LensCopy::NotInstalled).contains("not installed"));
         // the game never made the sky shader edcas.ini replaces: said, with what to do
         let not_made = at_hole(LensCopy::SkyNotMade);

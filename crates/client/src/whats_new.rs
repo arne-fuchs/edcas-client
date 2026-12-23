@@ -177,16 +177,18 @@ mod tests {
     }
 
 
-    /// The style the owner agreed to (2026-12-11): few lines a player can read at a glance, what the
-    /// player saw first and no workshop words (a shader's hash, a measured figure of one card).
+    /// The style the owner agreed to: short bullet points a player can read at a glance (2026-12-23; the sections
+    /// released before had fewer and longer lines, and a released section never changes) and no workshop words (a
+    /// shader's hash, a measured figure of one card).
     #[test]
     fn the_shipped_file_is_written_for_players() {
         let hash = |w: &str| w.len() >= 16 && w.chars().all(|c| c.is_ascii_hexdigit());
         for section in parse(CHANGES).unwrap() {
             let v = section.version.to_string();
-            assert!(section.lines.len() <= 8, "crates/client/CHANGES.md {v}: more than 8 lines; keep what a player notices");
+            let (most, longest) = if section.version > self::v("0.43.454") { (12, 100) } else { (8, 220) };
+            assert!(section.lines.len() <= most, "crates/client/CHANGES.md {v}: more than {most} lines; keep what a player notices");
             for line in &section.lines {
-                assert!(line.chars().count() <= 220, "crates/client/CHANGES.md {v}: a line over 220 characters: {line}");
+                assert!(line.chars().count() <= longest, "crates/client/CHANGES.md {v}: a line over {longest} characters: {line}");
                 assert!(line.ends_with('.') || line.ends_with('!') || line.ends_with('?'), "crates/client/CHANGES.md {v}: a line is a sentence: {line}");
                 assert!(!line.split(|c: char| !c.is_ascii_alphanumeric()).any(hash), "crates/client/CHANGES.md {v}: a shader's hash is no player's word: {line}");
                 assert!(!line.contains(" ms ") && !line.contains("ms."), "crates/client/CHANGES.md {v}: no measured milliseconds, they hold for one card: {line}");

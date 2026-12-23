@@ -19,12 +19,17 @@ use tracing::{info, warn};
 /// How often the newest journals are checked for new lines.
 const POLL: Duration = Duration::from_secs(2);
 
+/// What every pattern of [`JournalLog::EVENTS`] begins with: it is looked for once in a line, the
+/// patterns only there. Looking for each of 60 patterns at each of 80 places was most of the pass.
+const EVENT: &[u8] = b"\"event\":\"";
+
 /// A record built by replaying journal events in order.
 pub trait JournalLog: Clone + Default + Send + Sync + 'static {
     /// The background thread's name, also used in the start-up log line.
     const NAME: &'static str;
-    /// What the lines it reads contain near their start, e.g. `"event":"Carrier`: a cheap
-    /// filter before parsing, as the folder holds gigabytes of other events.
+    /// What the lines it reads have after their timestamp, e.g. `"event":"Carrier`: a cheap
+    /// filter before parsing, as the folder holds gigabytes of other events. Each begins with
+    /// `"event":"` ([`EVENT`]).
     const EVENTS: &'static [&'static [u8]];
 
     fn apply(&mut self, v: &Value);
@@ -83,7 +88,8 @@ pub fn feed<T: JournalLog>(log: &mut T, buf: &[u8]) -> (usize, bool) {
     for line in buf[..end].split(|&b| b == b'\n') {
         // The event name always follows the fixed-width timestamp near the start of the line.
         let head = &line[..line.len().min(80)];
-        if T::EVENTS.iter().any(|ev| head.windows(ev.len()).any(|w| w == *ev)) {
+        let event = head.windows(EVENT.len()).position(|w| w == EVENT).map(|at| &line[at..]);
+        if event.is_some_and(|event| T::EVENTS.iter().any(|ev| event.starts_with(ev))) {
             if let Ok(v) = serde_json::from_slice::<Value>(line) {
                 log.apply(&v);
                 changed = true;
@@ -149,5 +155,48 @@ fn follow<T: JournalLog>(dir: &Path, shared: &Mutex<Arc<T>>, stop: &AtomicBool) 
             *shared.lock().unwrap() = Arc::new(log.clone());
         }
         std::thread::sleep(POLL);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Clone, Default)]
+    struct Names(Vec<String>);
+
+    impl JournalLog for Names {
+        const NAME: &'static str = "names";
+        const EVENTS: &'static [&'static [u8]] = &[b"\"event\":\"Carrier", b"\"event\":\"Scan\""];
+        fn apply(&mut self, v: &Value) {
+            self.0.push(v["event"].as_str().unwrap_or_default().to_string());
+        }
+        fn set_loaded(&mut self) {}
+        fn summary(&self) -> String {
+            String::new()
+        }
+    }
+
+    #[test]
+    fn only_the_events_asked_for_are_parsed() {
+        let line = |event: &str, rest: &str| format!("{{ \"timestamp\":\"2026-12-20T07:27:15Z\", \"event\":\"{event}\"{rest} }}\n");
+        let text = [line("CarrierJump", ""), line("ScanOrganic", ""), line("Scan", ", \"BodyName\":\"X\""), line("ReceiveText", ", \"Message\":\"Scan\""), line("Music", "")].concat();
+        let mut names = Names::default();
+        assert_eq!(feed(&mut names, text.as_bytes()), (text.len(), true));
+        assert_eq!(names.0, ["CarrierJump", "Scan"]);
+        assert_eq!(feed(&mut names, &text.as_bytes()[..20]), (0, false), "a line still being written");
+    }
+
+    #[test]
+    fn every_pattern_begins_where_it_is_looked_for() {
+        fn check<T: JournalLog>() {
+            for ev in T::EVENTS {
+                assert!(ev.starts_with(EVENT), "{}: {}", T::NAME, String::from_utf8_lossy(ev));
+            }
+        }
+        check::<crate::carrier_log::CarrierBook>();
+        check::<crate::body_finds::BodyFinds>();
+        check::<crate::cartography::UnsoldData>();
+        check::<crate::cuppy::chronicle::Chronicle>();
     }
 }

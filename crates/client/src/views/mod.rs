@@ -8,6 +8,7 @@ pub(crate) mod explorer;
 mod factions;
 mod galaxy_map;
 pub(super) mod inventory;
+mod material_trades;
 pub(super) mod modules;
 mod news;
 pub(super) mod pilot;

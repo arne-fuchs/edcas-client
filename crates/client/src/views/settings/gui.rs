@@ -24,6 +24,8 @@ use crate::views::ViewEvent;
 const LOGO_PNG: &[u8] = include_bytes!("../../../../../assets/graphics/logo/edcas_128.png");
 
 const SIDEBAR_W: f32 = 200.0;
+/// The room of the sidebar's three key hints, with a gap over them.
+const KEY_HINTS_H: f32 = 96.0;
 /// Where the Game Graphics page keeps which topic it shows at its top, for the sidebar's mark.
 const TOPIC_SHOWN: &str = "settings-graphics-topic";
 const LABEL_W: f32 = 240.0;
@@ -185,9 +187,28 @@ impl SettingsView {
         ev
     }
 
-    /// The section list. Clicking one selects it as the arrow keys do in the sidebar.
+    /// The section list over the key hints. It scrolls where the window is too low for all of it (Game Graphics
+    /// unfolds its topics there), following the keyboard.
     fn sidebar_ui(&mut self, ui: &mut Ui, settings: &mut Settings, ev: &mut ViewEvent) {
         ui.add_space(2.0);
+        let focus_id = Id::unique("settings-sidebar-focus");
+        let moved = ui.ctx().data(|d| d.get_temp::<usize>(focus_id)) != Some(self.sidebar_focus);
+        ui.ctx().data_mut(|d| d.insert_temp(focus_id, self.sidebar_focus));
+        egui::ScrollArea::vertical()
+            .id_salt("settings-sections")
+            .auto_shrink([false, true])
+            .max_height((ui.available_height() - KEY_HINTS_H).max(60.0))
+            .show(ui, |ui| self.sections_ui(ui, moved, settings, ev));
+        ui.with_layout(egui::Layout::bottom_up(Align::Min), |ui| {
+            ui.spacing_mut().item_spacing.y = 6.0;
+            for (k, desc) in [("a / d", "sidebar / fields"), ("w / s", "move"), ("tab", "next section")] {
+                ui.horizontal(|ui| widgets::key_hint(ui, k, desc));
+            }
+        });
+    }
+
+    /// The sections. Clicking one selects it as the arrow keys do in the sidebar.
+    fn sections_ui(&mut self, ui: &mut Ui, moved: bool, settings: &mut Settings, ev: &mut ViewEvent) {
         let sidebar_focused = matches!(self.focus, FocusArea::Sidebar);
         for (i, section) in SettingsSection::all().into_iter().enumerate() {
             let current = i == self.sidebar_focus;
@@ -201,6 +222,9 @@ impl SettingsView {
             if current && !filled {
                 ui.painter().rect_stroke(resp.rect, 0.0, Stroke::new(1.0, accent()), egui::StrokeKind::Inside);
                 ui.painter().rect_filled(Rect::from_min_size(resp.rect.min, vec2(3.0, resp.rect.height())), 0.0, accent());
+            }
+            if current && moved {
+                resp.scroll_to_me(None);
             }
             if resp.clicked() {
                 keep(ev, self.finish_open_edit(settings));
@@ -216,12 +240,6 @@ impl SettingsView {
                 self.topics_ui(ui);
             }
         }
-        ui.with_layout(egui::Layout::bottom_up(Align::Min), |ui| {
-            ui.spacing_mut().item_spacing.y = 6.0;
-            for (k, desc) in [("a / d", "sidebar / fields"), ("w / s", "move"), ("tab", "next section")] {
-                ui.horizontal(|ui| widgets::key_hint(ui, k, desc));
-            }
-        });
     }
 
     /// The Game Graphics page's topics under its sidebar entry: a click scrolls the page to the
@@ -324,7 +342,7 @@ impl SettingsView {
         let moved = self.cursor_moved(ui);
         let graphics = self.section == SettingsSection::GameGraphics;
         // Without the shader mods in the game folder, what they would do is greyed out and locked.
-        let locked = graphics && !mods_installed(settings);
+        let locked = (graphics || self.section == SettingsSection::Cuppy) && !mods_installed(settings);
         egui::ScrollArea::vertical()
             .id_salt(("settings-fields", self.sidebar_focus))
             .auto_shrink([false, false])
@@ -335,7 +353,11 @@ impl SettingsView {
                 let widest = if graphics { f32::INFINITY } else { 900.0 };
                 ui.set_max_width(ui.available_width().min(widest));
                 ui.add_space(2.0);
-                widgets::hint(ui, "Switches, choices, sliders, swatches and picked colours save at once. Text fields save on Enter or when you click elsewhere; Esc cancels.");
+                if self.section == SettingsSection::Cuppy {
+                    ui.label(RichText::new(super::CUPPY_IS).color(TEXT).font(theme::body(15.5)));
+                } else {
+                    widgets::hint(ui, "Switches, choices, sliders, swatches and picked colours save at once. Text fields save on Enter or when you click elsewhere; Esc cancels.");
+                }
                 ui.add_space(6.0);
                 let mut state = RowState { view_top: ui.clip_rect().top() + 40.0, shown: 0, graphics, locked, moved };
                 self.section_ui(ui, &grid, 0..grid.len(), &mut state, settings, ev);
@@ -450,7 +472,7 @@ impl SettingsView {
                 }
                 Some(CellType::Label(label)) => {
                     let values = row.cells[1..].to_vec();
-                    if state.locked && topic.is_some_and(|t| MOD_TOPICS.contains(&t)) {
+                    if state.locked && self.needs_mods(label, *topic) {
                         ui.add_enabled_ui(false, |ui| {
                             ui.multiply_opacity(0.45);
                             self.field_row(ui, idx, label, values, state.moved, settings, ev);
@@ -601,6 +623,64 @@ impl SettingsView {
                         }
                     }
                     resp.response.on_hover_text("Elite: as the game draws it. Spectrum: the colours of the rainbow along the gauge. Colour: one colour of your own, or two or three that fade into each other along the gauge (pick Fade or 3 Colours in the colour's picker). Each pixel stays as bright as Elite drew it.");
+                }
+                _ if label == super::CUPPY_ROWS[0] => {
+                    let talks = super::CUPPY_TALKS;
+                    let current = talks.iter().position(|t| *t == value).unwrap_or(0);
+                    let resp = ui.scope(|ui| widgets::tab_strip(ui, &talks, current));
+                    if let Some(i) = resp.inner {
+                        if i != current {
+                            keep(ev, self.commit_value(idx, col, talks[i].to_string(), settings));
+                        }
+                    }
+                    resp.response.on_hover_text("How often Cuppy says something about what you do: at most every 15, 6 or 2 minutes. Warnings always come, once each time. Warnings Only: nothing else is said, Cuppy still shows how it feels");
+                }
+                _ if label == super::CUPPY_READING => {
+                    let readings = super::CUPPY_READINGS;
+                    let current = readings.iter().position(|r| *r == value).unwrap_or(0);
+                    let resp = ui.scope(|ui| widgets::tab_strip(ui, &readings, current));
+                    if let Some(i) = resp.inner {
+                        if i != current {
+                            keep(ev, self.commit_value(idx, col, readings[i].to_string(), settings));
+                        }
+                    }
+                    resp.response.on_hover_text("How long Cuppy's speech bubble stays after its line is typed. Normal: 4.5 seconds. Long and Very Long add time by the line's length, for slower readers: a long line gets much more, a short one a little. Cuppy's next line waits until the bubble has gone. Needs the shader mods of this version (Game Graphics, Shader Mods)");
+                    ui.add_space(8.0);
+                    // Without the second `bubble_time` has on top for the files' way into the game.
+                    let long = crate::cuppy::brain::bubble_time(&"x".repeat(90), settings.game_graphics.cuppy.reading).as_secs() - 1;
+                    widgets::hint(ui, &format!("a long line stays about {long} seconds"));
+                }
+                _ if label == super::CUPPY_TRADE => {
+                    let trades = super::CUPPY_TRADES;
+                    let current = trades.iter().position(|t| *t == value).unwrap_or(0);
+                    let mut picked = None;
+                    egui::ComboBox::from_id_salt("cuppy-trade")
+                        .selected_text(RichText::new(trades[current]).font(theme::body_semi(15.0)).color(TEXT))
+                        .width(170.0)
+                        .show_ui(ui, |ui| {
+                            for (i, trade) in trades.iter().enumerate() {
+                                if ui.selectable_label(i == current, *trade).clicked() {
+                                    picked = Some(i);
+                                }
+                            }
+                        })
+                        .response
+                        .on_hover_text("What you do most, for the lines Cuppy picks. As I Play: Cuppy works it out from your journals, and says below what it thinks. Pick one yourself where it is wrong");
+                    if let Some(i) = picked.filter(|i| *i != current) {
+                        keep(ev, self.commit_value(idx, col, trades[i].to_string(), settings));
+                    }
+                }
+                _ if label == super::CUPPY_ROWS[1] => {
+                    let v = settings.game_graphics.cuppy.x;
+                    self.percent_slider(ui, idx, v, "Where Cuppy stands across the screen: 0 % at the left edge, 100 % at the right one. It glides there over 4 seconds — drag, or click the number to type", settings, ev);
+                }
+                _ if label == super::CUPPY_ROWS[2] => {
+                    let v = settings.game_graphics.cuppy.y;
+                    self.percent_slider(ui, idx, v, "Where Cuppy stands down the screen: 0 % at the top, 100 % at the bottom. It glides there over 4 seconds — drag, or click the number to type", settings, ev);
+                }
+                _ if label == super::CUPPY_ROWS[3] => {
+                    let v = settings.game_graphics.cuppy.size;
+                    self.ranged_slider(ui, idx, v, super::CUPPY_SIZE_RANGE, " %", "How large Cuppy is: 100 % is about 50 pixels tall on a screen 1080 high — drag, or click the number to type", settings, ev);
                 }
                 _ if label == super::INFO_PANEL_ROWS[0] => {
                     let looks = super::INFO_PANEL_LOOKS;
@@ -811,6 +891,14 @@ impl SettingsView {
                 }
             },
             CellType::BoolValue(on) => {
+                if let (SettingsSection::Cuppy, Some(about)) = (self.section, super::cuppy_about(label)) {
+                    if switch(ui, on, cursor).on_hover_text("Click to toggle (space)").clicked() {
+                        keep(ev, self.press_cell(idx, col, settings));
+                    }
+                    ui.add_space(10.0);
+                    ui.add(egui::Label::new(RichText::new(about).color(TEXT_DIM).font(theme::body(14.5))).wrap());
+                    return;
+                }
                 let about = if self.section == SettingsSection::GameGraphics { crate::post_effects::about(label) } else { None };
                 let details = about.and_then(|_| crate::post_effects::details(label));
                 let tip = details.map_or_else(|| "Click to toggle (space)".to_string(), |a| format!("{a} — click to toggle (space)"));
@@ -834,6 +922,9 @@ impl SettingsView {
                     "[ Remove ]" => "Removes EDCAS's shaders and puts the original d3d11.dll back if another mod still uses it; the rest of 3DMigoto stays (close the game first on Windows) (space)",
                     "[ Save Diagnostics ]" => "Writes one zip into EDCAS's log folder to send with a bug report: EDCAS's log, the game folder's d3dx.ini and 3DMigoto's log, the ShaderFixes file list with hashes, Status.json, Elite's graphics option files and these settings (no passwords or keys, no journal files) (space)",
                     "[ Copy Path ]" => "Copies the location of the diagnostics zip just saved, to paste into your bug report (space)",
+                    "[ Forget ]" => "Deletes what Cuppy remembers of your time together; asks once more. It then counts from 0 (space)",
+                    "[ Really Forget? ]" => "Deletes it for good (space)",
+                    super::OPEN_MODS => "Goes to Game Graphics, Shader Mods, where they are installed and updated (space)",
                     "[ Copy ]" => "Copies the Steam launch option to the clipboard (space)",
                     _ => "Opens the newest journal file in your default app (space)",
                 };

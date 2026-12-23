@@ -114,6 +114,7 @@ pub const TAA_VARIABLE: &str = "$\\ShaderFixes\\edcas.ini\\taa";
 /// 1 while one of Elite's maps is open (`Status.json` `GuiFocus` 6 galaxy map, 7 system map, 8 orrery): `edcas.ini`
 /// then holds the filter and the camera's shift back (`$taa_map`), as its map shaders' hooks do. The second line
 /// after those hooks: the client sees `Status.json` up to a second late (README.md, the system map guard entry).
+/// Written with the filter on or off: the info panel and Cuppy are not drawn over a map either (0.43.480).
 pub const TAA_MAP_VARIABLE: &str = "$\\ShaderFixes\\edcas.ini\\taa_gui";
 
 /// Whether `Status.json`'s `GuiFocus` is one of Elite's maps (galaxy map, system map, orrery).
@@ -357,12 +358,34 @@ mod tests {
         assert!(ini.contains("\nglobal $taa_gui = 0\n"), "declared, 0 until the client writes it");
         assert!(ini.contains("\n[CommandListEdcasTaa]\nx685 = $taa\nif $taa_gui > 0\n\t$taa_map = 3\nendif\n"), "before the shift's settings");
         // The maps' own shaders, drawn in both setups' maps (README.md, the system map guard entry).
-        for hash in ["d263b48e80c3d3a2", "eba3769e6d3f45e3", "6e5f1e69f8bfbcda", "91badcb77f115370", "a4a4a3d2d0bbc5e4"] {
+        // The first one draws in the tunnel between two systems too: it holds the filter back, but is no word of a map.
+        for (hash, run) in [("d263b48e80c3d3a2", "TaaMap"), ("eba3769e6d3f45e3", "MapSeen"), ("6e5f1e69f8bfbcda", "MapSeen"), ("91badcb77f115370", "MapSeen"), ("a4a4a3d2d0bbc5e4", "MapSeen")] {
             let hook = ini.split(&format!("\nhash = {hash}\n")).nth(1).unwrap_or_else(|| panic!("{hash} hooked")).split("\n\n").next().unwrap();
-            assert!(hook.contains("allow_duplicate_hash = overrule") && hook.contains("pre run = CommandListEdcasTaaMap"), "{hash}: {hook}");
+            assert!(hook.contains("allow_duplicate_hash = overrule") && hook.contains(&format!("pre run = CommandListEdcas{run}")), "{hash}: {hook}");
         }
+        assert!(ini.contains("\n[CommandListEdcasMapSeen]\n$map_frames = 10\nrun = CommandListEdcasTaaMap\n"));
         let map = ini.split("\n[CommandListEdcasTaaMap]\n").nth(1).unwrap();
         assert!(map.starts_with("$taa_map = 3\nx690 = 0\n"), "the filter and the shift both stand back");
+    }
+
+    #[test]
+    fn neither_the_info_panel_nor_cuppy_is_drawn_over_a_map() {
+        // The owner saw both over the galaxy map (2026-12-21): a HUD shader draws there, so `$hud_frames` is not enough.
+        let mut look = PostLook::NONE;
+        look.map = true;
+        assert!(look.assignments().contains(&(TAA_MAP_VARIABLE, "1".to_string())), "written with the filter off too");
+        let ini = include_str!("../shader_mods/edcas.ini");
+        assert!(ini.contains("\nglobal $map_frames = 0\n"));
+        // Only by the shaders no other view draws: with the map's dust clouds among them, which the tunnel between two
+        // systems draws too, Cuppy vanished in every jump (the owner, 2026-12-23, ed_frame112017).
+        assert_eq!(ini.matches("$map_frames = 10").count(), 1);
+        assert!(ini.contains("\n[CommandListEdcasMapSeen]\n$map_frames = 10\n"), "the maps' own shaders mark the map");
+        assert!(ini.contains("\nif $map_frames > 0\n\t$map_frames = $map_frames - 1\nendif\n"), "counted down in [Present]");
+        for run in ["run = CustomShaderEdcasInfoPanel\n", "run = CustomShaderEdcasCuppy\n"] {
+            assert_eq!(ini.matches(run).count(), 1, "{run} once");
+            let condition = ini.split(run).next().unwrap().trim_end().lines().last().unwrap();
+            assert!(condition.contains("$map_frames == 0") && condition.contains("$taa_gui == 0"), "{run}: {condition}");
+        }
     }
 
     #[test]

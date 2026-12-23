@@ -3,7 +3,9 @@
 // moves the world past it: the camera's rows (692 to 698) know the turn, not the ship's way, so a planet flown past was
 // read back 3 pixels a frame off and smeared (capture 86969: 906 km/s, a planet 6000 km off).
 // The ground shaders' cb2[12] is the planet's centre from the camera in metres, world axes, and its radius (to 1 km of
-// the depth buffer in that capture); edcas.ini keeps this frame's (ResourceEdcasGroundCb2) and the frame before's. All
+// the depth buffer in that capture); edcas.ini keeps this frame's (ResourceEdcasPlanetCb2) and the frame before's. Since
+// client 0.43.466 also from the ground in the surface scanner's colours, which other shaders draw (captures 286144 to
+// 286146), and whether or not a sky pass ended before the filter (319303: the place was kept, this pass left out). All
 // far bodies move past the camera by the same way, so one planet tells it for every pixel of them.
 // Writes ResourceEdcasTaaPlanet, 1 x 1: xyz is what the filter adds, times the pixel's depth, to the look back's x, y
 // and w (the way the centre came, through the view-projection's columns, over the near plane's z); w 1 when it holds,

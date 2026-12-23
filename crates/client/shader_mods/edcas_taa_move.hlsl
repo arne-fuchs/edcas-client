@@ -49,6 +49,10 @@ Texture1D<float4> IniParams : register(t120);
 Texture2D<float4> Planet : register(t124);
 Texture2D<float4> HoleWay : register(t125);	// 0.43.446: a black hole's picture's own way, as the filter
 
+Texture2D<float2> CloudDist : register(t126);	// 0.43.470: how far the clouds are, as the filter
+
+#include "edcas_taa_cloud.hlsl"
+
 float3 press(float3 c) { c = max(c, 0); return c / (1 + max(c.r, max(c.g, c.b))); }
 
 static int2 size;
@@ -169,6 +173,10 @@ void main(float4 at : SV_Position, out float4 o0 : SV_Target0)
 					z = zz;
 			}
 	}
+	// 0.43.470: a block of cloud goes by the cloud's distance, as the filter's pixels
+	if (!near && dw > 0)
+		z = cloudDepth(uv, z, IniParams.Load(int2(699, 0)).x);
+	metres = near ? metres : z > 0 ? IniParams.Load(int2(699, 0)).x / z : 1e9;
 	if (sw.z > 1.5 && IniParams.Load(int2(694, 0)).w > 0.5 && dw > 0) {
 		float4 c = float4(uv.x * 2 - 1, 1 - uv.y * 2, z, 1);
 		float4 was = float4(dot(IniParams.Load(int2(695, 0)), c), dot(IniParams.Load(int2(696, 0)), c),
@@ -405,5 +413,21 @@ void main(float4 at : SV_Position, out float4 o0 : SV_Target0)
 			return;
 	}
 	// trial 19: no search for the way; the block is marked as moving and the filter shows the frame as it is
-	o0 = float4(ox, flag, 1, oa);
+	// 0.43.475: only where this block or one up to three blocks away was marked the frame before (z over 0.55);
+	// a first mark stays a candidate (z 0.6, weak to the filter). Plants seen from a landed or low-flying ship
+	// were marked in scattered blocks that were others in every frame (523281: 462 marks, 4 of them next to one of
+	// 523280's), and each showed the frame unfiltered for a frame: they blinked (captures 313610 to 313612, 523279
+	// to 523281). A door or a ship that slides is marked frame after frame round the same place. Made-up clips over
+	// the captured pictures (a leaf of 6 px a frame, a ship of 4 and 16): the leaf's error 8.1 of 255, 8.7 with this,
+	// 15.6 without any mark; a leaf of 2 px a frame was marked in single blocks, as the plants, and loses the little
+	// the marks did for it (trail 13.9 to 15.1).
+	float mark = 0.6;
+	uint qw, qh;
+	MoveWas.GetDimensions(qw, qh);
+	if (qw * 8 == w && qh * 8 == h)
+		for (int py = -3; py <= 3; py++)
+			for (int px = -3; px <= 3; px++)
+				if (MoveWas.Load(int3(clamp((ip >> 3) + int2(px, py), 0, int2(qw, qh) - 1), 0)).z > 0.55)
+					mark = 1;
+	o0 = float4(ox, flag, mark, oa);
 }

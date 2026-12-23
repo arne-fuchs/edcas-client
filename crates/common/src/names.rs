@@ -100,7 +100,14 @@ pub fn ship(code: &str) -> String {
     if key.is_empty() {
         return UNKNOWN.into();
     }
-    lookup(data::SHIP, &key).map_or_else(|| tidy(&key), str::to_string)
+    if let Some(name) = lookup(data::SHIP, &key) {
+        return name.to_string();
+    }
+    // A second model newer than the name table: "Anaconda Mk II" for `anacondamkii`.
+    match key.strip_suffix("mkii").filter(|first| !first.is_empty()) {
+        Some(first) => format!("{} Mk II", ship(first)),
+        None => tidy(&key),
+    }
 }
 
 /// A module's type: its symbol without size, class, mount and ship, the key of the
@@ -176,7 +183,8 @@ fn module_type_name(module_type: &str) -> String {
         return expand_abbreviations(name);
     }
     if let Some(grade) = module_type.strip_prefix("armour_grade") {
-        return format!("Grade {grade} armour");
+        // `grade1_default` on the newest ships.
+        return format!("Grade {} armour", grade.split('_').next().unwrap_or(grade));
     }
     let words = module_type.trim_start_matches("int_").trim_start_matches("hpt_");
     tidy(words)
@@ -423,6 +431,12 @@ pub fn tidy(code: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_second_model_reads_as_one_without_the_table() {
+        assert_eq!(ship("anacondamkii"), "Anaconda Mk II");
+        assert_eq!(module("anacondamkii_armour_grade1_default"), "Grade 1 armour (Anaconda Mk II)");
+    }
 
     #[test]
     fn tables_are_sorted_for_binary_search() {

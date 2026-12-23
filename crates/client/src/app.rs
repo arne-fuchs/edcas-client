@@ -132,6 +132,10 @@ pub struct App {
     last_version_check: std::time::Instant,
     pub news: NewsView,
     pub commander: CommanderView,
+    /// [`JournalData::loadout_changes`] when the Todo list last followed the ship.
+    loadout_seen: u64,
+    /// The ship materials as last seen, to notice when a Todo entry's are complete.
+    materials_seen: Option<[Vec<crate::journal_reader::InventoryItem>; 3]>,
     /// Exploration data not yet sold, followed across all journals.
     pub unsold: crate::cartography::Unsold,
     /// Organic and geological finds per body, followed across all journals.
@@ -251,6 +255,8 @@ impl App {
             last_version_check: std::time::Instant::now(),
             news: NewsView::new(),
             commander: CommanderView::new(),
+            loadout_seen: 0,
+            materials_seen: None,
             unsold: Default::default(),
             finds: Default::default(),
             carrier: CarrierView::new(),
@@ -277,6 +283,23 @@ impl App {
             app.refresh_client_version();
         }
         app
+    }
+
+    /// Tells Cuppy of a Todo entry whose last material just came in.
+    fn tell_complete_materials(&mut self) {
+        let j = &self.journal;
+        let now = [&j.materials_raw, &j.materials_manufactured, &j.materials_encoded];
+        if self.materials_seen.as_ref().is_some_and(|seen| seen.iter().zip(now).all(|(a, b)| a == b)) {
+            return;
+        }
+        // What was there when EDCAS started is no news.
+        if let Some(seen) = self.materials_seen.replace(now.map(Vec::clone)) {
+            let before = |m: &str| crate::ship_upgrades::count(seen.iter().flatten(), m);
+            let complete = crate::todo::TodoList::load().completed(&before, &|m| crate::ship_upgrades::have(j, m));
+            if let Some(first) = complete.into_iter().next() {
+                self.ground_tint.materials_complete(first);
+            }
+        }
     }
 
     /// Writes the cargo of all carriers marked "mine" to `my_carriers.json`, stamped with
@@ -416,6 +439,20 @@ impl App {
                 }
             }
             self.explorer.update(&self.journal);
+
+            // A roll or a new ship: Todo entries for this ship's modules follow it.
+            if self.loadout_seen != self.journal.loadout_changes {
+                self.loadout_seen = self.journal.loadout_changes;
+                let mut todo = crate::todo::TodoList::load();
+                if todo.settle(&self.journal) {
+                    todo.save();
+                    self.todo_view.todo = todo.clone();
+                    self.workshop.engineers.todo = todo.clone();
+                    self.commander.modules.todo = todo;
+                }
+            }
+
+            self.tell_complete_materials();
 
             self.stations.update_construction_from_journal(&self.api, &self.journal, &mut self.todo_view.todo);
 
@@ -777,6 +814,7 @@ impl App {
                 // holds a separate copy, so reload from disk on entry to pick those up.
                 self.todo_view.todo = crate::todo::TodoList::load();
             }
+            AppView::Commander => self.commander.modules.todo = crate::todo::TodoList::load(),
             AppView::Workshop => {
                 // Reload so the Engineers subtab's dedup counts reflect any todo
                 // changes made in the Todo tab (remove/decrement) since we last saw it.
@@ -797,6 +835,9 @@ impl App {
         }
         self.stations.poll_construction();
         self.search_nearest.poll_search();
+        if matches!(self.view, AppView::Commander) && !self.settings.api_url.is_empty() {
+            self.commander.modules.poll(&self.api, &self.journal);
+        }
         self.galaxy_map.poll(&self.api);
         self.explorer.poll_history(&self.api);
         self.explorer.poll_scans(&self.settings.journal_reader.journal_directory);

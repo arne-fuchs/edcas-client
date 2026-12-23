@@ -5,14 +5,15 @@
 //!   bar and the state the tabs share), `views` (one module per tab: `views/<tab>.rs` holds its
 //!   state and keys, `views/<tab>/gui.rs` draws it), `text`, `theme`, `event_shim`, `wake`.
 //! - **Journals:** `journal_reader` (the commander's state, the reader thread), `journal_follow`,
-//!   `body_finds`, `cartography`, `carrier_log`, `my_carriers`, `pins`, `todo`, `engineering_data`.
+//!   `body_finds`, `cartography`, `carrier_log`, `my_carriers`, `pins`, `todo`, `engineering_data`,
+//!   `ship_upgrades` (what engineering each module could get).
 //! - **Server and uploads:** `api_client` (the edcas REST API), `download`, `eddn` (EDDN
 //!   uploader), `direct_upload` (the edcas upload); what may leave the machine is decided in
 //!   `edcas_common::journal::privacy`.
 //! - **Alerts:** `alerts`, `alert_service`, `tts` (voice), `activity` (what EDCAS does by itself).
 //! - **Game graphics:** `shader_mods` (installs the 3DMigoto mods), `ground_tint` (writes the
 //!   values the shaders read), `ground_detail`, `planet_clouds`, `planet_dust`, `post_effects`,
-//!   `star_light`, `black_hole`, `info_panel`, `game_graphics` (the game's graphics XML),
+//!   `star_light`, `black_hole`, `info_panel`, `cuppy`, `game_graphics` (the game's graphics XML),
 //!   `draw_distance` (the game's `LODDistanceScale` in its Custom fxcfg), `diagnostics`.
 //! - **Settings and updates:** `settings` (the settings file), `updater` (self-update with the
 //!   signature check), `build_info`, `whats_new` (the "What's new" window's text, `CHANGES.md`,
@@ -26,6 +27,7 @@ pub mod app;
 pub mod body_finds;
 pub mod build_info;
 pub mod carrier_log;
+pub mod cuppy;
 pub mod cartography;
 pub mod diagnostics;
 pub mod direct_upload;
@@ -36,6 +38,7 @@ pub mod game_graphics;
 pub mod ground_detail;
 pub mod ground_tint;
 pub mod info_panel;
+pub mod edsy;
 pub mod engineering_data;
 pub mod event_shim;
 pub mod gui;
@@ -52,6 +55,7 @@ pub mod black_hole;
 pub mod star_light;
 pub mod text;
 pub mod theme;
+pub mod ship_upgrades;
 pub mod todo;
 pub mod tts;
 pub mod wake;

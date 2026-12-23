@@ -1,0 +1,102 @@
+{
+ "bodies": 346472,
+ "kinds": {
+  "close_to_star": {
+   "one_in": 8057,
+   "limit": 3.26
+  },
+  "short_year": {
+   "one_in": 7372,
+   "limit": 18.0
+  },
+  "close_pair": {
+   "one_in": 5021,
+   "limit": 6.81
+  },
+  "star_skimmer": {
+   "one_in": 3179
+  },
+  "fast_moon": {
+   "one_in": 2817,
+   "limit": 5.03
+  },
+  "hot": {
+   "one_in": 2373,
+   "by_class": {
+    "High metal content body": 8970.0,
+    "Metal rich body": 12600.0,
+    "Rocky body": 1090.0
+   }
+  },
+  "eccentric": {
+   "one_in": 2325,
+   "limit": 0.864
+  },
+  "hot_ice": {
+   "one_in": 2050,
+   "by_class": {
+    "Icy body": 1580.0,
+    "Rocky ice body": 2180.0
+   }
+  },
+  "short_day": {
+   "one_in": 1991,
+   "limit": 5.6
+  },
+  "light": {
+   "one_in": 1843,
+   "limit": 0.0272
+  },
+  "tiny": {
+   "one_in": 1666,
+   "limit": 263000.0
+  },
+  "heavy_landing": {
+   "one_in": 1650,
+   "limit": 2.79
+  },
+  "huge": {
+   "one_in": 1397,
+   "by_class": {
+    "High metal content body": 15300000.0,
+    "Icy body": 21700000.0,
+    "Metal rich body": 12700000.0,
+    "Rocky body": 12700000.0,
+    "Rocky ice body": 15300000.0,
+    "Water world": 19400000.0
+   }
+  },
+  "heavy": {
+   "one_in": 1233,
+   "by_class": {
+    "Gas giant with ammonia based life": 6.43,
+    "Gas giant with water based life": 8.62,
+    "High metal content body": 5.48,
+    "Icy body": 4.48,
+    "Metal rich body": 6.63,
+    "Rocky body": 2.79,
+    "Rocky ice body": 2.79,
+    "Sudarsky class I gas giant": 6.21,
+    "Sudarsky class II gas giant": 8.37,
+    "Sudarsky class III gas giant": 29.3,
+    "Sudarsky class IV gas giant": 51.8,
+    "Water world": 6.69
+   }
+  },
+  "earth_like": {
+   "one_in": 934
+  },
+  "ringed_landing": {
+   "one_in": 326
+  },
+  "rare_class": {
+   "one_in": 287,
+   "classes": [
+    "Ammonia world",
+    "Helium gas giant",
+    "Helium rich gas giant",
+    "Water giant"
+   ]
+  }
+ }
+}

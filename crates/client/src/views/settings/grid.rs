@@ -2,6 +2,18 @@
 
 use super::*;
 
+fn percent(label: &str, value: u16) -> GridRow {
+    choice(label, &value.to_string())
+}
+
+fn switch(label: &str, on: bool) -> GridRow {
+    GridRow { cells: vec![CellType::Label(label.to_string()), CellType::BoolValue(on)] }
+}
+
+fn choice(label: &str, chosen: &str) -> GridRow {
+    GridRow { cells: vec![CellType::Label(label.to_string()), CellType::StringValue(chosen.to_string())] }
+}
+
 impl SettingsView {
     pub(super) fn build_grid(&self, settings: &Settings) -> Vec<GridRow> {
         if matches!(self.section, SettingsSection::About | SettingsSection::Update | SettingsSection::Thanks) {
@@ -138,10 +150,6 @@ impl SettingsView {
                         cells: vec![CellType::Label("  Tint Colour".to_string()), CellType::StringValue(g.ground_tint_colour.clone())],
                     });
                 }
-                let percent = |label: &str, value: u16| GridRow {
-                    cells: vec![CellType::Label(label.to_string()), CellType::StringValue(value.to_string())],
-                };
-                let switch = |label: &str, on: bool| GridRow { cells: vec![CellType::Label(label.to_string()), CellType::BoolValue(on)] };
                 rows.extend([
                     percent("  Tint Strength %", u16::from(g.ground_tint_strength)),
                     switch("Ground Detail", g.ground_detail),
@@ -323,6 +331,7 @@ impl SettingsView {
                 }
                 rows
             }
+            SettingsSection::Cuppy => self.cuppy_rows(settings),
             SettingsSection::Alerts => {
                 let a = &settings.alerts;
                 let toggle = |label: &str, on: bool| GridRow {
@@ -375,6 +384,57 @@ impl SettingsView {
             }
             _ => vec![],
         }
+    }
+
+    /// Cuppy's page: its switch, how it talks, what about, where it stands and what it remembers. Off, only the switch
+    /// shows, and the memory as long as there is one.
+    fn cuppy_rows(&self, settings: &Settings) -> Vec<GridRow> {
+        let c = settings.game_graphics.cuppy;
+        let line = |cell: CellType| GridRow { cells: vec![cell] };
+        let mut rows = vec![switch(CUPPY, c.enabled), line(cuppy_status(settings))];
+        if cuppy_missing(settings).is_some() {
+            rows.push(GridRow { cells: vec![CellType::Label(CUPPY_MODS.to_string()), CellType::Button(OPEN_MODS)] });
+        }
+        if c.enabled {
+            rows.extend([
+                line(CellType::Header("How It Talks")),
+                choice(CUPPY_ROWS[0], CUPPY_TALKS[CUPPY_TALK_CHOICES.iter().position(|t| *t == c.talk).unwrap_or(0)]),
+                line(cuppy_talk_status(c.talk)),
+                choice(CUPPY_READING, CUPPY_READINGS[CUPPY_READING_CHOICES.iter().position(|r| *r == c.reading).unwrap_or(0)]),
+                line(CellType::Header("What It Talks About")),
+                switch(CUPPY_PLANETS, c.special_planets),
+                switch(CUPPY_PLAY, c.play),
+            ]);
+            if c.play {
+                rows.push(choice(CUPPY_TRADE, CUPPY_TRADES[CUPPY_TRADE_CHOICES.iter().position(|t| *t == c.trade).unwrap_or(0)]));
+                rows.push(line(cuppy_knows(|r| &r.play)));
+            }
+            rows.push(switch(CUPPY_SIDE, c.side));
+            if c.side {
+                rows.push(line(cuppy_knows(|r| &r.side)));
+            }
+            rows.push(switch(CUPPY_LORE, c.lore));
+            if c.lore {
+                rows.push(line(cuppy_knows(|r| &r.lore)));
+            }
+            rows.extend([line(CellType::Header("Place and Size")), switch(CUPPY_IN_HUD, c.in_hud)]);
+            if !c.in_hud {
+                rows.extend([percent(CUPPY_ROWS[1], u16::from(c.x)), percent(CUPPY_ROWS[2], u16::from(c.y))]);
+            }
+            rows.push(percent(CUPPY_ROWS[3], c.size));
+        }
+        let memory = self.cuppy_memory();
+        if c.enabled || memory.is_some() {
+            rows.push(line(CellType::Header("What It Remembers")));
+            let mut cells = vec![CellType::Label(CUPPY_MEMORY.to_string())];
+            if memory.is_some() {
+                cells.push(CellType::Button(if self.forget_armed() { "[ Really Forget? ]" } else { "[ Forget ]" }));
+            }
+            rows.push(GridRow { cells });
+            let words = memory.map_or_else(|| "Nothing yet. It counts what you do together from here on, only on this computer".to_string(), |m| m.in_words());
+            rows.push(line(CellType::Info(words, false)));
+        }
+        rows
     }
 
     pub(super) fn build_icon_grid(&self, settings: &Settings) -> Vec<GridRow> {
@@ -516,10 +576,9 @@ impl SettingsView {
                 // brings the new one, which Update is (the update the client runs by itself is not).
                 let old_runtime = matches!(status, Status::Installed { .. }) && self.shader_rx.is_none() && shader_mods::auto_step().is_none() && {
                     let fresh = self.runtime_outdated.get().filter(|(at, _)| at.elapsed() < std::time::Duration::from_secs(5));
-                    let (at, old) = fresh.unwrap_or_else(|| (std::time::Instant::now(), shader_mods::runtime_outdated(&dir)));
+                    let (at, old) = fresh.unwrap_or_else(|| (std::time::Instant::now(), offers_new_runtime(&settings.game_graphics, &dir)));
                     self.runtime_outdated.set(Some((at, old)));
-                    // A dll that only lacks the ship kit's drawing is offered while that is on (the default).
-                    old || (settings.game_graphics.hud_ship_kit && shader_mods::lacks_ship_kit(&dir))
+                    old
                 };
                 let mut cells = vec![CellType::Label("Shader Mods".to_string())];
                 if !damage.is_empty() {
@@ -533,7 +592,7 @@ impl SettingsView {
                 rows.push(GridRow { cells });
                 rows.push(info(text, false));
                 if old_runtime {
-                    rows.push(info("A newer 3DMigoto build is ready: it keeps the compiled shaders, so the game no longer compiles them at every start (30 to 50 s), it reads every line of EDHM's settings (EDHM's cockpit lighting needs it), and it can run the Temporal Anti-Aliasing (beta) and keeps it steady through fast turns, and it can draw your ship kit into the ship's hologram. Press Update (close the game first on Windows).".to_string(), false));
+                    rows.push(info("A newer 3DMigoto build is ready: it keeps the compiled shaders, so the game no longer compiles them at every start (30 to 50 s), it reads every line of EDHM's settings (EDHM's cockpit lighting needs it), and it can run the Temporal Anti-Aliasing (beta) and keeps it steady through fast turns, and it can draw your ship kit into the ship's hologram and keeps it there through hyperspace jumps, and it tells Cuppy whether you can see it, so Cuppy saves what it has to say until you can. Press Update (close the game first on Windows).".to_string(), false));
                 }
                 if !damage.is_empty() {
                     rows.push(info("⚠ Another installer changed the game folder (most often EDHM's, or what EDHM left behind: uninstalling EDHM keeps its d3d11.dll). Press Repair (close the game first on Windows); EDCAS also repairs it by itself when the game closes.".to_string(), true));

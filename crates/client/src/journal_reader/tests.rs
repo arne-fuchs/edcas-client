@@ -209,6 +209,25 @@ mod material_tracking_tests {
     //   { "Name":"largecapacitypowerregulator", "MissionID":1044487368, "Count":1 }, ...
     // parse_inventory_array must merge these or on-foot have-counts undercount badly.
     #[test]
+    fn engineers_and_storage_come_from_older_journals_when_the_session_lacks_them() {
+        let dir = std::env::temp_dir().join(format!("edcas-eng-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |name: &str, lines: &[&str]| std::fs::write(dir.join(name), lines.join("\n")).unwrap();
+        let full = |rank: u8| format!(r#"{{"event":"EngineerProgress","Engineers":[{{"Engineer":"Hera Tani","Progress":"Unlocked","Rank":{rank}}},{{"Engineer":"Ram Tah","Progress":"Known"}}]}}"#);
+        write("Journal.2026-12-01T100000.01.log", &[r#"{"event":"StoredModules","Items":[{"Name":"$int_powerplant_size8_class5_name;","StarSystem":"Sol","EngineerModifications":"PowerPlant_Boosted","Level":5,"Quality":1.0}]}"#]);
+        write("Journal.2026-12-02T100000.01.log", &[&full(3), r#"{"event":"EngineerProgress","Engineer":"Hera Tani","Progress":"Unlocked","Rank":4}"#]);
+        write("Journal.2026-12-03T100000.01.log", &[r#"{"event":"LoadGame","Commander":"Test"}"#]);
+        let mut data = JournalData::new();
+        load_existing_files(&dir, &mut data);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(data.engineers["Hera Tani"], EngineerStanding { progress: "Unlocked".into(), rank: 4 });
+        assert_eq!(data.engineers["Ram Tah"].progress, "Known");
+        let stored = data.stored_modules.unwrap();
+        assert_eq!((stored[0].item.as_str(), stored[0].system.as_str()), ("int_powerplant_size8_class5", "Sol"));
+        assert_eq!(stored[0].engineering, Some(("PowerPlant_Boosted".into(), 5, 1.0)));
+    }
+
+    #[test]
     fn parse_inventory_array_merges_duplicate_mission_tied_entries() {
         let v: serde_json::Value = serde_json::from_str(r#"[
             { "Name":"largecapacitypowerregulator", "Name_Localised":"Energieregulator", "OwnerID":0, "MissionID":1, "Count":1 },

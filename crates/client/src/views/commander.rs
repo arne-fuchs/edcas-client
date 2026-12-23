@@ -13,7 +13,7 @@ enum SubTab { Pilot, Ship, Stats }
 pub struct CommanderView {
     tab: SubTab,
     pilot: PilotView,
-    modules: ModulesView,
+    pub modules: ModulesView,
     stats: StatsView,
 }
 

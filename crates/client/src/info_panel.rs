@@ -36,7 +36,7 @@ use tracing::warn;
 
 use crate::gui::theme;
 use edcas_common::format::group_thousands as thousands;
-use edcas_common::exobiology::{closest_species, genus_name, possible_species, sort_by_likelihood, BodyFacts, Species};
+use edcas_common::exobiology::{all_species, closest_species, genus_name, possible_species, sort_by_likelihood, BodyFacts, Species};
 
 use crate::body_finds::{BodyFinds, Find, FindKind};
 use crate::journal_reader::{undiscovered_system, BodyScan, Place, RouteStop, Sampling, Stand};
@@ -484,8 +484,9 @@ pub fn life_signals(place: &Place, finds: Option<&BodyFinds>, shows: LifeShows) 
 /// What the life of a landable body can pay at Vista Genomics, whole planet: `signals` genera
 /// grow there, each once. Per genus the cheapest and the dearest species that can grow here;
 /// the low end sums the `signals` cheapest of the cheapest, the high end the `signals` dearest
-/// of the dearest (fewer genera fitting: what there is). A species without a known payout is
-/// left out. First footfall (the scan says nobody has walked there) pays [`FIRST_FOOTFALL`]
+/// of the dearest (fewer genera fitting: what there is). After a surface map only the genera
+/// it named count; a named genus none of whose species fits the conditions counts with all of
+/// its species. A species without a known payout is left out. First footfall (the scan says nobody has walked there) pays [`FIRST_FOOTFALL`]
 /// times, as on the explorer page. `None` without facts (not scanned in detail, not landable),
 /// without signals or without a species with a payout.
 fn life_range(place: &Place, body: &BodyScan, signals: u32) -> Option<(i64, i64)> {
@@ -496,11 +497,21 @@ fn life_range(place: &Place, body: &BodyScan, signals: u32) -> Option<(i64, i64)
     let facts = crate::views::explorer::exobiology_facts_among(&stars, place.position, body)
         .map(|facts| BodyFacts { bio_signals: Some(signals as i32), ..facts })?;
     let mut likely = possible_species(&facts);
-    if likely.is_empty() {
+    let named = place.mapped_genera.iter().find(|(id, _)| *id == body.body_id).map(|(_, genera)| genera.as_slice());
+    if likely.is_empty() && named.is_none() {
         likely = closest_species(&facts);
     }
+    let mut options: Vec<&Species> = likely.iter().map(|p| p.species).collect();
+    if let Some(genera) = named {
+        options.retain(|s| genera.iter().any(|g| s.in_genus(g)));
+        for genus in genera {
+            if !options.iter().any(|s| s.in_genus(genus)) {
+                options.extend(all_species().iter().filter(|s| s.in_genus(genus)));
+            }
+        }
+    }
     let bonus = if body.discovery.as_ref().is_some_and(|d| d.footfalled == Some(false)) { edcas_common::exploration::FIRST_FOOTFALL } else { 1 };
-    let (low, high) = range_of(likely.iter().map(|p| (p.species.genus.as_str(), value(p.species))), signals as usize)?;
+    let (low, high) = range_of(options.iter().map(|s| (s.genus.as_str(), value(s))), signals as usize)?;
     Some((low * bonus, high * bonus))
 }
 
@@ -667,25 +678,7 @@ impl Painter {
     /// by row from the top. The panel takes the height it needs at the picture's top; the
     /// rest is transparent.
     pub fn paint(&mut self, content: &Content) -> Vec<u8> {
-        let size = SIZE as f32;
-        let input = || egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::splat(size))), ..Default::default() };
-        // Twice: the first pass may still be putting glyphs into the atlas.
-        let mut output = self.ctx.run_pass(input(), |ctx| draw(ctx, content));
-        self.take_textures(std::mem::take(&mut output.textures_delta));
-        output = self.ctx.run_pass(input(), |ctx| draw(ctx, content));
-        self.take_textures(std::mem::take(&mut output.textures_delta));
-        let primitives = self.ctx.tessellate(output.shapes, 1.0);
-
-        let mut canvas = vec![[0f32; 4]; SIZE * SIZE];
-        for ClippedPrimitive { clip_rect, primitive } in &primitives {
-            if let Primitive::Mesh(mesh) = primitive {
-                let texture = self.textures.get(&mesh.texture_id);
-                for triangle in mesh.indices.as_chunks::<3>().0 {
-                    let corners = [0, 1, 2].map(|i| mesh.vertices[triangle[i] as usize]);
-                    fill_triangle(&mut canvas, *clip_rect, corners, texture);
-                }
-            }
-        }
+        let canvas = self.canvas([SIZE, SIZE], |ctx| draw(ctx, content));
         // The canvas holds weights (see `draw`): the colour for each pixel's place goes in here,
         // and premultiplied becomes straight alpha, as the shader reads the file.
         let height = panel_height(content);
@@ -699,6 +692,31 @@ impl Painter {
                 [straight(colour[0]), straight(colour[1]), straight(colour[2]), (a * 255.0).round().clamp(0.0, 255.0) as u8]
             })
             .collect()
+    }
+
+    /// What `draw` paints, as `size[0]` x `size[1]` pixels of premultiplied RGBA (0 to 1), row by
+    /// row from the top. Also for other pictures than the panel's (Cuppy's speech bubble,
+    /// [`crate::cuppy`]).
+    pub fn canvas(&mut self, size: [usize; 2], draw: impl Fn(&egui::Context)) -> Vec<[f32; 4]> {
+        let input = || egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(size[0] as f32, size[1] as f32))), ..Default::default() };
+        // Twice: the first pass may still be putting glyphs into the atlas.
+        let mut output = self.ctx.run_pass(input(), &draw);
+        self.take_textures(std::mem::take(&mut output.textures_delta));
+        output = self.ctx.run_pass(input(), &draw);
+        self.take_textures(std::mem::take(&mut output.textures_delta));
+        let primitives = self.ctx.tessellate(output.shapes, 1.0);
+
+        let mut canvas = vec![[0f32; 4]; size[0] * size[1]];
+        for ClippedPrimitive { clip_rect, primitive } in &primitives {
+            if let Primitive::Mesh(mesh) = primitive {
+                let texture = self.textures.get(&mesh.texture_id);
+                for triangle in mesh.indices.as_chunks::<3>().0 {
+                    let corners = [0, 1, 2].map(|i| mesh.vertices[triangle[i] as usize]);
+                    fill_triangle(&mut canvas, size, *clip_rect, corners, texture);
+                }
+            }
+        }
+        canvas
     }
 
     fn take_textures(&mut self, mut delta: egui::TexturesDelta) {
@@ -819,17 +837,17 @@ fn draw(ctx: &egui::Context, content: &Content) {
 /// texture coordinate interpolated over it, the texture read bilinearly, laid over what is
 /// there. egui's anti-aliasing is in the mesh itself (thin triangles fading to transparent),
 /// so a pixel is in or out by its centre.
-fn fill_triangle(canvas: &mut [[f32; 4]], clip: Rect, v: [egui::epaint::Vertex; 3], texture: Option<&Texture>) {
+fn fill_triangle(canvas: &mut [[f32; 4]], size: [usize; 2], clip: Rect, v: [egui::epaint::Vertex; 3], texture: Option<&Texture>) {
     let [a, b, c] = v.map(|v| v.pos);
     let area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
     if area.abs() < 1e-6 {
         return;
     }
-    let size = SIZE as f32;
+    let [width, height] = size;
     let min_x = a.x.min(b.x).min(c.x).max(clip.min.x).max(0.0).floor() as usize;
     let min_y = a.y.min(b.y).min(c.y).max(clip.min.y).max(0.0).floor() as usize;
-    let max_x = (a.x.max(b.x).max(c.x).min(clip.max.x).min(size).ceil() as usize).min(SIZE);
-    let max_y = (a.y.max(b.y).max(c.y).min(clip.max.y).min(size).ceil() as usize).min(SIZE);
+    let max_x = (a.x.max(b.x).max(c.x).min(clip.max.x).min(width as f32).ceil() as usize).min(width);
+    let max_y = (a.y.max(b.y).max(c.y).min(clip.max.y).min(height as f32).ceil() as usize).min(height);
     let colours = v.map(|v| v.color.to_array().map(|c| f32::from(c) / 255.0));
     for y in min_y..max_y {
         for x in min_x..max_x {
@@ -858,7 +876,7 @@ fn fill_triangle(canvas: &mut [[f32; 4]], clip: Rect, v: [egui::epaint::Vertex; 
                     *s *= t;
                 }
             }
-            let dst = &mut canvas[y * SIZE + x];
+            let dst = &mut canvas[y * width + x];
             let keep = 1.0 - src[3];
             for (d, s) in dst.iter_mut().zip(src) {
                 *d = s + *d * keep;
@@ -941,7 +959,7 @@ impl Writer {
 }
 
 /// Replaces the file in one step, so the DLL never reads half a picture.
-fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let tmp = path.with_extension("rgba.tmp");
     std::fs::write(&tmp, bytes)?;
     std::fs::rename(&tmp, path)
@@ -1317,6 +1335,23 @@ mod tests {
         assert_eq!(million_range(3_483_000, 29_867_800), "3.5–29.9 M");
         assert_eq!(million_range(1_000_000, 1_040_000), "1.0 M");
         assert_eq!(million_range(1_000_000, 1_000_000), "1.0 M");
+    }
+
+    #[test]
+    fn a_surface_map_narrows_the_value_range_to_the_genera_it_names() {
+        let mut j = crate::journal_reader::JournalData::new();
+        arrive(&mut j, 7, 0, "");
+        j.process_line(r#"{ "timestamp":"2026-12-21T07:01:00Z", "event":"Scan", "ScanType":"AutoScan", "BodyName":"S7", "BodyID":0, "StarSystem":"S7", "SystemAddress":7, "DistanceFromArrivalLS":0.0, "StarType":"K", "WasDiscovered":true }"#);
+        j.process_line(r#"{ "timestamp":"2026-12-21T07:02:00Z", "event":"Scan", "ScanType":"Detailed", "BodyName":"S7 2 a", "BodyID":4, "StarSystem":"S7", "SystemAddress":7, "DistanceFromArrivalLS":500.0, "PlanetClass":"High metal content body", "Atmosphere":"thin carbon dioxide atmosphere", "AtmosphereType":"CarbonDioxide", "Volcanism":"", "MassEM":0.05, "SurfaceGravity":2.5, "SurfaceTemperature":180.4, "SurfacePressure":3000.0, "Landable":true, "WasDiscovered":true, "WasMapped":true }"#);
+        j.process_line(r#"{ "timestamp":"2026-12-21T07:03:00Z", "event":"FSSBodySignals", "BodyName":"S7 2 a", "BodyID":4, "SystemAddress":7, "Signals":[ { "Type":"$SAA_SignalType_Biological;", "Count":1 } ] }"#);
+        let parts = PanelParts { life_shows: LifeShows::ValueRange, ..PanelParts::default() };
+        let row = |j: &crate::journal_reader::JournalData| system(&Place::of(j), None, &parts).unwrap().rows.remove(0);
+        let before = row(&j);
+        assert_eq!((before.name.as_str(), before.distance.as_str()), ("2 a", "1.0–19.0 M"));
+        j.process_line(r#"{ "timestamp":"2026-12-21T07:05:23Z", "event":"SAAScanComplete", "BodyName":"S7 2 a", "SystemAddress":7, "BodyID":4, "ProbesUsed":4, "EfficiencyTarget":6 }"#);
+        j.process_line(r#"{ "timestamp":"2026-12-21T07:05:23Z", "event":"SAASignalsFound", "BodyName":"S7 2 a", "SystemAddress":7, "BodyID":4, "Signals":[ { "Type":"$SAA_SignalType_Biological;", "Count":1 } ], "Genuses":[ { "Genus":"$Codex_Ent_Bacterial_Genus_Name;", "Genus_Localised":"Bacterium" } ] }"#);
+        let after = row(&j);
+        assert_eq!((after.name.as_str(), after.distance.as_str()), ("2 a", "1.0 M"));
     }
 
     #[test]

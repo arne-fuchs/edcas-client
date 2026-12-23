@@ -68,21 +68,16 @@ pub(super) fn load_modules_file(path: &Path, data: &mut JournalData) {
     let Ok(text) = std::fs::read_to_string(path) else { return };
     let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else { return };
     let Some(arr) = v["Modules"].as_array() else { return };
-    let modules: Vec<ShipModule> = arr.iter().map(|m| {
-        let slot = m["Slot"].as_str().unwrap_or("").to_string();
-        let health      = data.loadout_health.get(&slot).copied();
-        let engineering = data.loadout_engineering.get(&slot).cloned().flatten();
-        ShipModule {
-            slot,
-            item:     m["Item"].as_str().unwrap_or("").to_string(),
-            power:    m["Power"].as_f64().unwrap_or(0.0) as f32,
-            priority: m["Priority"].as_u64().unwrap_or(0) as u8,
-            health,
-            value: None,
-            engineering,
-        }
+    data.modules_info = arr.iter().map(|m| ShipModule {
+        slot:     m["Slot"].as_str().unwrap_or("").to_string(),
+        item:     m["Item"].as_str().unwrap_or("").to_string(),
+        power:    m["Power"].as_f64().unwrap_or(0.0) as f32,
+        priority: m["Priority"].as_u64().unwrap_or(0) as u8,
+        health: None,
+        value: None,
+        engineering: None,
     }).collect();
-    data.modules = modules;
+    data.merge_modules();
 }
 
 pub(super) fn parse_suit_name(raw: &str) -> (String, u8) {
@@ -143,11 +138,42 @@ pub(super) fn parse_engineering(v: &serde_json::Value) -> Option<EngineeringData
 
     Some(EngineeringData {
         blueprint:    format_blueprint(v["BlueprintName"].as_str().unwrap_or("")),
+        blueprint_code: v["BlueprintName"].as_str().unwrap_or("").to_string(),
+        quality:      v["Quality"].as_f64().unwrap_or(1.0) as f32,
+        effect_code:  v["ExperimentalEffect"].as_str().unwrap_or("").to_string(),
         level:        v["Level"].as_u64().unwrap_or(0) as u8,
         engineer:     v["Engineer"].as_str().unwrap_or("").to_string(),
         experimental,
         modifiers,
     })
+}
+
+/// The engineers an `EngineerProgress` tells of: all of them at the start of a session, later the
+/// one whose standing changed.
+pub(super) fn engineer_standings(v: &serde_json::Value) -> Vec<(String, EngineerStanding)> {
+    v["Engineers"]
+        .as_array()
+        .map_or(std::slice::from_ref(v), Vec::as_slice)
+        .iter()
+        .filter_map(|e| {
+            let standing = EngineerStanding { progress: e["Progress"].as_str()?.to_string(), rank: e["Rank"].as_u64().unwrap_or(0) as u8 };
+            Some((e["Engineer"].as_str()?.to_string(), standing))
+        })
+        .collect()
+}
+
+pub(super) fn parse_stored_modules(v: &serde_json::Value) -> Vec<StoredModule> {
+    let items = v["Items"].as_array().map(Vec::as_slice).unwrap_or_default();
+    items
+        .iter()
+        .map(|i| StoredModule {
+            item: i["Name"].as_str().unwrap_or("").trim_start_matches('$').trim_end_matches(';').trim_end_matches("_name").to_lowercase(),
+            system: i["StarSystem"].as_str().unwrap_or("").to_string(),
+            engineering: i["EngineerModifications"]
+                .as_str()
+                .map(|b| (b.to_string(), i["Level"].as_u64().unwrap_or(0) as u8, i["Quality"].as_f64().unwrap_or(1.0) as f32)),
+        })
+        .collect()
 }
 
 pub(super) fn format_blueprint(raw: &str) -> String {
@@ -300,6 +326,7 @@ pub(super) fn load_status_file(path: &Path) -> Option<StatusData> {
         fuel_known: v["Fuel"]["FuelMain"].is_number(),
         cargo_tons: v["Cargo"].as_f64().unwrap_or(0.0) as f32,
         legal_state: v["LegalState"].as_str().unwrap_or("").to_string(),
+        balance: v["Balance"].as_i64(),
         body_name: v["BodyName"].as_str().unwrap_or("").to_string(),
         altitude: v["Altitude"].as_f64(),
         latitude: v["Latitude"].as_f64(),

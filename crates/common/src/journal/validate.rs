@@ -99,6 +99,16 @@ impl JournalEvent {
                     return Err("empty trader type");
                 }
             }
+            Self::Loadout(e) => {
+                // The columns' widths; a real ship has some 30 to 60 modules.
+                if e.ship_id < 0 || e.ship.is_empty() || e.ship.len() > 64 || e.modules.len() > 200 {
+                    return Err("no ship's loadout");
+                }
+                let long = |s: &str| s.len() > MAX_STR;
+                if long(&e.ship_name) || long(&e.ship_ident) || e.modules.iter().any(|m| long(&m.item) || m.engineering.as_ref().is_some_and(|x| long(&x.blueprint) || long(&x.effect))) {
+                    return Err("overlong name in a loadout");
+                }
+            }
             _ => {}
         }
         Ok(())

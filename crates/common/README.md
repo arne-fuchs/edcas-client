@@ -19,12 +19,17 @@ It is consumed as a path dependency by [`edcas-client`](../client),
 - **`journal`** — strongly-typed models for the Elite Dangerous journal / EDDN
   message bodies the pipeline cares about, grouped by domain:
   `travel` (FSDJump, Location, CarrierJump), `scan`, `station` (Docked, market /
-  outfitting / shipyard), `colonisation`, and shared `types`. `JournalEvent`
+  outfitting / shipyard), `ship` (Loadout), `broker` (material and technology trades),
+  `colonisation`, and shared `types`; `privacy` decides what of an entry may leave the
+  player's computer. `JournalEvent`
   parses a raw EDDN-format message into the right typed variant.
 - **Game knowledge shared by client and web** — `exobiology` (which species a
   body can carry, from `data/exobiology.json`, built by `scripts/exobiology/`),
   `exploration` (credit-value estimates for scans), `codex` (region and entry
-  names, the codex page families), `system_address` (what a system address says
+  names, the codex page families), `engineering`, `ship_builds`, `material_exchange`
+  (blueprints and their cost, what others fit, material trades), `tech_broker`,
+  `material_trader`, `station_service` (who sells or offers what), `names` (game codes as
+  the names players see), `system_address` (what a system address says
   about its position), plus the helpers `format` (display formatting) and `tree`
   (parent→child body trees).
 

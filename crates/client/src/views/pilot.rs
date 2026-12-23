@@ -42,6 +42,22 @@ fn rank_name(ranks: &'static [&'static str], value: u8) -> &'static str {
     ranks.get(value as usize).copied().unwrap_or("Unknown")
 }
 
+/// A rank's name by the journal's field for it (`Promotion`'s "Explore": 3 is "Surveyor").
+pub(crate) fn rank_name_of(field: &str, level: u64) -> Option<&'static str> {
+    let ranks = match field {
+        "Combat" => COMBAT_RANKS,
+        "Trade" => TRADE_RANKS,
+        "Explore" => EXPLORE_RANKS,
+        "Soldier" => SOLDIER_RANKS,
+        "Exobiologist" => EXOBIO_RANKS,
+        "Federation" => FEDERATION_RANKS,
+        "Empire" => EMPIRE_RANKS,
+        "CQC" => CQC_RANKS,
+        _ => return None,
+    };
+    ranks.get(level as usize).copied()
+}
+
 use edcas_common::format::credits as format_credits;
 
 pub struct PilotView {

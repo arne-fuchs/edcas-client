@@ -488,10 +488,11 @@ fn black_hole_shaders(dir: &Path) -> String {
             .join(", ")
     };
     format!(
-        "black hole shaders: the game's sky {}, its stars {}; EDCAS's copy of the stars' shader and the sky's check: {:?}",
+        "black hole shaders: the game's sky {}, its stars {}; EDCAS's copy of the stars' shader and the sky's check: {:?}{}",
         exported(&shader_mods::SKY_LENS_PS, "ps"),
         exported(&shader_mods::STAR_VS, "vs"),
         shader_mods::lens_copy(dir),
+        Some(shader_mods::star_lens_failure(dir)).filter(|why| !why.is_empty()).map_or(String::new(), |why| format!(" ({why})")),
     )
 }
 
@@ -765,7 +766,7 @@ mod tests {
             "body here: Test 1 a",
             "cloud status: Clouds: water ice",
             "black hole status: Test 1: EDCAS's lens",
-            "black hole shaders: the game's sky aa79b1b7c92b01ac not exported, 9a46ec18c031f1de not exported, its stars ab7e8fbee0fdb6d1 not exported, 2800a1f8462cc4ed not exported, 0f9066188fcc9197 not exported; EDCAS's copy of the stars' shader and the sky's check: Missing",
+            "black hole shaders: the game's sky aa79b1b7c92b01ac not exported, 9a46ec18c031f1de not exported, its stars ab7e8fbee0fdb6d1 not exported, 2800a1f8462cc4ed not exported, 0f9066188fcc9197 not exported; EDCAS's copy of the stars' shader and the sky's check: OldDll",
             "Options/Graphics/binary.xml: left out, not a text file",
             "game crash dumps: 1, the newest ",
             "d3d11_log.txt: last written ",

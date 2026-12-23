@@ -201,6 +201,15 @@ fn normalize_material_key(s: &str) -> String {
     s.chars().filter(|c| c.is_alphanumeric()).flat_map(|c| c.to_lowercase()).collect()
 }
 
+/// A material as the player reads it: ship recipes carry the journal's code
+/// (`chemicalmanipulators`), on-foot ones a written name already.
+pub(super) fn material_label(name: &str, kind: &ModKind) -> String {
+    match kind {
+        ModKind::Ship => edcas_common::names::material(name),
+        ModKind::OnFoot => name.to_string(),
+    }
+}
+
 /// Count of a material/item the commander currently holds, keyed by `kind`
 /// (ship engineering materials vs on-foot inventory). Shared by the Todo view
 /// and the Engineers view so both show the same "have" counts.

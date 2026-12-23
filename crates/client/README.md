@@ -18,7 +18,7 @@ This README is the full client manual.
 ## Features
 
 - **Exploration** — compact system/body view, terraform state, estimated
-  scan/mapping value, gravity, atmosphere, materials, signals, and a mining tab.
+  scan/mapping value, gravity, atmosphere, materials, signals and mining sites.
 - **Commander & ship** — ranks/reputation/credits/powerplay, ship & on-foot
   loadout, and an engineering workshop (materials, modules, blueprint progress).
 - **Galaxy & trade** (via the edcas server / EDDN) — station & fleet-carrier
@@ -80,21 +80,19 @@ Settings > Update also holds two switches, both on unless changed (client 0.43.3
 
 ## Install
 
-**Pre-built packages** — from the
-[releases page](https://github.com/arne-fuchs/edcas-client/releases) or
-<https://edcas.de> → *Client* (Linux binary, Windows `.exe`, `.deb`, Arch
-`.pkg.tar.zst`):
+**Pre-built packages** — from <https://edcas.de/client> (Linux binary, Windows
+`.exe`, `.deb`, Arch `.pkg.tar.zst`):
 
 ```bash
-sudo dpkg -i edcas-client*.deb        # Debian / Ubuntu
-makepkg -i                             # Arch (with the PKGBUILD)
+sudo apt install ./edcas-client-amd64.deb              # Debian / Ubuntu
+sudo pacman -U edcas-client-x86_64.pkg.tar.zst         # Arch
 ```
 
 **Build from source** — needs Rust (stable). Linux build dependencies:
 
 ```bash
-sudo apt install cmake pkg-config build-essential git \
-    libwayland-dev libglib2.0-dev libxdo-dev \
+sudo apt install pkg-config build-essential git \
+    libssl-dev libxcb1-dev \
     libspeechd-dev clang libclang-dev
 # libspeechd-dev + clang/libclang-dev are for the optional spoken alerts
 # (the speech-dispatcher binding generates code with bindgen, which needs libclang)
@@ -109,7 +107,8 @@ number. Packages are produced by the CI pipeline with the pipeline id as the ver
 | File | Default location | Fallback |
 |---|---|---|
 | `settings.json` | `$HOME/.config/edcas-client/settings.json` | `./settings.json` |
-| Assets (`edcas_128.png`, …) | `/usr/share/edcas-client/` | `./` |
+| `cuppy_memory.json`: what Cuppy remembers of the time together; only with Cuppy on | beside `settings.json` | – |
+| Icon of the menu entry (`edcas_128.png`; the client itself embeds its logo and fonts) | `/usr/share/edcas-client/` | – |
 
 On first run, config is seeded from an embedded default template (an admin-installed
 `/etc/edcas-client/settings-example.json` overrides it if present). To launch
@@ -128,7 +127,8 @@ Both destinations are **on by default**; each toggles independently in **Setting
 
 Like EDMC/EDDiscovery, the client converts a curated, **sanitised** subset of the
 journal into EDDN schemas (`journal/1`, `commodity/3`, `outfitting/2`,
-`shipyard/2`); `_Localised` strings and Cmdr-specific fields are stripped. It
+`shipyard/2`, and those for FSS and nav beacon scans, barycentres, codex entries,
+routes, settlements, carrier materials and docking); `_Localised` strings and Cmdr-specific fields are stripped. It
 identifies as `softwareName` `EDCAS` with a `<version>+<build>` version. There's no
 EDDN registration, and uploads go to the live network.
 
@@ -144,7 +144,7 @@ Configured under **Settings → Alerts** (persisted in `settings.json`):
 | Group | Alerts |
 |---|---|
 | Hazards | Low Fuel, Overheating, Being Interdicted, In Danger, Low Oxygen, Low Health |
-| Discoveries | Non-Human (Thargoid) Signal, Guardian Signal, High Bio Signals, High Geo Signals |
+| Discoveries | Non-Human (Thargoid) Signal, Guardian Signal, Bio Signals, High Bio Signals, High Geo Signals, Undiscovered Valuable Body |
 | Fleet Carrier | Carrier Jump Ready |
 
 Keys: `enabled`, `voice`, `voice_volume` (0–100), `high_bio_threshold`,

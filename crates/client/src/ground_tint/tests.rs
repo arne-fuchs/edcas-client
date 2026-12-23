@@ -1,5 +1,3 @@
-use std::time::Instant;
-
 use super::*;
 
 /// The defaults, not what the developer's own settings file holds.
@@ -160,9 +158,9 @@ fn the_file_keeps_the_lines_that_are_not_written_now() {
     // With clouds and a tint all eighteen are written (and the dust's x515) and x505 stays; stale x, x503, y503 don't double up.
     let tinted = Tint { strength: 0.5, colour: [1.1, 1.3, 1.6] };
     let star = StarLight { colour: [1.9, 0.8, 0.2], strength: 1.0, rainbow: false };
-    let text = params_text(existing, &Look { tint: tinted, clouds: cloudy, dust: Dust::NONE, detail: Detail::NONE, star, hud: HudLook { gauges: [[1.0, 0.0, 0.0, 0.0], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4]], ..HudLook::NONE }, disc: black_hole::Disc::NONE, post: PostLook::NONE, panel: PanelLook::NONE });
+    let text = params_text(existing, &Look { tint: tinted, clouds: cloudy, dust: Dust::NONE, detail: Detail::NONE, star, load_stars: crate::shader_mods::LoadStars::NONE, hud: HudLook { gauges: [[1.0, 0.0, 0.0, 0.0], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4]], ..HudLook::NONE }, disc: black_hole::Disc::NONE, post: PostLook::NONE, panel: PanelLook::NONE, cuppy: crate::cuppy::CuppyLook::NONE });
     let names: Vec<_> = text.lines().filter_map(|l| l.split_once(" = ")).map(|(n, _)| n).collect();
-    assert_eq!(names, ["x500", "y500", "z500", "w500", "x503", "y503", "z503", "w503", "x504", "y504", "w504", "z505", "x501", "y501", "z501", "w501", "x502", "y502", "z502", "x550", "y550", "z550", "w550", "x507", "w507", "y507", "x508", "x509", "w509", "x521", "y521", "z521", "w521", "x529", "y529", "z529", "w529", "x530", "y530", "z530", "w530", "x522", "x515", "x531", "x511", "z511", "x520", "w520", "x526", "y526", "z526", "w526", "x527", "x533", "y533", "z533", "w533", "x535", "y535", "z535", "w535", "x536", "y536", "z536", "w536", "x537", "y537", "z537", "w537", "x538", "y538", "z538", "w538", "x539", "y539", "z539", "w539", "x534", "y534", "x542", "y542", "x543", "y543", "y540", "z540", "w540", "y541", "z541", "w541", "x540", "y544", "z544", "w544", "y545", "z545", "w545", "y546", "z546", "w546", "x547", "y547", "z547", "w547", "x548", "y548", "z548", "w548", "x549", "y549", "z549", "w549", "x554", "y554", "z554", "w554", "y592", "z592", "w592", "x555", "y555", "z555", "w555", "y593", "z593", "w593", "x556", "y556", "z556", "w556", "y594", "z594", "w594", "x557", "y557", "z557", "w557", "y595", "z595", "w595", "x558", "y558", "z558", "w558", "y596", "z596", "w596", "x559", "y559", "z559", "w559", "y597", "z597", "w597", "x598", "y598", "z598", "w598", "y599", "z599", "w599", "y613", "z613", "w613", "x551", "x553", "$\\ShaderFixes\\edcas.ini\\post_w602", "$\\ShaderFixes\\edcas.ini\\post_x602", "$\\ShaderFixes\\edcas.ini\\post_y602", "$\\ShaderFixes\\edcas.ini\\post_z602", "$\\ShaderFixes\\edcas.ini\\post_z611", "$\\ShaderFixes\\edcas.ini\\post_w600", "$\\ShaderFixes\\edcas.ini\\post_y603", "$\\ShaderFixes\\edcas.ini\\post_z603", "$\\ShaderFixes\\edcas.ini\\post_y600", "$\\ShaderFixes\\edcas.ini\\post_w603", "$\\ShaderFixes\\edcas.ini\\post_z600", "$\\ShaderFixes\\edcas.ini\\post_x601", "$\\ShaderFixes\\edcas.ini\\post_z601", "$\\ShaderFixes\\edcas.ini\\post_x600", "$\\ShaderFixes\\edcas.ini\\post_x603", "$\\ShaderFixes\\edcas.ini\\post_y601", "$\\ShaderFixes\\edcas.ini\\post_x607", "$\\ShaderFixes\\edcas.ini\\post_z609", "$\\ShaderFixes\\edcas.ini\\post_x610", "$\\ShaderFixes\\edcas.ini\\post_y610", "$\\ShaderFixes\\edcas.ini\\post_z610", "$\\ShaderFixes\\edcas.ini\\post_x609", "$\\ShaderFixes\\edcas.ini\\post_y609", "$\\ShaderFixes\\edcas.ini\\post_x611", "$\\ShaderFixes\\edcas.ini\\post_y611", "$\\ShaderFixes\\edcas.ini\\post_x604", "$\\ShaderFixes\\edcas.ini\\post_y604", "$\\ShaderFixes\\edcas.ini\\post_z604", "$\\ShaderFixes\\edcas.ini\\post_x605", "$\\ShaderFixes\\edcas.ini\\post_y605", "$\\ShaderFixes\\edcas.ini\\post_z605", "$\\ShaderFixes\\edcas.ini\\post_x606", "$\\ShaderFixes\\edcas.ini\\post_y606", "$\\ShaderFixes\\edcas.ini\\post_z606", "$\\ShaderFixes\\edcas.ini\\post_w609", "$\\ShaderFixes\\edcas.ini\\daltonize_type", "$\\ShaderFixes\\edcas.ini\\post_x608", "$\\ShaderFixes\\edcas.ini\\taa", "$\\ShaderFixes\\edcas.ini\\taa_gui", "$\\ShaderFixes\\edcas.ini\\info_panel", "x505", "X1"], "{text}");
+    assert_eq!(names, ["x500", "y500", "z500", "w500", "x503", "y503", "z503", "w503", "x504", "y504", "w504", "z505", "x501", "y501", "z501", "w501", "x502", "y502", "z502", "x550", "y550", "z550", "w550", "x507", "w507", "y507", "x508", "x509", "w509", "x521", "y521", "z521", "w521", "x529", "y529", "z529", "w529", "x530", "y530", "z530", "w530", "x522", "x515", "x531", "x511", "z511", "x520", "w520", "x526", "y526", "z526", "w526", "x527", "x533", "y533", "z533", "w533", "x535", "y535", "z535", "w535", "x536", "y536", "z536", "w536", "x537", "y537", "z537", "w537", "x538", "y538", "z538", "w538", "x539", "y539", "z539", "w539", "x534", "y534", "x542", "y542", "x543", "y543", "y540", "z540", "w540", "y541", "z541", "w541", "x540", "y544", "z544", "w544", "y545", "z545", "w545", "y546", "z546", "w546", "x547", "y547", "z547", "w547", "x548", "y548", "z548", "w548", "x549", "y549", "z549", "w549", "x554", "y554", "z554", "w554", "y592", "z592", "w592", "x555", "y555", "z555", "w555", "y593", "z593", "w593", "x556", "y556", "z556", "w556", "y594", "z594", "w594", "x557", "y557", "z557", "w557", "y595", "z595", "w595", "x558", "y558", "z558", "w558", "y596", "z596", "w596", "x559", "y559", "z559", "w559", "y597", "z597", "w597", "x598", "y598", "z598", "w598", "y599", "z599", "w599", "y613", "z613", "w613", "x551", "x553", "$\\ShaderFixes\\edcas.ini\\post_w602", "$\\ShaderFixes\\edcas.ini\\post_x602", "$\\ShaderFixes\\edcas.ini\\post_y602", "$\\ShaderFixes\\edcas.ini\\post_z602", "$\\ShaderFixes\\edcas.ini\\post_z611", "$\\ShaderFixes\\edcas.ini\\post_w600", "$\\ShaderFixes\\edcas.ini\\post_y603", "$\\ShaderFixes\\edcas.ini\\post_z603", "$\\ShaderFixes\\edcas.ini\\post_y600", "$\\ShaderFixes\\edcas.ini\\post_w603", "$\\ShaderFixes\\edcas.ini\\post_z600", "$\\ShaderFixes\\edcas.ini\\post_x601", "$\\ShaderFixes\\edcas.ini\\post_z601", "$\\ShaderFixes\\edcas.ini\\post_x600", "$\\ShaderFixes\\edcas.ini\\post_x603", "$\\ShaderFixes\\edcas.ini\\post_y601", "$\\ShaderFixes\\edcas.ini\\post_x607", "$\\ShaderFixes\\edcas.ini\\post_z609", "$\\ShaderFixes\\edcas.ini\\post_x610", "$\\ShaderFixes\\edcas.ini\\post_y610", "$\\ShaderFixes\\edcas.ini\\post_z610", "$\\ShaderFixes\\edcas.ini\\post_x609", "$\\ShaderFixes\\edcas.ini\\post_y609", "$\\ShaderFixes\\edcas.ini\\post_x611", "$\\ShaderFixes\\edcas.ini\\post_y611", "$\\ShaderFixes\\edcas.ini\\post_x604", "$\\ShaderFixes\\edcas.ini\\post_y604", "$\\ShaderFixes\\edcas.ini\\post_z604", "$\\ShaderFixes\\edcas.ini\\post_x605", "$\\ShaderFixes\\edcas.ini\\post_y605", "$\\ShaderFixes\\edcas.ini\\post_z605", "$\\ShaderFixes\\edcas.ini\\post_x606", "$\\ShaderFixes\\edcas.ini\\post_y606", "$\\ShaderFixes\\edcas.ini\\post_z606", "$\\ShaderFixes\\edcas.ini\\post_w609", "$\\ShaderFixes\\edcas.ini\\daltonize_type", "$\\ShaderFixes\\edcas.ini\\post_x608", "$\\ShaderFixes\\edcas.ini\\taa", "$\\ShaderFixes\\edcas.ini\\taa_gui", "$\\ShaderFixes\\edcas.ini\\info_panel", "$\\ShaderFixes\\edcas.ini\\cuppy", "x505", "X1"], "{text}");
     assert!(text.contains("x533 = 1.000\n"), "the fuel bar in the spectrum: {text}");
     assert!(text.contains("x505 = 0.35\n") && text.contains("y503 = 8.000\n"), "{text}");
 
@@ -920,4 +918,108 @@ fn the_explorer_tells_no_clouds_from_no_data() {
     // Switched off: what they would be.
     settings.game_graphics.planet_clouds = false;
     assert!(matches!(cloud_outlook(&settings.game_graphics, &mars), Some(CloudOutlook::Off(f)) if f.starts_with("carbon dioxide ice")));
+}
+
+/// Stage 5 of Cuppy's plan from end to end: a made-up journal and `Status.json` in a scratch
+/// folder, read by the real reader, and what reaches the game folder's files.
+#[test]
+fn cuppy_warns_once_of_low_fuel_and_greets_only_what_is_new() {
+    use crate::cuppy::{BUBBLE_FILE, MOOD, SAY, SWITCH};
+    use crate::journal_reader::{JournalReader, Sinks};
+    use crate::settings::game_graphics::CuppyTalk;
+    let game = game_folder("cuppy");
+    let live: Vec<u8> = b"MZ params_file=%S".iter().copied().chain("live_file".encode_utf16().flat_map(u16::to_le_bytes)).collect();
+    std::fs::write(game.join("d3d11.dll"), live).unwrap();
+    let journals = game.join("journals");
+    std::fs::create_dir_all(&journals).unwrap();
+    let journal = journals.join("Journal.2026-12-20T120000.01.log");
+    let line = |event: &str, fields: &str| format!("{{ \"timestamp\":\"2026-12-20T12:00:00Z\", \"event\":\"{event}\", {fields} }}\n");
+    let landing = line("Touchdown", r#""PlayerControlled":true, "OnStation":false, "OnPlanet":true"#);
+    // A commander who has landed before, at a white dwarf, with a tank of 32 t.
+    let past = [
+        line("LoadGame", r#""Commander":"Test", "Credits":5000"#),
+        line("Location", r#""StarSystem":"X", "SystemAddress":7, "StarPos":[1.0,2.0,3.0], "Population":0"#),
+        line("Scan", r#""ScanType":"AutoScan", "BodyName":"X", "BodyID":0, "StarSystem":"X", "SystemAddress":7, "DistanceFromArrivalLS":0.0, "StarType":"DA", "WasDiscovered":true, "WasMapped":false"#),
+        line("Loadout", r#""Ship":"python", "ShipID":1, "ShipName":"", "ShipIdent":"", "HullHealth":1.0, "FuelCapacity":{ "Main":32.0, "Reserve":0.8 }, "Rebuy":0, "Modules":[]"#),
+        landing.clone(),
+    ];
+    std::fs::write(&journal, past.concat()).unwrap();
+    let status = |fuel: f32| {
+        // The reader goes by the file's time: never the same twice.
+        thread::sleep(Duration::from_millis(20));
+        std::fs::write(journals.join("Status.json"), format!(r#"{{ "timestamp":"2026-12-20T12:00:00Z", "event":"Status", "Flags":16777216, "Flags2":0, "GuiFocus":0, "Fuel":{{ "FuelMain":{fuel}, "FuelReservoir":0.5 }}, "Balance":5000 }}"#)).unwrap();
+    };
+    status(30.0);
+
+    let mut settings = test_settings();
+    settings.game_graphics.game_folder = game.display().to_string();
+    settings.journal_reader.journal_directory = journals.display().to_string();
+    let feed = Feed::new(&settings);
+    let mut reader = JournalReader::start_with_sinks(journals.clone(), None, None, Sinks { place: Some(feed.place()), alerts: None });
+    let mut updater = Updater::default();
+    let file = || std::fs::read_to_string(game.join(PARAMS_FILE)).unwrap_or_default();
+    let number = |name: &str| {
+        let text = file();
+        text.lines().find_map(|l| l.strip_prefix(&format!("{name} = "))).map(|v| v.trim().parse::<f32>().unwrap() as i32)
+    };
+    let bubble = || std::fs::read(game.join(BUBBLE_FILE)).ok();
+    // Ticks as the thread does until `done`, or for a while with nothing to wait for.
+    let mut run = |what: &str, limit: f32, done: &dyn Fn() -> bool| {
+        let end = Instant::now() + Duration::from_secs_f32(limit);
+        while Instant::now() < end {
+            tick(&feed, &mut updater);
+            if done() {
+                return;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        assert!(what.is_empty(), "{what}: {}", file());
+    };
+
+    // Off: the switch says so, nothing else of Cuppy's is written, nothing is painted.
+    run("the first write", 5.0, &|| number(SWITCH) == Some(0));
+    assert_eq!((number(MOOD), number(SAY), bubble()), (None, None, None));
+
+    // On: it starts with nothing said, and with the history read it is idle.
+    settings.game_graphics.cuppy.enabled = true;
+    settings.game_graphics.cuppy.talk = CuppyTalk::Often;
+    feed.set_settings(&settings);
+    run("switched on", 5.0, &|| number(SWITCH) == Some(1));
+    assert_eq!(number(SAY), Some(0));
+    run("the history read", 10.0, &|| number(MOOD) == Some(0));
+    assert_eq!((number(SAY), bubble()), (Some(0), None));
+
+    // Fuel under a quarter at a star that gives none.
+    status(7.0);
+    run("the warning", 10.0, &|| number(SAY) == Some(1));
+    assert_eq!(number(MOOD), Some(2), "alert");
+    let painted = bubble().expect("the line's picture");
+    assert_eq!(painted[painted.len() - 4], 1, "carries the number the values file names");
+
+    // Still low a second later, and the landing is not the first: nothing new.
+    status(6.9);
+    std::fs::OpenOptions::new().append(true).open(&journal).and_then(|mut f| std::io::Write::write_all(&mut f, landing.as_bytes())).unwrap();
+    run("", 3.0, &|| false);
+    assert_eq!((number(SAY), bubble().as_ref() == Some(&painted)), (Some(1), true));
+
+    // Off and on again, so the alarm's 20 s and the gap are over; then a first neutron star.
+    settings.game_graphics.cuppy.enabled = false;
+    feed.set_settings(&settings);
+    run("switched off", 5.0, &|| number(SWITCH) == Some(0));
+    status(30.0);
+    run("refuelled", 5.0, &|| locked(&feed.place).status.fuel_main == 30.0);
+    settings.game_graphics.cuppy.enabled = true;
+    feed.set_settings(&settings);
+    run("on again, with nothing said", 10.0, &|| number(SWITCH) == Some(1) && number(SAY) == Some(0) && number(MOOD) == Some(0));
+    std::fs::OpenOptions::new().append(true).open(&journal).and_then(|mut f| std::io::Write::write_all(&mut f, past[2].replace("\"DA\"", "\"N\"").as_bytes())).unwrap();
+    run("the first neutron star", 10.0, &|| number(SAY) == Some(2));
+    assert_eq!(number(MOOD), Some(1), "happy");
+    let second = bubble().unwrap();
+    assert_eq!(second[second.len() - 4], 2, "the next number, also after a pause");
+
+    // EDCAS closes: Cuppy goes.
+    drop(updater);
+    assert_eq!(number(SWITCH), Some(0));
+    reader.stop();
+    std::fs::remove_dir_all(&game).unwrap();
 }

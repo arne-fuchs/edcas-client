@@ -5,14 +5,14 @@
 use eframe::egui::{self, pos2, vec2, Align, Align2, Layout, Rect, Sense, Ui, UiBuilder};
 
 use super::{EngineersView, Kind, Panel};
-use crate::engineering_data::Modification;
+use crate::engineering_data::{Modification, EXPERIMENTAL};
 use crate::event_shim::{KeyCode, KeyEvent};
 use crate::gui::theme::{self, accent, accent_hi, alpha, CYAN, GREEN, GREY, RED, TEXT, TEXT_DIM, YELLOW};
 use crate::gui::widgets;
 use crate::journal_reader::JournalData;
-use crate::todo::ModKind;
+use crate::todo::{rolls, ModKind};
 use crate::views::pilot::gui::grade_pips;
-use crate::views::util::have_count;
+use crate::views::util::{have_count, material_label};
 use crate::views::ViewEvent;
 
 const HEAD_H: f32 = 30.0;
@@ -214,10 +214,17 @@ impl EngineersView {
         let head = Rect::from_min_size(rect.min, vec2(rect.width(), HEAD_H)).shrink2(vec2(12.0, 0.0));
         let mut action = None;
         let mut left = ui.new_child(UiBuilder::new().max_rect(head).layout(Layout::left_to_right(Align::Center)));
+        let rolls = rolls(kind, grade);
         match self.kind {
+            Kind::Ship if grade == EXPERIMENTAL => {
+                left.label(widgets::job("EXPERIMENTAL EFFECT", theme::head(9.5), TEXT_DIM, 1.2));
+            }
             Kind::Ship => {
                 left.label(widgets::job(&format!("G{grade}"), theme::head_bold(11.0), if sel { accent_hi() } else { TEXT }, 1.0));
                 grade_pips(&mut left, grade, acc);
+                let text = if rolls == 1 { "1 roll".to_string() } else { format!("{rolls} rolls") };
+                left.label(egui::RichText::new(text).font(theme::body(14.0)).color(TEXT_DIM))
+                    .on_hover_text("Rolls to finish this grade at the engineer's rank 5; a lower rank needs more. The materials are for all of them.");
             }
             Kind::OnFoot => {
                 left.label(widgets::job("MATERIALS", theme::head(9.5), TEXT_DIM, 1.2));
@@ -243,15 +250,16 @@ impl EngineersView {
         for (k, cost) in costs.iter().enumerate() {
             let y = rect.top() + HEAD_H + k as f32 * MAT_H + MAT_H / 2.0;
             let have = have_count(&cost.name, kind, journal);
-            let enough = have >= cost.count as i32;
+            let need = cost.count * rolls;
+            let enough = have >= need as i32;
             let col = if enough { GREEN } else { RED };
             let p = ui.painter_at(rect);
             p.circle_filled(pos2(name_x - 10.0, y), 2.5, col);
             let np = ui.painter_at(Rect::from_min_max(pos2(name_x, y - MAT_H / 2.0), pos2(need_x - 40.0, y + MAT_H / 2.0)));
-            widgets::txt(&np, pos2(name_x, y), Align2::LEFT_CENTER, &cost.name, theme::body(15.0), col, 0.0);
-            widgets::txt(&p, pos2(need_x, y), Align2::RIGHT_CENTER, &format!("×{}", cost.count), theme::body_semi(15.0), TEXT, 0.0);
+            widgets::txt(&np, pos2(name_x, y), Align2::LEFT_CENTER, &material_label(&cost.name, kind), theme::body(15.0), col, 0.0);
+            widgets::txt(&p, pos2(need_x, y), Align2::RIGHT_CENTER, &format!("×{need}"), theme::body_semi(15.0), TEXT, 0.0);
             let bar = Rect::from_min_max(pos2(bar_r - bar_w, y - 3.5), pos2(bar_r, y + 3.5));
-            widgets::seg_bar(&p, bar, have as f32 / cost.count.max(1) as f32, col);
+            widgets::seg_bar(&p, bar, have as f32 / need.max(1) as f32, col);
             widgets::txt(&p, pos2(have_x, y), Align2::RIGHT_CENTER, &format!("{have} have"), theme::body(14.5), if enough { TEXT_DIM } else { GREY }, 0.0);
         }
 

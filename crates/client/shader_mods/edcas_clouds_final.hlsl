@@ -4,6 +4,10 @@
 // (edcas_fog.hlsl) goes into the same buffer, in front of the clouds or behind them, and the
 // wind-blown dust (edcas_dust.hlsl) in front of both. The main gas's high clouds (highClouds, a thin
 // shell) go with the clouds, the photochemical haze (photoHaze, closed form) behind clouds and fog.
+// The second target (ResourceEdcasCloudDist, client 0.43.470) is for the temporal anti-aliasing, which looks a cloud's
+// pixel back by the cloud's own distance: over the planet's rim the depth buffer holds the stars behind it, over the
+// disc the ground under it, and both move otherwise than the cloud does (captures 264531 to 264533). x the clouds'
+// distance along the view axis (log2 of metres, to 1 % in a half float), y how much of them is seen (0 to 1).
 #define EDCAS_FINAL 1
 #define CLOUDS_MAIN cloudsMain
 #include "edcas_clouds.hlsl"
@@ -12,8 +16,13 @@
 #include "edcas_lights.hlsl"
 
 void main(float3 v0 : TEXCOORD0, float3 v1 : TEXCOORD1, float3 v2 : TEXCOORD2, float3 v3 : TEXCOORD3,
-          out float4 o0 : SV_Target0)
+          out float4 o0 : SV_Target0, out float2 o1 : SV_Target1)
 {
+	// The frame's place inside the texel (cloudShift), and the ray less the scene's own shift: the depth under it is the
+	// shifted frame's.
+	float2 aside = cloudShift(), own = aside / 0.95 * 0.5;
+	v1 += ddx(v1) * (aside.x - own.x) + ddy(v1) * (aside.y - own.y);
+	v0.xy += ddx(v0.xy) * aside.x + ddy(v0.xy) * aside.y;
 	// The pixel's view ray, once for every layer.
 	Ray ray = rayOf(v0, v1);
 	float4 clouds;
@@ -21,6 +30,10 @@ void main(float3 v0 : TEXCOORD0, float3 v1 : TEXCOORD1, float3 v2 : TEXCOORD2, f
 	// The main gas's high clouds over a trace gas's layer: behind it from below, in front from above.
 	bool highInFront;
 	float4 high = highClouds(v0, v1, ray, highInFront);
+	float slabSeen = clouds.a * (highInFront ? 1 - high.a : 1), highSeen = high.a * (highInFront ? 1 : 1 - clouds.a);
+	float seen = slabSeen + highSeen;
+	float along = (slabSeen * slabAlong + highSeen * highAlong) / max(seen, 1e-6);
+	o1 = along > 0 ? float2(log2(along / length(cb1[19].xyz) * dot(normalize(v1), cb1[278].xyz)), seen) : 0;
 	clouds = highInFront ? high + (1 - high.a) * clouds : clouds + (1 - clouds.a) * high;
 	bool inFront;
 	float4 fog = groundFog(v0, v1, ray, inFront);

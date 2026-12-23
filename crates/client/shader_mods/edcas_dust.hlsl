@@ -222,12 +222,15 @@ float sheetPath(Dust d, float3 dir, float3 hit, float ground, float depthM, floa
 }
 
 // The sine of the angle at which a ray meets the ground: against the planet's up or the terrain's
-// own normal (from the depth), whichever is steeper. With the planet's up alone a hill's face
+// own plane (`facing`, terrainFacing), whichever is steeper. With the planet's up alone a hill's face
 // turned towards the camera was met at a grazing angle, ran 60 m through the sheet and turned
-// white (2026-10-29); the terrain's normal is noisy along edges, so it only ever thins the sheet.
-float groundSlope(float3 dir, float3 hit, float3 normal)
+// white (2026-10-29). Until client 0.43.467 the terrain's was taken from the pixel's own neighbours: at
+// the foot of a plant and on a far ridge one of them shows something else, the ground counted as facing
+// the camera, and the light on it (groundDust) was taken from a disc as tall as wide, out of the plant's
+// shadow into the sun: rows of pale blocks (`ed_frame319305.rdc`).
+float groundSlope(float3 dir, float3 hit, float facing)
 {
-	return max(max(-dot(dir, normalize(hit)), -dot(dir, normal)), 0.01);
+	return max(max(-dot(dir, normalize(hit)), facing), 0.01);
 }
 
 // Value noise at the lattice cell `i` (whole numbers) and the place `f` (0..1) in it, on the
@@ -619,18 +622,18 @@ float streamers(Dust d, float3 relM, float footM, float footAcrossM, float smear
 
 // The saltation sheet over the ground where a ray ends: its optical depth, from the camera's
 // height down to the ground along the ray, in streamers along the wind (`streamers`) and stronger in gusts.
-// `pixelAngle`: the angle one pixel spans (radians), `normal` the terrain's, `front` frontAt there.
-float sheetDepth(Dust d, float3 cam, float3 dir, float ground, float pixelAngle, float3 normal, float front)
+// `pixelAngle`: the angle one pixel spans (radians), `facing` the terrain's (groundSlope), `front` frontAt there.
+float sheetDepth(Dust d, float3 cam, float3 dir, float ground, float pixelAngle, float facing, float front)
 {
 	float3 hit = cam + dir * ground;
 	// No sheet beyond DUST_FAR_M or where the ray only grazes the planet (`near` is 0 there): worked out
 	// first, since the gust and the streamers after it are most of the sheet's cost (0.65 ms of the cloud
 	// pass on foot at 5160 x 2160, `ed_frame12667.rdc`, 2026-11-29) and were multiplied by that 0.
-	float meets = max(max(-dot(dir, normalize(hit)), -dot(dir, normal)), 0);
+	float meets = max(max(-dot(dir, normalize(hit)), facing), 0);
 	float near = (1 - smoothstep(DUST_NEAR_M, DUST_FAR_M, ground * d.mPerUnit)) * smoothstep(0.003, 0.02, meets);
 	[branch] if (near <= 0)
 		return 0;
-	float slope = groundSlope(dir, hit, normal);
+	float slope = groundSlope(dir, hit, facing);
 	float path = sheetPath(d, dir, hit, ground, d.sheetM, slope);
 	// The ground one pixel covers, in metres: stretched along the ray where it meets the
 	// ground at a flat angle.
@@ -643,7 +646,7 @@ float sheetDepth(Dust d, float3 cam, float3 dir, float ground, float pixelAngle,
 	// line there, at eye level, that moved as the commander crouched (2026-10-29). Over 0.2 to
 	// 1.1 degrees it spans some tens of rows; over 0.3 to 3 it took the sheet from beyond 35 m on
 	// foot and the dust was hardly seen (2026-10-29).
-	// The angle is the one the ray meets the terrain at, the planet's up or the terrain's own normal,
+	// The angle is the one the ray meets the terrain at, the planet's up or the terrain's own plane,
 	// whichever is steeper (groundSlope without its floor). Until client 0.43.263 it was the planet's
 	// up alone: ground over eye level, a slope rising ahead, is met by a ray going up, and had no sheet
 	// at all; the sand ended in a straight line across the slope at eye level, which climbed it as the
@@ -801,8 +804,9 @@ float4 groundLightDisc(int2 pixel, float radius, bool alt, float metresPerDepth,
 
 // The sine of the angle a view ray meets the terrain at, with the terrain's plane taken over the
 // billows' own depth: from the ground 2 * BILLOW_M to each side of the ray's end, across and up the
-// picture (at least 2 pixels, at most 48). `fallback`: the same from the pixel's own neighbours
-// (groundDust's `normal`), which follows every facet of the terrain: a debug picture of it on a
+// picture (at least 2 pixels, at most 48). `fallback`: the angle to the planet's level
+// where no ground is found round it; until client 0.43.467 the same from the pixel's own neighbours,
+// which follows every facet of the terrain: a debug picture of that on a
 // slope 1 km off was rows of dashes 30 pixels long and 8 apart, and seen from above, where the
 // billows' stretch of the ray is as long as 1 / this, the dust was drawn in those dashes, bright and
 // dark: "pixels going up the hill" as the wind carried the gusts through them (the owner,
@@ -887,8 +891,8 @@ float terrainFacing(int2 pixel, bool alt, float groundM, float metresPerDepth, f
 // mountainside that falls 16 degrees to the east lost its dust (`ed_frame53857.rdc`): down a long
 // even slope the wind just follows the ground.
 // The slope is the terrain's plane over LEE_BASE_M to each side on the ground (terrainPlane), some
-// hops of a grain: the sand hops over what is smaller, and the pixel's own facets (groundDust's
-// `normal`) would strew the sheet with holes. That is LEE_BASE_M over a pixel's width across the
+// hops of a grain: the sand hops over what is smaller, and the pixel's own facets
+// would strew the sheet with holes. That is LEE_BASE_M over a pixel's width across the
 // picture and, up it, as much less as the ray meets the ground flat (`grazing`, its sine): as many
 // pixels up as across reach tens of metres of ground from eye height, over which no land is a plane.
 // Near the camera, where it is more than LEE_REACH pixels, it is as far as those reach.
@@ -944,10 +948,11 @@ float4 groundDust(float3 v0, float3 v1, Ray ray)
 	float3 dir = ray.dir;
 	int2 pixel = ray.pixel;
 	float ground = ray.ground;
-	// Taken here, before any branch that differs between pixels: the angle a pixel spans and
-	// the terrain's normal, facing the camera, from the hit relative to the camera (precise,
-	// where the planet-centred hit is only good to a tenth of a metre).
-	float pixelAngle = max(length(ddx(dir)), length(ddy(dir)));
+	// Taken here, before any branch that differs between pixels: the angle a pixel spans, and which way
+	// the rays rise over the planet's level from pixel to pixel (`away`, the dust's light below).
+	float3 dirX = ddx(dir), dirY = ddy(dir);
+	float pixelAngle = max(length(dirX), length(dirY));
+	float2 rise = float2(dot(dirX, d.up), dot(dirY, d.up));
 	// For the picture's pixels round this one (the dust's light, below): the length along a ray
 	// per metre of view depth, how it changes from texel to texel, and the picture's pixels a texel.
 	float alongPerDepth = length(v1) / dot(v1, cb1[278].xyz);
@@ -970,9 +975,6 @@ float4 groundDust(float3 v0, float3 v1, Ray ray)
 	// the view. It changes by the same amount from pixel to pixel all over the picture.
 	float2 slope = float2(dot(v1, cb1[276].xyz), dot(v1, cb1[277].xyz)) / dot(v1, cb1[278].xyz);
 	float2 slopeX = ddx(slope) / pixelsPerTexel.x, slopeY = ddy(slope) / pixelsPerTexel.y;
-	float3 rel = dir * ground;
-	float3 normal = normalize(cross(ddx(rel), ddy(rel)) + 1e-30);
-	normal = dot(normal, dir) > 0 ? -normal : normal;
 	float3 cam = cb1[3].xyz;
 	// The ground level the heights are taken from: where the ray ends on the ground, else the
 	// lowest ground in view (edcas_ground_ref.hlsl). The ray ends on the ground where the depth
@@ -999,7 +1001,9 @@ float4 groundDust(float3 v0, float3 v1, Ray ray)
 	rFloor = min(rFloor, rNear);
 	float groundM = ground * d.mPerUnit;
 	float maskM = TerrainDist.Load(int3(pixel, 0));
-	bool terrain = abs(maskM - groundM) < 0.2 + 0.02 * groundM;
+	// Nothing in the mask is no ground: a hand-held tool nearer than 0.2 m passed the test against 0, and
+	// the sheet lay on it in dark patches (until client 0.43.467, `ed_frame319305.rdc`).
+	bool terrain = maskM > 0 && abs(maskM - groundM) < 0.2 + 0.02 * groundM;
 	if (IniParams.Load(int2(516, 0)).w == 2)
 		return float4(Scene.Load(int3(pixel, 0)).rgb, 1);
 	if (IniParams.Load(int2(516, 0)).w == 1 && ground >= 0) {
@@ -1012,7 +1016,7 @@ float4 groundDust(float3 v0, float3 v1, Ray ray)
 	// over the billows' depth (terrainFacing).
 	float depth = alt ? DepthAlt.Load(int3(pixel, 0)).x : Depth.Load(int3(pixel, 0)).x;
 	float metresPerDepth = groundM / max(depth, 1e-6);
-	float facing = max(-dot(dir, normal), 0);
+	float facing = max(-dot(dir, normalize(cam + dir * max(ground, 0))), 0);
 	if (onGround)
 		facing = terrainFacing(pixel, alt, groundM, metresPerDepth, slope, slopeX, slopeY, pixelAngle / max(pixelsPerTexel.x, pixelsPerTexel.y) * groundM, facing);
 	// None from high up, as the fog.
@@ -1084,7 +1088,7 @@ float4 groundDust(float3 v0, float3 v1, Ray ray)
 	// its cells are kilometres wide, so between those two it is a straight line, one octave each
 	// for the pixel and none in the march. The sheet lies where the ray ends.
 	float frontNear = frontAt(d, (cam + dir * (reach > start ? start : 0)) * d.mPerUnit), frontFar = frontAt(d, (cam + dir * reach) * d.mPerUnit);
-	float sheet = onGround ? sheetDepth(d, cam, dir, ground, pixelAngle, normal, frontFar) * strength : 0;
+	float sheet = onGround ? sheetDepth(d, cam, dir, ground, pixelAngle, facing, frontFar) * strength : 0;
 	// No sand on a slope in the wind's lee (leeShelter).
 	[branch] if (sheet > 0)
 		sheet *= leeShelter(d, pixel, alt, groundM, metresPerDepth, slope, slopeX, slopeY, pixelAngle / max(pixelsPerTexel.x, pixelsPerTexel.y) * groundM, max(-dot(dir, d.up), 0.01),
@@ -1200,9 +1204,10 @@ float4 groundDust(float3 v0, float3 v1, Ray ray)
 			// sunlit ground, and the sand over the shadow was lit as in the sun, a pale veil over it that ended
 			// hard wherever the sheet did (the owner's ed_frame129684, 2026-12-02: "looking in a sharp angle on
 			// the ground let the ground dust look weird", the dark area).
-			float2 away = float2(ddx(ground), ddy(ground));
-			away = dot(away, away) > 0 ? normalize(away) : float2(0, 1);
-			float flat = saturate(groundSlope(dir, cam + dir * ground, normal));
+			// Which way that is, from the rays alone: the ground's distance from one pixel to the next points
+			// anywhere at a plant's foot (groundSlope).
+			float2 away = dot(rise, rise) > 0 ? normalize(rise) : float2(0, 1);
+			float flat = saturate(groundSlope(dir, cam + dir * ground, facing));
 			float3 found[12];
 			float taps = 0;
 			[unroll] for (int k = 0; k < 12; k++) {

@@ -55,8 +55,16 @@ pub struct Place {
     pub stand: Option<Stand>,
     /// The system's bodies with biological signals, by body id, with how many.
     pub bio_bodies: Vec<(i32, u32)>,
+    /// The genera (codex symbols) a surface map named, by body id: what the info panel's
+    /// value range of a mapped body is made of. No entry for a body not mapped.
+    pub mapped_genera: Vec<(i32, Vec<String>)>,
     /// `Status.json`'s `GuiFocus` ([`StatusData::gui_focus`]): the maps stop the temporal anti-aliasing.
     pub gui_focus: u8,
+    /// What Cuppy watches ([`crate::cuppy::brain::Flight`]): the whole `Status.json`, the main
+    /// tank's size in tons (0 when unknown) and the commander's name.
+    pub status: StatusData,
+    pub fuel_capacity: f32,
+    pub commander: String,
 }
 
 /// The signals of one body, as the system scan (FSS) and the surface map told them.
@@ -99,6 +107,7 @@ impl Place {
             populated: data.current_system.as_ref().is_some_and(|s| s.population > 0),
             route_ahead: data.current_system.as_ref().and_then(|here| data.route.iter().position(|s| s.system_address == here.system_address)).map(|i| data.route[i + 1..].to_vec()).unwrap_or_default(),
             bio_bodies: data.bodies.iter().filter_map(|b| Signs::of(data, b.body_id).bio.filter(|n| *n > 0).map(|n| (b.body_id, n))).collect(),
+            mapped_genera: data.bodies.iter().filter_map(|b| data.saa_data.get(&b.body_id).filter(|s| !s.genuses.is_empty()).map(|s| (b.body_id, s.genuses.iter().map(|g| g.symbol.clone()).collect()))).collect(),
             sampling: data.sampling.clone(),
             stand: data.status.latitude.zip(data.status.longitude).map(|(latitude, longitude)| Stand {
                 latitude,
@@ -108,6 +117,9 @@ impl Place {
             }),
             near_signs: data.bodies.iter().find(|b| !b.body_name.is_empty() && b.body_name == data.status.body_name).map(|b| Signs::of(data, b.body_id)),
             gui_focus: data.status.gui_focus,
+            status: data.status.clone(),
+            fuel_capacity: data.pilot.fuel_capacity,
+            commander: data.pilot.name.clone(),
         }
     }
 }
@@ -455,6 +467,39 @@ pub(super) fn load_existing_files(
     data.carrier_cargo_skip_before = None;
 
     backfill_current_system(dir, data);
+    backfill_engineering(&files, data);
+}
+
+/// Fills in the engineers' standing and the stored modules from older journals (`files`, newest
+/// first). Not every session tells them: a second login in one evening can lack the engineers
+/// (2026-12-22), and the storage is told only when outfitting is opened.
+pub(super) fn backfill_engineering(files: &[PathBuf], data: &mut JournalData) {
+    let mut all_engineers = false;
+    for path in files.iter().take(BACKFILL_MAX_FILES) {
+        if all_engineers && data.stored_modules.is_some() {
+            return;
+        }
+        let Ok(file) = File::open(path) else { continue };
+        let told: Vec<serde_json::Value> = BufReader::new(file)
+            .lines()
+            .map_while(Result::ok)
+            .filter(|l| l.contains("\"EngineerProgress\"") || l.contains("\"StoredModules\""))
+            .filter_map(|l| serde_json::from_str(&l).ok())
+            .collect();
+        // The newest word on each counts, so also within the file from the end.
+        for v in told.iter().rev() {
+            match v["event"].as_str() {
+                Some("EngineerProgress") if !all_engineers => {
+                    for (name, standing) in engineer_standings(v) {
+                        data.engineers.entry(name).or_insert(standing);
+                    }
+                    all_engineers = v["Engineers"].is_array();
+                }
+                Some("StoredModules") if data.stored_modules.is_none() => data.stored_modules = Some(parse_stored_modules(v)),
+                _ => {}
+            }
+        }
+    }
 }
 
 /// Most journals [`last_session_len`] walks back for the start of the last session.

@@ -1,6 +1,6 @@
 [package]
 name = "edcas-client"
-version = "0.43.456"
+version = "0.43.504"
 edition = "2021"
 rust-version = "1.95"
 readme = "../../README.md"
@@ -56,6 +56,9 @@ tokio      = { version = "1.47.1", features = ["full"] }
 # Windows) and no ALPN, so HTTP/1.1 to the API as before ("native-tls" alone would switch it to HTTP/2).
 reqwest    = { version = "0.13", default-features = false, features = ["native-tls-no-alpn", "charset", "http2", "system-proxy", "blocking", "json", "gzip", "query"] }
 opener     = "0.9"
+# The ship as a link to EDSY (edsy.rs).
+flate2     = "1"
+base64     = "0.22"
 # Reads the game's graphics override file (game_graphics.rs).
 roxmltree  = "0.21"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

@@ -4,201 +4,201 @@
       "id": "felicity_farseer",
       "name": "Felicity Farseer",
       "system": "Deciat",
+      "pos": [122.62, -0.81, -47.28],
       "station": "Farseer Inc",
-      "specialties": ["FSD", "Thrusters", "Sensors", "Shield Boosters"],
-      "unlock": "Provide 1 unit of Meta-Alloys"
+      "unlock": "Bring 1 Meta-Alloys"
     },
     {
       "id": "elvira_martuuk",
       "name": "Elvira Martuuk",
       "system": "Khun",
+      "pos": [-171.59, 19.97, -56.97],
       "station": "Long Sight Base",
-      "specialties": ["FSD"],
-      "unlock": "Provide 3 units of Soontill Relics"
+      "unlock": "Bring 3 Soontill Relics"
     },
     {
       "id": "the_dweller",
       "name": "The Dweller",
       "system": "Wyrd",
+      "pos": [-11.62, 31.53, -3.94],
       "station": "Black Hide",
-      "specialties": ["Weapons", "Power Plant"],
       "unlock": "Pay 500,000 credits"
     },
     {
       "id": "selene_jean",
       "name": "Selene Jean",
       "system": "Kuk",
+      "pos": [-21.28, 69.09, -16.31],
       "station": "Prospector's Rest",
-      "specialties": ["Hull", "Armour"],
-      "unlock": "Mine and provide 10 units of Painite"
+      "unlock": "Bring 10 Painite"
     },
     {
       "id": "tod_mcquinn",
-      "name": "Tod McQuinn",
+      "name": "Tod 'The Blaster' McQuinn",
       "system": "Wolf 397",
+      "pos": [40, 79.22, -10.41],
       "station": "Trophy Camp",
-      "specialties": ["Multi-cannon", "Rail Gun", "Fragmentation"],
-      "unlock": "Provide bounty vouchers worth 100,000 Cr"
+      "unlock": "Hand in bounty vouchers worth 100,000 credits"
     },
     {
       "id": "hera_tani",
       "name": "Hera Tani",
       "system": "Kuwemaki",
+      "pos": [134.66, -226.91, -7.81],
       "station": "The Jet's Hole",
-      "specialties": ["Power Plant", "Power Distributor"],
-      "unlock": "Reach Combat rank Competent and provide 1 Kamitra Cigar. Invite from The Dweller (G3)"
+      "unlock": "Bring 50 Kamitra Cigars"
     },
     {
       "id": "broo_tarquin",
       "name": "Broo Tarquin",
       "system": "Muang",
+      "pos": [17.03, -172.78, -3.47],
       "station": "Broo's Legacy",
-      "specialties": ["Beam Laser", "Pulse Laser", "Burst Laser"],
-      "unlock": "Provide 50 units of Agronomic Treatment. Invite from Felicity Farseer (G3)"
+      "unlock": "Bring 50 Fujin Tea"
     },
     {
       "id": "lei_cheung",
       "name": "Lei Cheung",
       "system": "Laksak",
+      "pos": [-21.53, -6.31, 116.03],
       "station": "Trader's Rest",
-      "specialties": ["Shield Generator"],
-      "unlock": "Purchase 200 units of any commodity. Invite from The Dweller (G3)"
+      "unlock": "Bring 200 Gold"
     },
     {
       "id": "ram_tah",
       "name": "Ram Tah",
       "system": "Meene",
+      "pos": [118.78, -56.44, -97.19],
       "station": "Phoenix Base",
-      "specialties": ["Sensors", "Scanners", "ECM"],
-      "unlock": "Provide 50 units of Electronic Data. Invite from Felicity Farseer (G3)"
+      "unlock": "Bring 50 Classified Scan Databanks (material)"
     },
     {
       "id": "colonel_dekker",
-      "name": "Colonel Dekker",
+      "name": "Colonel Bris Dekker",
       "system": "Sol",
+      "pos": [0, 0, 0],
       "station": "Dekker's Yard",
-      "specialties": ["FSD Interdictor"],
-      "unlock": "Provide 1,000,000 Cr worth of combat bonds. Invite from Felicity Farseer (G3)"
+      "unlock": "Hand in combat bonds worth 1,000,000 credits"
     },
     {
       "id": "liz_ryder",
       "name": "Liz Ryder",
       "system": "Eurybia",
+      "pos": [51.41, -54.41, -30.5],
       "station": "Demolition Unlimited",
-      "specialties": ["Mines", "Torpedoes"],
-      "unlock": "Provide 200 units of Landmines"
+      "unlock": "Bring 200 Landmines"
     },
     {
       "id": "juri_ishmaak",
       "name": "Juri Ishmaak",
       "system": "Giryak",
-      "station": "Pappa Site",
-      "specialties": ["Cannon", "Plasma", "Rail Gun"],
-      "unlock": "Provide 50 combat bonds, reach Combat rank Competent. Invite from Tod McQuinn (G3)"
+      "pos": [14.69, 27.66, 108.66],
+      "station": "Pater's Memorial",
+      "unlock": "Hand in combat bonds worth 100,000 credits"
     },
     {
       "id": "marsha_hicks",
       "name": "Marsha Hicks",
-      "system": "Tof",
-      "station": "Weber Vision",
-      "specialties": ["Thrusters (max G3)"],
-      "unlock": "Provide 3 units of Orrerian Vicious Brew. Invite from Felicity Farseer (G3)"
+      "system": "Tir",
+      "pos": [-9532.94, -923.44, 19799.1],
+      "station": "The Watchtower",
+      "unlock": "Bring 10 Osmium"
     },
     {
       "id": "professor_palin",
       "name": "Professor Palin",
       "system": "Arque",
+      "pos": [66.5, 38.06, 61.12],
       "station": "Abel Laboratory",
-      "specialties": ["Thrusters"],
-      "unlock": "Travel 5,000 LY from starting system. Invite from Elvira Martuuk (G3)"
+      "unlock": "Bring 25 Sensor Fragments (material)"
     },
     {
       "id": "petra_olmanova",
       "name": "Petra Olmanova",
       "system": "Asura",
+      "pos": [-9550.28, -916.66, 19816.2],
       "station": "Sanctuary",
-      "specialties": ["Armour", "Hull Reinforcement"],
-      "unlock": "Reach Tycoon trade rank. Invite from Selene Jean (G3)"
+      "unlock": "Bring 200 Progenitor Cells"
     },
     {
       "id": "bill_turner",
       "name": "Bill Turner",
       "system": "Alioth",
+      "pos": [-33.66, 72.47, -20.66],
       "station": "Turner Metallics Inc",
-      "specialties": ["Plasma Accelerator", "Power Plant"],
-      "unlock": "Provide 50 units of Bromellite. Invite from Selene Jean (G3)"
+      "unlock": "Bring 50 Bromellite"
     },
     {
       "id": "didi_vatermann",
       "name": "Didi Vatermann",
       "system": "Leesti",
+      "pos": [72.75, 48.75, 68.25],
       "station": "Vatermann LLC",
-      "specialties": ["Shield Boosters"],
-      "unlock": "Provide 50 units of Lavian Brandy. Invite from Selene Jean (G3)"
+      "unlock": "Bring 50 Lavian Brandy"
     },
     {
       "id": "lori_jameson",
       "name": "Lori Jameson",
       "system": "Shinrarta Dezhra",
+      "pos": [55.72, 17.59, 27.16],
       "station": "Jameson Base",
-      "specialties": ["Internal Modules"],
-      "unlock": "Reach Elite rank in any category. Invite from Hera Tani (G3)"
+      "unlock": "Bring 25 Kongga Ale"
     },
     {
       "id": "tiana_fortune",
       "name": "Tiana Fortune",
-      "system": "Olgrea",
-      "station": "Richer Orbital",
-      "specialties": ["ECM", "Utilities", "Scanners"],
-      "unlock": "Provide 50 units of Unmarked Weapons. Invite from Hera Tani (G3)"
+      "system": "Achenar",
+      "pos": [67.5, -119.47, 24.84],
+      "station": "Fortune's Loss",
+      "unlock": "Bring 50 Decoded Emission Data (material)"
     },
     {
       "id": "etienne_dorn",
       "name": "Etienne Dorn",
       "system": "Los",
+      "pos": [-9509.34, -886.31, 19820.1],
       "station": "Kraken's Retreat",
-      "specialties": ["Multi-cannon", "Cannon", "Utilities"],
-      "unlock": "Provide 25 units of Unknown Fragments. Invite from Juri Ishmaak (G3)"
+      "unlock": "Bring 25 Occupied Escape Pods"
     },
     {
       "id": "zacariah_nemo",
       "name": "Zacariah Nemo",
       "system": "Yoru",
+      "pos": [97.88, -86.91, 64.12],
       "station": "Nemo Cyber Party Base",
-      "specialties": ["Point Defence", "ECM"],
-      "unlock": "Provide 25 units of Xihe Companions. Invite from Lei Cheung (G3)"
+      "unlock": "Bring 25 Xihe Biomorphic Companions"
     },
     {
       "id": "marco_qwent",
       "name": "Marco Qwent",
       "system": "Sirius",
+      "pos": [6.25, -1.28, -5.75],
       "station": "Qwent Research Base",
-      "specialties": ["Power Plant", "Shield Generator"],
-      "unlock": "Gain Sirius system permit via Sirius Corp mission chain. Invite from Hera Tani (G3)"
+      "unlock": "Bring 25 Modular Terminals"
     },
     {
       "id": "mel_brandon",
       "name": "Mel Brandon",
-      "system": "Hyades Sector DR-V c2-23",
+      "system": "Luchtaine",
+      "pos": [-9523.31, -914.47, 19825.9],
       "station": "The Brig",
-      "specialties": ["FSD", "Thrusters", "Shields"],
-      "unlock": "Provide 1 unit of Thargoid Sensor. Invite from The Dweller (G3)"
+      "unlock": "Hand in bounty vouchers worth 100,000 credits"
     },
     {
       "id": "chloe_sedesi",
       "name": "Chloe Sedesi",
       "system": "Shenve",
+      "pos": [351.97, -373.47, -711.09],
       "station": "Cinder Dock",
-      "specialties": ["Thrusters", "FSD"],
-      "unlock": "Provide 3 units of Trinkets of Fortune. Invite from Professor Palin (G3)"
+      "unlock": "Bring 25 Sensor Fragments (material)"
     },
     {
-      "id": "domino_green",
-      "name": "Domino Green",
-      "system": "Almagest",
-      "station": "Bolden's Enterprise",
-      "specialties": ["Shield Boosters", "Suit Mods"],
-      "unlock": "Provide 10 units of Insight. Invite from Selene Jean (G3)"
+      "id": "the_sarge",
+      "name": "The Sarge",
+      "system": "Beta-3 Tucani",
+      "pos": [32.25, -55.19, 23.88],
+      "station": "The Beach",
+      "unlock": "Bring 50 Aberrant Shield Pattern Analysis (material)"
     }
   ],
   "onfoot": [
@@ -207,7 +207,9 @@
       "name": "Hero Ferrari",
       "system": "Sirius",
       "station": "Ashby City",
-      "specialties": ["Maverick Suit"],
+      "specialties": [
+        "Maverick Suit"
+      ],
       "unlock": "Complete 1 Covert Heist mission"
     },
     {
@@ -215,7 +217,9 @@
       "name": "Jude Navarro",
       "system": "Aurai",
       "station": "Marshall's Drift",
-      "specialties": ["Dominator Suit"],
+      "specialties": [
+        "Dominator Suit"
+      ],
       "unlock": "Complete 1 Salvage mission at an Irregular Markers site"
     },
     {
@@ -223,7 +227,9 @@
       "name": "Kit Fowler",
       "system": "Capoya",
       "station": "Onnes Gateway",
-      "specialties": ["All Suits"],
+      "specialties": [
+        "All Suits"
+      ],
       "unlock": "Sell 5 units of Multimedia Entertainment to a bartender, complete 3 missions"
     },
     {
@@ -231,7 +237,9 @@
       "name": "Oden Geiger",
       "system": "Candiaei",
       "station": "Ankh's Promise",
-      "specialties": ["Maverick Suit"],
+      "specialties": [
+        "Maverick Suit"
+      ],
       "unlock": "Sell 40 units of Opinion Polls to bartenders"
     },
     {
@@ -239,7 +247,9 @@
       "name": "Terra Velasquez",
       "system": "Shou Xing",
       "station": "Rong-Arroyo Landing",
-      "specialties": ["Dominator Suit"],
+      "specialties": [
+        "Dominator Suit"
+      ],
       "unlock": "Sell 5 Stolen items to a bartender, sell 5 Surveillance Equipment"
     },
     {
@@ -247,7 +257,9 @@
       "name": "Uma Laszlo",
       "system": "Bayan",
       "station": "Salamander Bank",
-      "specialties": ["Weapons"],
+      "specialties": [
+        "Weapons"
+      ],
       "unlock": "Sell 8 Smear Campaign Plans to bartenders"
     },
     {
@@ -255,7 +267,9 @@
       "name": "Wellington Beck",
       "system": "Jolapa",
       "station": "Jolapa Station",
-      "specialties": ["Weapons"],
+      "specialties": [
+        "Weapons"
+      ],
       "unlock": "Complete 4 Restore or Reactivation missions"
     },
     {
@@ -263,7 +277,9 @@
       "name": "Yarden Bond",
       "system": "Bhumian",
       "station": "Nerva Dock",
-      "specialties": ["Weapons"],
+      "specialties": [
+        "Weapons"
+      ],
       "unlock": "Sell 10 Stolen items or complete combat missions"
     },
     {
@@ -271,7 +287,9 @@
       "name": "Rosa Dayette",
       "system": "HIP 54530",
       "station": "Joliot-Curie Vision",
-      "specialties": ["Suits"],
+      "specialties": [
+        "Suits"
+      ],
       "unlock": "Reach Grade 3 with Domino Green"
     },
     {
@@ -279,7 +297,9 @@
       "name": "Domino Green",
       "system": "Bolg",
       "station": "Prospector's Rest",
-      "specialties": ["Suits"],
+      "specialties": [
+        "Suits"
+      ],
       "unlock": "Earn 100,000 credits from On Foot combat zones"
     },
     {
@@ -287,7 +307,9 @@
       "name": "Baltanos",
       "system": "Deriso",
       "station": "Syreadiae JX-31 b Settlement",
-      "specialties": ["Suits"],
+      "specialties": [
+        "Suits"
+      ],
       "unlock": "Referred by Domino Green"
     },
     {
@@ -295,7 +317,9 @@
       "name": "Eleanor Bresa",
       "system": "Kojeara",
       "station": "Obruchev Legacy",
-      "specialties": ["Weapons"],
+      "specialties": [
+        "Weapons"
+      ],
       "unlock": "Complete 3 Assassination missions. Invite from Yarden Bond"
     },
     {
@@ -303,7 +327,9 @@
       "name": "Yi Shen",
       "system": "Puncti",
       "station": "Niijima Gateway",
-      "specialties": ["Weapons"],
+      "specialties": [
+        "Weapons"
+      ],
       "unlock": "Invite from Wellington Beck"
     }
   ]

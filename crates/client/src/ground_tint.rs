@@ -31,7 +31,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tracing::{info, warn};
 
@@ -39,6 +39,7 @@ use crate::journal_reader::{BodyScan, JournalData, Place};
 use crate::planet_clouds::{self, Clouds, Forecast};
 use crate::planet_dust::{self, Dust};
 use crate::black_hole;
+use crate::cuppy::{brain::Flight, companion::Companion, CuppyLook};
 use crate::info_panel::{self, PanelLook};
 use crate::post_effects::PostLook;
 use crate::star_light::{self, StarLight};
@@ -185,7 +186,7 @@ impl Tint {
 /// is no tint) stay as they were.
 pub fn params_text(existing: &str, look: &Look) -> String {
     let ours = look.assignments();
-    let mut text = String::from("; written by EDCAS: planet ground tint (x500 y500 z500 w500), ground detail (x511, z511, $ground_type) and its ice look's switches (x520, w520), clouds (x503 to w504, z505, x501 to w501, x502, y502, their shadow z502, the air's Rayleigh depth x550 y550 z550 and methane w550, x507, w507, y507, x508, x509, w509, x521 to w521, the waves x529 y529, the deck's cells and rows z529 w529, the fall streaks x530, the smooth veil and its halo y530 z530, a droplet layer's edges w530, the haze x522 to w522 and x528 to z528), dust (x515 to z516, x519 to w519, the haze x531 y531), the star's light (x526 y526 z526 w526, x527 the witch-space rainbow), the HUD (the gauges x533 to w533 and x535 to w539, their fades x554 to w559 and y592 to w597, the colour's turn and brightness x534 y534 on the panels, x542 y542 on the head-up lines, x543 y543 on the radar, a part's own colour y z w of 544 to 546, the holograms' colours y540 z540 w540 and y541 z541 w541, the ship kit in the ship's x540, the accents x598 to w598, y599 to w599 and y613 to w613), a black hole's accretion disc (x551 to w551, x552 to z552, the blackbody table x560 to z591) whether EDCAS's lens is on (x553) and the post effects (x600 to z611)\n");
+    let mut text = String::from("; written by EDCAS: planet ground tint (x500 y500 z500 w500), ground detail (x511, z511, $ground_type) and its ice look's switches (x520, w520), clouds (x503 to w504, z505, x501 to w501, x502, y502, their shadow z502, the air's Rayleigh depth x550 y550 z550 and methane w550, x507, w507, y507, x508, x509, w509, x521 to w521, the waves x529 y529, the deck's cells and rows z529 w529, the fall streaks x530, the smooth veil and its halo y530 z530, a droplet layer's edges w530, the haze x522 to w522 and x528 to z528), dust (x515 to z516, x519 to w519, the haze x531 y531), the star's light (x526 y526 z526 w526, x527 the witch-space rainbow), the HUD (the gauges x533 to w533 and x535 to w539, their fades x554 to w559 and y592 to w597, the colour's turn and brightness x534 y534 on the panels, x542 y542 on the head-up lines, x543 y543 on the radar, a part's own colour y z w of 544 to 546, the holograms' colours y540 z540 w540 and y541 z541 w541, the ship kit in the ship's x540, the accents x598 to w598, y599 to w599 and y613 to w613), a black hole's accretion disc (x551 to w551, x552 to z552, the blackbody table x560 to z591) whether EDCAS's lens is on (x553), the post effects (x600 to z611), the info panel (x620 to w620, $info_panel) Cuppy (x621 to w621, its bubble's reading time x624, $cuppy, $cuppy_mood, $cuppy_say) and the shaders the running game is to load (load_shaders)\n");
     for (name, value) in &ours {
         text.push_str(&format!("{name} = {value}\n"));
     }
@@ -303,6 +304,10 @@ pub struct Look {
     pub post: PostLook,
     /// The in-game info panel's switch and place (see [`crate::info_panel`]).
     pub panel: PanelLook,
+    /// Cuppy, the flight companion (see [`crate::cuppy`]): the player's choice of place and size, and what it makes of the flight.
+    pub cuppy: CuppyLook,
+    /// The copies of the game's star shader the running game is to load (see [`crate::shader_mods::black_hole_lens`]).
+    pub load_stars: crate::shader_mods::LoadStars,
 }
 
 /// The rows of the HUD's shader copies ([`crate::shader_mods::hud`]).
@@ -477,7 +482,7 @@ impl HudLook {
 }
 
 impl Look {
-    pub const NONE: Look = Look { tint: Tint::NONE, clouds: Clouds::NONE, dust: Dust::NONE, detail: Detail::NONE, star: StarLight::NONE, hud: HudLook::NONE, disc: black_hole::Disc::NONE, post: PostLook::NONE, panel: PanelLook::NONE };
+    pub const NONE: Look = Look { tint: Tint::NONE, clouds: Clouds::NONE, dust: Dust::NONE, detail: Detail::NONE, star: StarLight::NONE, hud: HudLook::NONE, disc: black_hole::Disc::NONE, post: PostLook::NONE, panel: PanelLook::NONE, cuppy: CuppyLook::NONE, load_stars: crate::shader_mods::LoadStars::NONE };
 
     /// The values file's lines for it.
     pub fn assignments(&self) -> Vec<(&'static str, String)> {
@@ -490,6 +495,8 @@ impl Look {
         ours.extend(self.disc.assignments());
         ours.extend(self.post.assignments());
         ours.extend(self.panel.assignments());
+        ours.extend(self.cuppy.assignments());
+        ours.extend(self.load_stars.assignments());
         ours
     }
 }
@@ -652,7 +659,7 @@ fn star_at(g: &GameGraphicsSettings, near: Option<&BodyScan>, lists: &[&[BodySca
 fn look_at(g: &GameGraphicsSettings, body: Option<&BodyScan>, near: Option<&BodyScan>, lists: &[&[BodyScan]], jump: Option<&str>) -> Look {
     let dust = dust_at(g, body);
     let disc = if g.black_holes { black_hole::at(near, lists) } else { black_hole::Disc::NONE };
-    Look { tint: tint_at(g, body), clouds: clouds_at(g, body).clouds, dust, detail: detail_at(g, body), star: star_at(g, near, lists, jump), hud: HudLook::of(g), disc, post: PostLook::of(g), panel: PanelLook::NONE }
+    Look { tint: tint_at(g, body), clouds: clouds_at(g, body).clouds, dust, detail: detail_at(g, body), star: star_at(g, near, lists, jump), hud: HudLook::of(g), disc, post: PostLook::of(g), panel: PanelLook::NONE, cuppy: CuppyLook::of(g), load_stars: crate::shader_mods::LoadStars::NONE }
 }
 
 /// What the GUI and the journal reader hand to the background thread. Each part is its
@@ -670,6 +677,8 @@ pub struct Feed {
     /// The commander's finds per body, as the journal scan of the GUI keeps them
     /// ([`crate::body_finds::Finds::handle`]); the info panel shows the samples taken.
     finds: Mutex<Option<FindsHandle>>,
+    /// The last Todo entry whose materials got complete, counted up with each.
+    complete: Mutex<(u64, String)>,
     /// What the black hole effects do where the commander is ([`black_hole::status`]); the writer sets it.
     black_hole_status: Mutex<String>,
 }
@@ -695,7 +704,7 @@ fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Feed {
     pub fn new(settings: &Settings) -> Self {
-        Feed { config: Mutex::new(Config::of(settings)), place: Arc::default(), api_bodies: Mutex::default(), next_bodies: Mutex::default(), finds: Mutex::default(), black_hole_status: Mutex::default() }
+        Feed { config: Mutex::new(Config::of(settings)), place: Arc::default(), api_bodies: Mutex::default(), next_bodies: Mutex::default(), finds: Mutex::default(), complete: Mutex::default(), black_hole_status: Mutex::default() }
     }
 
     /// The current settings; picked up at the thread's next tick.
@@ -716,6 +725,12 @@ impl Feed {
     /// Where the journal reader publishes where the commander is.
     pub fn place(&self) -> Arc<Mutex<Place>> {
         Arc::clone(&self.place)
+    }
+
+    /// A Todo entry's materials are all there now.
+    pub fn materials_complete(&self, what: String) {
+        let mut last = locked(&self.complete);
+        *last = (last.0 + 1, what);
     }
 
     /// The finds' journal scan; `None` while there is none.
@@ -769,6 +784,11 @@ impl GroundTint {
 
     pub fn set_next_bodies(&self, address: i64, bodies: &[BodyScan]) {
         self.feed.set_next_bodies(address, bodies);
+    }
+
+    /// Lets Cuppy tell that a Todo entry's materials are complete.
+    pub fn materials_complete(&self, what: String) {
+        self.feed.materials_complete(what);
     }
 
     /// Hands over the finds' journal scan. Cheap; called every frame.
@@ -841,7 +861,8 @@ fn next_disc(place: &Place, next: &(i64, Vec<BodyScan>)) -> Option<black_hole::D
 pub fn tick(feed: &Feed, updater: &mut Updater) {
     let config = locked(&feed.config).clone();
     let dir = game_dir_of(&config.graphics.game_folder, &config.journal_directory).filter(|d| installed(d));
-    let (body_name, wanted, panel, gui_focus) = {
+    let cuppy = config.graphics.cuppy;
+    let (body_name, wanted, panel, gui_focus, flight) = {
         let place = locked(&feed.place);
         let api = locked(&feed.api_bodies);
         let next = locked(&feed.next_bodies);
@@ -890,23 +911,35 @@ pub fn tick(feed: &Feed, updater: &mut Updater) {
         if let Some(disc) = next_disc(&place, &next).filter(|_| config.graphics.black_holes) {
             look.disc = disc;
         }
-        (place.body_name.clone(), look, panel, place.gui_focus)
+        (place.body_name.clone(), look, panel, place.gui_focus, cuppy.enabled.then(|| Flight { complete: locked(&feed.complete).clone(), ..Flight::of(&place) }))
     };
-    // EDCAS's lens only with the star lens's copy in place (else Elite's stars stand in the physical shadow).
+    // EDCAS's lens only with the star lens's copy running in the game (else Elite's stars stand in the physical shadow).
     let mut wanted = wanted;
     if let Some(d) = dir.as_deref() {
-        wanted.disc.hole = crate::shader_mods::black_hole_lens(d, wanted.disc.hole, crate::shader_mods::Wanted::of(&config.graphics));
+        let lens = crate::shader_mods::black_hole_lens(d, wanted.disc.hole);
+        (wanted.disc.hole, wanted.load_stars) = (lens.on, lens.load);
     }
     // The info panel: its picture first, then the switch, so it never shows another content's picture.
     if let (Some(d), Some(content)) = (dir.as_deref(), &panel) {
         wanted.panel = PanelLook { shown: updater.panel.step(d, content), place: info_panel::place_of(&config.graphics), size: info_panel::size_of(content) };
+    }
+    // Cuppy, only where its bubble can show: a line's picture is written here, its number below.
+    match (dir.as_deref(), &flight) {
+        (Some(d), Some(flight)) if updater.cuppy.can_show(d, Instant::now()) => {
+            updater.cuppy.step(Instant::now(), d, Path::new(config.journal_directory.trim()), cuppy, flight, &mut wanted.cuppy);
+        }
+        _ => {
+            updater.cuppy.rest();
+            wanted.cuppy = CuppyLook::NONE;
+        }
     }
     // The temporal anti-aliasing only where it can run (EDCAS's DLL with the camera's shift, no ED-UP temporal
     // anti-aliasing, not in VR): a temporal filter without the shift only blurs, and two must never run together.
     if wanted.post.taa {
         wanted.post.taa = dir.as_deref().is_some_and(|d| updater.taa_gate(d) == crate::post_effects::TaaGate::Ready);
     }
-    wanted.post.map = wanted.post.taa && crate::post_effects::map_open(gui_focus);
+    // Also with the filter off: `edcas.ini` keeps the info panel and Cuppy off the maps by it (0.43.480).
+    wanted.post.map = crate::post_effects::map_open(gui_focus);
     let keep_tint_on_close = config.graphics.ground_tint && config.graphics.ground_tint_mode == TintMode::Fixed;
     updater.step(dir.as_deref(), keep_tint_on_close, &body_name, wanted);
 }
@@ -921,8 +954,10 @@ pub struct Updater {
     written: Option<Written>,
     /// The in-game info panel's picture file.
     panel: info_panel::Writer,
+    /// Cuppy, the flight companion.
+    cuppy: Companion,
     /// The temporal anti-aliasing's gate for a game folder and when it was looked at ([`Self::taa_gate`]).
-    taa: Option<(PathBuf, std::time::Instant, crate::post_effects::TaaGate)>,
+    taa: Option<(PathBuf, Instant, crate::post_effects::TaaGate)>,
 }
 
 /// The file and the values last written to it.
@@ -946,7 +981,7 @@ impl Updater {
                 if self.taa.as_ref().is_none_or(|(d, _, was)| d != dir || *was != gate) {
                     info!("Temporal anti-aliasing in {}: {gate:?}", dir.display());
                 }
-                self.taa = Some((dir.to_path_buf(), std::time::Instant::now(), gate));
+                self.taa = Some((dir.to_path_buf(), Instant::now(), gate));
                 gate
             }
         }

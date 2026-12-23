@@ -26,7 +26,8 @@ use crate::settings::Settings;
 use crate::settings::icons::Icon;
 use crate::game_graphics;
 use crate::shader_mods;
-use crate::settings::game_graphics::{ColourBlindness, FadeWay, GaugeLook, LifeShows, OverrideChoice, PartLook, TintMode, DUST_REACH_RANGE, FOG_DEPTH_RANGE, HUD_BRIGHTNESS_RANGE, MAX_LOOK_PERCENT};
+use crate::cuppy::who::Trade;
+use crate::settings::game_graphics::{ColourBlindness, FadeWay, CuppyReading, CuppyTalk, GaugeLook, LifeShows, OverrideChoice, PartLook, TintMode, CUPPY_SIZE_RANGE, DUST_REACH_RANGE, FOG_DEPTH_RANGE, HUD_BRIGHTNESS_RANGE, MAX_LOOK_PERCENT};
 use crate::settings::journal_reader::ActionAtShutdownSignal;
 use crate::views::ViewEvent;
 
@@ -38,6 +39,8 @@ enum SettingsSection {
     Explorer,
     GalaxyMap,
     GameGraphics,
+    /// The companion in the cockpit ([`crate::cuppy`]). Its values are the game graphics' (`game_graphics.cuppy`).
+    Cuppy,
     Alerts,
     Icons,
     Stars,
@@ -57,6 +60,7 @@ impl SettingsSection {
             SettingsSection::Explorer,
             SettingsSection::GalaxyMap,
             SettingsSection::GameGraphics,
+            SettingsSection::Cuppy,
             SettingsSection::Alerts,
             SettingsSection::Icons,
             SettingsSection::Stars,
@@ -74,6 +78,7 @@ impl SettingsSection {
             SettingsSection::Explorer => "Explorer",
             SettingsSection::GalaxyMap => "Galaxy Map",
             SettingsSection::GameGraphics => "Game Graphics",
+            SettingsSection::Cuppy => "Cuppy",
             SettingsSection::Alerts => "Alerts",
             SettingsSection::Icons => "Icons",
             SettingsSection::Stars => "Stars",
@@ -196,6 +201,66 @@ pub(crate) const INFO_PANEL_PARTS: [&str; 7] =
 pub(crate) const LIFE_SHOWS_ROW: &str = "  Life Signals Show";
 pub(crate) const LIFE_SHOWS: [&str; 2] = ["Distance", "Value Range"];
 
+/// The rows of Cuppy's page ([`crate::cuppy`]): its switch, then how often it talks, its place across and down the
+/// picture (only while it does not stand beside the scanner: they count only then) and its size.
+pub(crate) const CUPPY: &str = "Cuppy";
+pub(crate) const CUPPY_ROWS: [&str; 4] = ["How Often", "  Across (%)", "  Down (%)", "Size (%)"];
+
+/// The row with the way to the shader mods, while Cuppy can't be drawn without something from there.
+pub(crate) const CUPPY_MODS: &str = "  What It Needs";
+pub(crate) const OPEN_MODS: &str = "[ Open Shader Mods ]";
+
+/// Whether Cuppy remarks on special planets.
+pub(crate) const CUPPY_PLANETS: &str = "Special Planets";
+
+/// Whether Cuppy stands in the ship's HUD beside the scanner, and only there.
+pub(crate) const CUPPY_IN_HUD: &str = "Beside the Scanner";
+
+/// Whether Cuppy notices how the commander plays ([`crate::cuppy::play`]); under it their trade, with the choices as
+/// the settings show them, and what each is.
+pub(crate) const CUPPY_PLAY: &str = "How You Play";
+pub(crate) const CUPPY_TRADE: &str = "  Your Trade";
+pub(crate) const CUPPY_TRADES: [&str; 8] = ["As I Play", "Exploring", "Exobiology", "Trading", "Mining", "Fighting", "Hunting Thargoids", "Work on Foot"];
+const CUPPY_TRADE_CHOICES: [Option<Trade>; 8] =
+    [None, Some(Trade::Explorer), Some(Trade::Exobiologist), Some(Trade::Trader), Some(Trade::Miner), Some(Trade::Fighter), Some(Trade::XenoHunter), Some(Trade::Mercenary)];
+
+/// Whether Cuppy takes the side of the commander's Power ([`crate::cuppy::side`]).
+pub(crate) const CUPPY_SIDE: &str = "Your Power";
+
+/// Whether Cuppy tells what it knows of places and things ([`crate::cuppy::lore`]).
+pub(crate) const CUPPY_LORE: &str = "The Galaxy";
+
+/// The row of what Cuppy remembers ([`crate::cuppy::memory`]), with its Forget button.
+pub(crate) const CUPPY_MEMORY: &str = "Time Together";
+/// The second press of Forget counts between so many seconds after the first: a double click is
+/// one press, and one long ago is none.
+const FORGET_AGAIN: (f32, f32) = (0.6, 15.0);
+
+/// What Cuppy is, said at the top of its page: there it can be read also while the switch is locked.
+const CUPPY_IS: &str = "Cuppy is a small companion in your cockpit. It warns you, reacts to what you do, and speaks in a bubble beside it.";
+
+/// What a switch of Cuppy's page does, said beside it.
+fn cuppy_about(label: &str) -> Option<&'static str> {
+    Some(match label {
+        CUPPY_PLANETS => "Speaks up when a planet you scan is a rare one",
+        CUPPY_PLAY => "Picks its lines by what you do most",
+        CUPPY_SIDE => "Takes the side of the Power you are pledged to",
+        CUPPY_LORE => "Tells what it knows about places, stars, ships and finds",
+        CUPPY_IN_HUD => "Part of the ship's HUD, across from the compass. Off: at a place you choose",
+        _ => return None,
+    })
+}
+
+/// How often Cuppy talks, as the settings show it, and what each choice is.
+pub(crate) const CUPPY_TALKS: [&str; 4] = ["Warnings Only", "Rarely", "Sometimes", "Often"];
+const CUPPY_TALK_CHOICES: [CuppyTalk; 4] = [CuppyTalk::WarningsOnly, CuppyTalk::Rarely, CuppyTalk::Sometimes, CuppyTalk::Often];
+
+/// How long Cuppy's bubble stays ([`CuppyReading`]): the row, its choices as the settings show
+/// them, and what each is.
+pub(crate) const CUPPY_READING: &str = "Reading Time";
+pub(crate) const CUPPY_READINGS: [&str; 3] = ["Normal", "Long", "Very Long"];
+const CUPPY_READING_CHOICES: [CuppyReading; 3] = [CuppyReading::Normal, CuppyReading::Long, CuppyReading::VeryLong];
+
 /// The switch of an info panel part by its row's label.
 fn info_panel_part<'a>(parts: &'a mut crate::settings::game_graphics::PanelParts, label: &str) -> Option<&'a mut bool> {
     let i = INFO_PANEL_PARTS.iter().position(|l| *l == label)?;
@@ -279,26 +344,75 @@ fn hud_status(settings: &Settings) -> Option<CellType> {
     })
 }
 
+/// Whether the 3DMigoto in `dir` can show pictures EDCAS repaints while the game runs
+/// ([`shader_mods::live_textures`]). The look at the dll (megabytes) holds for some seconds:
+/// this runs with every frame drawn.
+fn live_textures(dir: &std::path::Path) -> bool {
+    static READY: std::sync::Mutex<Option<(std::path::PathBuf, std::time::Instant, bool)>> = std::sync::Mutex::new(None);
+    let mut cache = READY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    match &*cache {
+        Some((d, at, ready)) if d == dir && at.elapsed() < std::time::Duration::from_secs(5) => *ready,
+        _ => {
+            let ready = shader_mods::live_textures(dir);
+            *cache = Some((dir.to_path_buf(), std::time::Instant::now(), ready));
+            ready
+        }
+    }
+}
+
+/// Whether a newer 3DMigoto build has something for this player: what everybody needs, or what a part they have
+/// switched on needs (the ship kit in the hologram, the black hole's star shader brought into the running game,
+/// Cuppy knowing whether it is on the screen). Reads the dll (megabytes): the caller keeps the answer a while.
+fn offers_new_runtime(g: &crate::settings::game_graphics::GameGraphicsSettings, dir: &std::path::Path) -> bool {
+    shader_mods::runtime_outdated(dir)
+        || (g.hud_ship_kit && shader_mods::lacks_ship_kit(dir))
+        || (g.black_holes && shader_mods::lacks_live_shaders(dir))
+        || (g.cuppy.enabled && shader_mods::lacks_sight(dir))
+}
+
+/// Why Cuppy can't be drawn in the game: nothing it runs on is there. `None` when it can.
+fn cuppy_missing(settings: &Settings) -> Option<&'static str> {
+    match crate::ground_tint::game_dir(settings) {
+        Some(dir) if !crate::ground_tint::installed(&dir) => Some("Needs the shader mods: install them in Game Graphics, Shader Mods"),
+        Some(dir) if !live_textures(&dir) => Some("Needs the newer 3DMigoto file: close the game and press Update in Game Graphics, Shader Mods"),
+        Some(_) => None,
+        None => Some("Needs the game folder: it wasn't found next to the journal folder, set it in Game Graphics, Shader Mods"),
+    }
+}
+
+/// How Cuppy stands, or what it lacks, shown under its switch.
+fn cuppy_status(settings: &Settings) -> CellType {
+    match cuppy_missing(settings) {
+        Some(missing) => CellType::Info(format!("⚠ {missing}"), true),
+        None if !settings.game_graphics.cuppy.enabled => CellType::Info("Off — nothing of it is drawn in the game".to_string(), false),
+        None => CellType::Info("✓ In the cockpit. It speaks only while you can see it, and tells you later what happened meanwhile".to_string(), false),
+    }
+}
+
+/// What the choice of how often it talks comes to, shown under it.
+fn cuppy_talk_status(talk: CuppyTalk) -> CellType {
+    CellType::Info(
+        match crate::cuppy::brain::gap(talk) {
+            None => "Speaks only to warn: low fuel, heat, interdictions, a broken hull. The rest shows on its face".to_string(),
+            Some(g) => format!("At least {} minutes between two lines. Warnings come at once: low fuel, heat, interdictions, a broken hull", g.as_secs() / 60),
+        },
+        false,
+    )
+}
+
+/// What Cuppy knows of the commander, `about` one of the readout's lines; it only knows while the
+/// game can show it.
+fn cuppy_knows(about: fn(&crate::cuppy::Readout) -> &String) -> CellType {
+    CellType::Info(crate::cuppy::readout().map_or_else(|| "Cuppy tells here what it makes of your journals once it stands in the cockpit".to_string(), |r| about(&r).clone()), false)
+}
+
 /// What the in-game info panel does, shown under its switch.
 fn info_panel_status(settings: &Settings) -> CellType {
     if !settings.game_graphics.info_panel {
         return CellType::Info("Off — nothing is drawn inside the game".to_string(), false);
     }
-    // The look at the dll (megabytes) holds for some seconds: this runs with every frame drawn.
-    static READY: std::sync::Mutex<Option<(std::path::PathBuf, std::time::Instant, bool)>> = std::sync::Mutex::new(None);
-    let ready = |dir: &std::path::Path| {
-        let mut cache = READY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        match &*cache {
-            Some((d, at, ready)) if d == dir && at.elapsed() < std::time::Duration::from_secs(5) => *ready,
-            _ => {
-                let ready = shader_mods::live_textures(dir);
-                *cache = Some((dir.to_path_buf(), std::time::Instant::now(), ready));
-                ready
-            }
-        }
-    };
     match crate::ground_tint::game_dir(settings) {
-        Some(dir) if !ready(&dir) => CellType::Info("⚠ Needs the newer 3DMigoto file: close the game and press Update under Shader Mods".to_string(), true),
+        Some(dir) if !live_textures(&dir) => CellType::Info("⚠ Needs the newer 3DMigoto file: close the game and press Update under Shader Mods".to_string(), true),
         _ => CellType::Info("✓ Inside the game, with the cockpit's HUD: close to a planet its facts and life, else the system's bodies worth mapping and those with life signals, the next star on the route to scoop fuel at, and between a plant's samples the distance walked with a compass; off while there is nothing to show".to_string(), false),
     }
 }
@@ -479,6 +593,10 @@ pub struct SettingsView {
     diagnostics_rx: Option<mpsc::Receiver<Result<PathBuf, String>>>,
     diagnostics_path: Option<String>,
     clipboard: Option<arboard::Clipboard>,
+    /// What Cuppy remembers, read from its file every few seconds.
+    cuppy_memory: std::cell::RefCell<Option<(std::time::Instant, Option<crate::cuppy::memory::Memory>)>>,
+    /// When Forget was pressed and asked whether that was meant.
+    forget_asked: Option<std::time::Instant>,
 }
 
 enum FocusArea {
@@ -512,6 +630,43 @@ impl SettingsView {
             diagnostics_rx: None,
             diagnostics_path: None,
             clipboard: None,
+            cuppy_memory: std::cell::RefCell::new(None),
+            forget_asked: None,
+        }
+    }
+
+    /// What Cuppy remembers of the time together; `None`: nothing.
+    fn cuppy_memory(&self) -> Option<crate::cuppy::memory::Memory> {
+        use crate::cuppy::memory;
+        let mut cache = self.cuppy_memory.borrow_mut();
+        match &*cache {
+            Some((at, known)) if at.elapsed() < std::time::Duration::from_secs(3) => known.clone(),
+            _ => {
+                let found = memory::file().and_then(|f| memory::read(&f));
+                *cache = Some((std::time::Instant::now(), found.clone()));
+                found
+            }
+        }
+    }
+
+    fn forget_armed(&self) -> bool {
+        self.forget_asked.is_some_and(|t| t.elapsed().as_secs_f32() < FORGET_AGAIN.1)
+    }
+
+    /// Forget: the first press asks, the second deletes.
+    fn press_forget(&mut self) {
+        self.feedback = None;
+        if !self.forget_armed() {
+            self.forget_asked = Some(std::time::Instant::now());
+            return;
+        }
+        if self.forget_asked.is_some_and(|t| t.elapsed().as_secs_f32() < FORGET_AGAIN.0) {
+            return;
+        }
+        self.forget_asked = None;
+        *self.cuppy_memory.get_mut() = None;
+        if let Some(Err(e)) = crate::cuppy::memory::file().map(|f| crate::cuppy::memory::forget(&f)) {
+            self.feedback = Some(format!("Cuppy's memory could not be deleted: {e}"));
         }
     }
 
@@ -644,6 +799,8 @@ impl SettingsView {
                                 self.restore_graphics(settings);
                                 return ViewEvent::SettingsChanged;
                             }
+                            CellType::Button("[ Forget ]" | "[ Really Forget? ]") => self.press_forget(),
+                            CellType::Button(OPEN_MODS) => self.open_shader_mods(settings),
                             CellType::Button(_) => {}
                             _ => {}
                         }
@@ -677,9 +834,22 @@ impl SettingsView {
         if matches!(grid.get(idx).and_then(|r| r.cells.first()), Some(CellType::Header(_)) | Some(CellType::Info(_, _))) {
             return false;
         }
-        // The keyboard skips what the shader mods would do while they are not installed, as the
-        // window greys it out.
-        !(self.section == SettingsSection::GameGraphics && topic_of(&grid, idx).is_some_and(|t| MOD_TOPICS.contains(&t)) && !mods_installed(settings))
+        // The keyboard skips what the shader mods would do while they are not installed, as the window greys it out.
+        let label = match grid.get(idx).and_then(|r| r.cells.first()) {
+            Some(CellType::Label(l)) => l.as_str(),
+            _ => "",
+        };
+        !(self.needs_mods(label, topic_of(&grid, idx)) && !mods_installed(settings))
+    }
+
+    /// Whether the row `label` (on the Game Graphics page: under `topic`) acts only through the shader mods. On Cuppy's
+    /// page all do but the way to the mods and the memory, which can always be deleted.
+    fn needs_mods(&self, label: &str, topic: Option<&str>) -> bool {
+        match self.section {
+            SettingsSection::GameGraphics => topic.is_some_and(|t| MOD_TOPICS.contains(&t)),
+            SettingsSection::Cuppy => label != CUPPY_MODS && label != CUPPY_MEMORY,
+            _ => false,
+        }
     }
 
     /// Moves the cursor up to the nearest selectable row, skipping headers.
@@ -759,10 +929,21 @@ impl SettingsView {
         keys
     }
 
+    fn show(&mut self, section: SettingsSection) {
+        self.section = section;
+        self.sidebar_focus = SettingsSection::all().iter().position(|s| *s == section).unwrap_or(0);
+    }
+
+    /// Shows the Game Graphics page at its Shader Mods.
+    fn open_shader_mods(&mut self, settings: &Settings) {
+        self.show(SettingsSection::GameGraphics);
+        self.reset_content_position(settings);
+        self.jump_to = Some(GRAPHICS_TOPICS[0]);
+    }
+
     /// Shows the Update page.
     pub fn open_update(&mut self) {
-        self.section = SettingsSection::Update;
-        self.sidebar_focus = SettingsSection::all().iter().position(|s| *s == SettingsSection::Update).unwrap_or(0);
+        self.show(SettingsSection::Update);
     }
 
     /// Starts install/update/remove on a thread of its own; [`Self::poll_shader_mods`] picks up the end.
@@ -1081,5 +1262,248 @@ mod thanks_tests {
     #[test]
     fn the_names_are_in_alphabetical_order_and_none_twice() {
         assert!(thanks::THANKED.windows(2).all(|w| w[0].to_lowercase() < w[1].to_lowercase()));
+    }
+}
+
+#[cfg(test)]
+mod cuppy_tests {
+    use super::*;
+
+    impl SettingsView {
+        fn new_at_cuppy() -> SettingsView {
+            let mut view = SettingsView::new();
+            view.section = SettingsSection::Cuppy;
+            view
+        }
+    }
+
+    /// A view with the cursor on the row `label` of Cuppy's page.
+    fn at(settings: &Settings, label: &str) -> SettingsView {
+        let mut view = SettingsView::new_at_cuppy();
+        view.row = row_of(&view, settings, label).unwrap_or_else(|| panic!("no row {label}"));
+        view.col = 1;
+        view
+    }
+
+    fn row_of(view: &SettingsView, settings: &Settings, label: &str) -> Option<usize> {
+        view.build_grid(settings).iter().position(|r| matches!(r.cells.first(), Some(CellType::Label(l)) if l == label))
+    }
+
+    /// The status line under Cuppy's switch, and whether it warns.
+    fn status(settings: &Settings) -> (String, bool) {
+        match cuppy_status(settings) {
+            CellType::Info(text, warns) => (text, warns),
+            _ => panic!("no status line"),
+        }
+    }
+
+    #[test]
+    fn cuppy_is_switched_on_only_with_the_dll_that_can_show_it() {
+        let game = std::env::temp_dir().join(format!("edcas-cuppy-settings-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&game);
+        std::fs::create_dir_all(game.join("ShaderFixes")).unwrap();
+        let mut settings = Settings::template_defaults();
+        settings.game_graphics.game_folder = game.display().to_string();
+        let press = |settings: &mut Settings| {
+            let mut view = at(settings, CUPPY);
+            view.toggle_bool(settings);
+            view.feedback
+        };
+
+        assert!(press(&mut settings).is_some_and(|why| why.contains("shader mods")), "nothing installed");
+        std::fs::write(game.join("ShaderFixes/edcas.ini"), "").unwrap();
+        std::fs::write(game.join("d3d11.dll"), b"MZ an older build params_file=%S").unwrap();
+        assert!(press(&mut settings).is_some_and(|why| why.contains("Update")), "no live textures");
+        assert!(!settings.game_graphics.cuppy.enabled, "stays off");
+        let (text, warns) = status(&settings);
+        assert!(warns && text.contains("newer 3DMigoto"), "said under the switch: {text}");
+        assert!(row_of(&at(&settings, CUPPY), &settings, CUPPY_ROWS[0]).is_none(), "its rows show only while it is on");
+
+        // Another folder, as the look at the first one's dll holds for some seconds.
+        let ready = game.join("ready");
+        std::fs::create_dir_all(ready.join("ShaderFixes")).unwrap();
+        std::fs::write(ready.join("ShaderFixes/edcas.ini"), "").unwrap();
+        let live: Vec<u8> = b"MZ params_file=%S".iter().copied().chain("live_file".encode_utf16().flat_map(u16::to_le_bytes)).collect();
+        std::fs::write(ready.join("d3d11.dll"), live).unwrap();
+        settings.game_graphics.game_folder = ready.display().to_string();
+        assert_eq!(press(&mut settings), None);
+        assert!(settings.game_graphics.cuppy.enabled);
+        assert!(!status(&settings).1);
+
+        // Switching off needs nothing.
+        settings.game_graphics.game_folder = game.display().to_string();
+        assert_eq!(press(&mut settings), None);
+        assert!(!settings.game_graphics.cuppy.enabled);
+        std::fs::remove_dir_all(&game).unwrap();
+    }
+
+    #[test]
+    fn the_remarks_on_special_planets_have_a_switch_while_cuppy_is_on() {
+        let mut settings = Settings::template_defaults();
+        settings.game_graphics.game_folder = std::env::temp_dir().join("edcas-no-such-game").display().to_string();
+        let old: crate::settings::game_graphics::CuppySettings = serde_json::from_str(r#"{ "enabled": true, "talk": "often" }"#).unwrap();
+        assert!(old.special_planets, "a settings file from before has them on");
+        assert!(row_of(&at(&settings, CUPPY), &settings, CUPPY_PLANETS).is_none(), "hidden while Cuppy is off");
+        settings.game_graphics.cuppy = old;
+        for on in [false, true] {
+            at(&settings, CUPPY_PLANETS).toggle_bool(&mut settings);
+            assert_eq!(settings.game_graphics.cuppy.special_planets, on);
+        }
+    }
+
+    #[test]
+    fn cuppy_has_a_page_of_its_own_and_none_of_its_rows_are_among_the_graphics() {
+        let mut settings = Settings::template_defaults();
+        settings.game_graphics.game_folder = std::env::temp_dir().join("edcas-no-such-game").display().to_string();
+        settings.game_graphics.cuppy.enabled = true;
+        let labels = |section: SettingsSection, settings: &Settings| {
+            let mut view = SettingsView::new();
+            view.section = section;
+            let rows = view.build_grid(settings).into_iter();
+            rows.filter_map(|r| if let Some(CellType::Label(l)) = r.cells.into_iter().next() { Some(l) } else { None }).collect::<Vec<_>>()
+        };
+        let own = labels(SettingsSection::Cuppy, &settings);
+        let graphics = labels(SettingsSection::GameGraphics, &settings);
+        assert!(own.iter().all(|l| !graphics.contains(l)), "{own:?}");
+        assert!(!graphics.iter().any(|l| l.contains("Cuppy")));
+        // Its place counts only while it does not stand beside the scanner.
+        let place = |own: &[String]| CUPPY_ROWS[1..3].iter().filter(|r| own.iter().any(|l| l == *r)).count();
+        assert_eq!(place(&own), 0);
+        settings.game_graphics.cuppy.in_hud = false;
+        assert_eq!(place(&labels(SettingsSection::Cuppy, &settings)), 2);
+    }
+
+    #[test]
+    fn without_the_mods_the_page_leads_to_them() {
+        let mut settings = Settings::template_defaults();
+        settings.game_graphics.game_folder = std::env::temp_dir().join("edcas-no-such-game").display().to_string();
+        let mut view = SettingsView::new_at_cuppy();
+        view.reset_content_position(&settings);
+        assert_eq!(view.row_label(&settings).as_deref(), Some(CUPPY_MODS), "the switch is locked, the way to the mods is not");
+        view.focus = FocusArea::Content;
+        view.col = 1;
+        view.handle_key(&KeyEvent::from(KeyCode::Char(' ')), &mut settings);
+        assert!(view.section == SettingsSection::GameGraphics && view.jump_to == Some(GRAPHICS_TOPICS[0]));
+        assert_eq!(SettingsSection::all()[view.sidebar_focus], SettingsSection::GameGraphics);
+    }
+
+    #[test]
+    fn cuppy_stands_in_the_ships_hud_unless_switched_off() {
+        let mut settings = Settings::template_defaults();
+        settings.game_graphics.game_folder = std::env::temp_dir().join("edcas-no-such-game").display().to_string();
+        let old: crate::settings::game_graphics::CuppySettings = serde_json::from_str(r#"{ "enabled": true, "talk": "often" }"#).unwrap();
+        assert!(old.in_hud, "a settings file from before has it in the HUD");
+        assert!(row_of(&at(&settings, CUPPY), &settings, CUPPY_IN_HUD).is_none(), "hidden while Cuppy is off");
+        settings.game_graphics.cuppy = old;
+        for on in [false, true] {
+            at(&settings, CUPPY_IN_HUD).toggle_bool(&mut settings);
+            assert_eq!(settings.game_graphics.cuppy.in_hud, on);
+            let look = crate::cuppy::CuppyLook::of(&settings.game_graphics);
+            assert!(look.assignments().contains(&("y624", u8::from(on).to_string())));
+        }
+    }
+
+    #[test]
+    fn how_you_play_has_a_switch_a_trade_by_hand_and_a_line_that_says_what_cuppy_thinks() {
+        let mut settings = Settings::template_defaults();
+        settings.game_graphics.game_folder = std::env::temp_dir().join("edcas-no-such-game").display().to_string();
+        let old: crate::settings::game_graphics::CuppySettings = serde_json::from_str(r#"{ "enabled": true, "talk": "often" }"#).unwrap();
+        assert!(old.play && old.trade.is_none(), "a settings file from before has it on, as they play");
+        assert!(row_of(&at(&settings, CUPPY), &settings, CUPPY_PLAY).is_none(), "hidden while Cuppy is off");
+        settings.game_graphics.cuppy = old;
+        let view = at(&settings, CUPPY_TRADE);
+        assert!(matches!(&view.build_grid(&settings)[view.row + 1].cells[0], CellType::Info(words, false) if words.contains("your journals")));
+        at(&settings, CUPPY_PLAY).toggle_bool(&mut settings);
+        assert!(!settings.game_graphics.cuppy.play);
+        assert!(row_of(&view, &settings, CUPPY_TRADE).is_none(), "nothing to set while it doesn't notice");
+        at(&settings, CUPPY_PLAY).toggle_bool(&mut settings);
+        assert!(settings.game_graphics.cuppy.play);
+        // The side of their Power, with what Cuppy knows of it under the switch.
+        let view = at(&settings, CUPPY_SIDE);
+        assert!(settings.game_graphics.cuppy.side && matches!(&view.build_grid(&settings)[view.row + 1].cells[0], CellType::Info(..)));
+        at(&settings, CUPPY_SIDE).toggle_bool(&mut settings);
+        assert!(!settings.game_graphics.cuppy.side);
+        assert!(!matches!(&view.build_grid(&settings)[view.row + 1].cells[0], CellType::Info(..)));
+        // And what it tells of the galaxy.
+        let view = at(&settings, CUPPY_LORE);
+        assert!(settings.game_graphics.cuppy.lore && matches!(&view.build_grid(&settings)[view.row + 1].cells[0], CellType::Info(..)));
+        at(&settings, CUPPY_LORE).toggle_bool(&mut settings);
+        assert!(!settings.game_graphics.cuppy.lore);
+        assert!(!matches!(&view.build_grid(&settings)[view.row + 1].cells[0], CellType::Info(..)));
+    }
+
+    #[test]
+    fn forget_wants_a_second_press_and_the_row_says_what_is_remembered() {
+        use crate::cuppy::memory::tests::Scratch;
+        let scratch = Scratch::new("settings");
+        let mut settings = Settings::template_defaults();
+        settings.game_graphics.game_folder = std::env::temp_dir().join("edcas-no-such-game").display().to_string();
+        let row = |view: &SettingsView, settings: &Settings| {
+            let grid = view.build_grid(settings);
+            row_of(view, settings, CUPPY_MEMORY).map(|i| match (grid[i].cells.get(1).cloned(), &grid[i + 1].cells[0]) {
+                (Some(CellType::Button(b)), CellType::Info(words, false)) => (b, words.clone()),
+                (None, CellType::Info(words, false)) => ("", words.clone()),
+                _ => panic!("not the memory's rows"),
+            })
+        };
+        assert_eq!(row(&SettingsView::new_at_cuppy(), &settings), None, "off, and nothing remembered");
+        settings.game_graphics.cuppy.enabled = true;
+        let (button, words) = row(&SettingsView::new_at_cuppy(), &settings).unwrap();
+        assert!(button.is_empty() && words.starts_with("Nothing yet"), "{words}");
+
+        // Also with Cuppy off it can be read and forgotten.
+        settings.game_graphics.cuppy.enabled = false;
+        scratch.put(1_204, "2026-12-20T12:00:00Z".parse().unwrap());
+        let mut view = at(&settings, CUPPY_MEMORY);
+        let (button, words) = row(&view, &settings).unwrap();
+        assert!(button == "[ Forget ]" && words.starts_with("Together since 20 December 2026: 1,204 jumps"), "{words}");
+        let mut press = |view: &mut SettingsView| {
+            view.focus = FocusArea::Content;
+            view.handle_key(&KeyEvent::from(KeyCode::Char(' ')), &mut settings);
+            assert!(view.feedback.is_none());
+        };
+        press(&mut view);
+        press(&mut view);
+        assert!(scratch.read().is_some(), "a double click is one press");
+        view.forget_asked = view.forget_asked.and_then(|t| t.checked_sub(std::time::Duration::from_secs(1)));
+        press(&mut view);
+        assert_eq!(scratch.read(), None);
+        assert_eq!(row(&view, &settings), None);
+    }
+
+    #[test]
+    fn cuppys_rows_take_their_values_and_refuse_others() {
+        let mut settings = Settings::template_defaults();
+        settings.game_graphics.game_folder = std::env::temp_dir().join("edcas-no-such-game").display().to_string();
+        settings.game_graphics.cuppy.enabled = true;
+        settings.game_graphics.cuppy.in_hud = false;
+        let mut set = |label: &str, value: &str| {
+            let mut view = at(&settings, label);
+            view.editing = true;
+            view.edit_buffer = value.to_string();
+            view.apply_edit(&mut settings);
+            (view.feedback.is_none(), settings.game_graphics.cuppy)
+        };
+        for (i, talk) in CUPPY_TALKS.iter().enumerate() {
+            assert_eq!(set(CUPPY_ROWS[0], talk).1.talk, CUPPY_TALK_CHOICES[i]);
+        }
+        assert!(!set(CUPPY_ROWS[0], "Never").0);
+        for (i, reading) in CUPPY_READINGS.iter().enumerate() {
+            assert_eq!(set(CUPPY_READING, reading).1.reading, CUPPY_READING_CHOICES[i]);
+        }
+        assert_eq!(set(CUPPY_READING, "very long").1.reading, CuppyReading::VeryLong);
+        assert!(!set(CUPPY_READING, "Forever").0);
+        for (i, trade) in CUPPY_TRADES.iter().enumerate() {
+            assert_eq!(set(CUPPY_TRADE, trade).1.trade, CUPPY_TRADE_CHOICES[i]);
+        }
+        assert!(!set(CUPPY_TRADE, "Piracy").0);
+        assert_eq!(set(CUPPY_ROWS[1], "12").1.x, 12);
+        assert_eq!(set(CUPPY_ROWS[2], "88 %").1.y, 88);
+        assert!(!set(CUPPY_ROWS[2], "101").0);
+        assert_eq!(set(CUPPY_ROWS[3], "150").1.size, 150);
+        for wrong in ["49", "301", "large"] {
+            let (taken, cuppy) = set(CUPPY_ROWS[3], wrong);
+            assert!(!taken && cuppy.size == 150, "{wrong}");
+        }
     }
 }

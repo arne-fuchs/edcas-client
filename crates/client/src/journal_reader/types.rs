@@ -356,7 +356,7 @@ pub struct StationData {
     pub commodities: Vec<edcas_common::api::CommodityResponse>,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub struct InventoryItem {
     pub name: String,
     pub localised: String,
@@ -390,10 +390,37 @@ pub struct EngineeringModifier {
 #[derive(Clone)]
 pub struct EngineeringData {
     pub blueprint: String,
+    /// The journal's `BlueprintName`: `FSD_LongRange`.
+    pub blueprint_code: String,
     pub level: u8,
+    /// How much of the grade is rolled, 0 to 1.
+    pub quality: f32,
     pub engineer: String,
     pub experimental: String,
+    /// The journal's `ExperimentalEffect`: `special_fsd_heavy`; empty without one.
+    pub effect_code: String,
     pub modifiers: Vec<EngineeringModifier>,
+}
+
+/// How far the commander is with an engineer (`EngineerProgress`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EngineerStanding {
+    /// `Known`, `Invited`, `Unlocked`, `Barred`.
+    pub progress: String,
+    /// 1 to 5 once unlocked, else 0.
+    pub rank: u8,
+}
+
+/// A module the commander keeps in storage, as the last `StoredModules` listed it (the game
+/// writes it when outfitting is opened).
+#[derive(Clone, Debug, PartialEq)]
+pub struct StoredModule {
+    /// The symbol without the journal's dressing: `int_powerplant_size8_class5`.
+    pub item: String,
+    /// Where it lies; empty while in transit.
+    pub system: String,
+    /// `BlueprintName`, grade and quality, for an engineered one.
+    pub engineering: Option<(String, u8, f32)>,
 }
 
 #[derive(Clone)]
@@ -431,6 +458,10 @@ pub struct PilotData {
     pub ship_type: String,
     pub ship_name: String,
     pub ship_ident: String,
+    /// The ship's number in the commander's fleet (`ShipID`); -1 before a `Loadout`.
+    pub ship_id: i64,
+    /// The ship's code: `anacondamkii`.
+    pub ship_code: String,
     /// Minimum landing pad size required by the current ship: 'S', 'M', or 'L'.
     /// Defaults to 'S' (no restriction) until a Loadout event is processed.
     pub ship_pad_size: char,
@@ -481,6 +512,8 @@ impl Default for PilotData {
             ship_type: String::new(),
             ship_name: String::new(),
             ship_ident: String::new(),
+            ship_id: -1,
+            ship_code: String::new(),
             ship_pad_size: 'S',
             fuel_level: None,
             fuel_capacity: 0.0,
@@ -539,6 +572,8 @@ pub struct StatusData {
     /// Cargo currently carried, in tons.
     pub cargo_tons: f32,
     pub legal_state: String,
+    /// The commander's credits; `None` at the main menu.
+    pub balance: Option<i64>,
     pub body_name: String,
     pub altitude: Option<f64>,
     /// Where on the body the commander is, in degrees, the way they face (0 north, 90 east)

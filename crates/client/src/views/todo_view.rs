@@ -3,11 +3,10 @@ mod gui;
 
 use std::collections::HashMap;
 
-use crate::engineering_data::{self, MaterialCost};
 use crate::event_shim::{KeyCode, KeyEvent};
 use crate::journal_reader::JournalData;
 use crate::todo::{ModKind, TodoList};
-use crate::views::util::have_count;
+use crate::views::util::{have_count, material_label};
 use crate::views::ViewEvent;
 
 enum SelectedKind {
@@ -62,19 +61,6 @@ impl TodoView {
         }
     }
 
-    fn grade_costs(mod_id: &str, grade: u8, kind: &ModKind) -> Vec<MaterialCost> {
-        let all_mods = match kind {
-            ModKind::Ship => &engineering_data::modifications().ship,
-            ModKind::OnFoot => &engineering_data::modifications().onfoot,
-        };
-        all_mods
-            .iter()
-            .find(|m| m.id == mod_id)
-            .and_then(|m| m.grades.get(&grade.to_string()))
-            .cloned()
-            .unwrap_or_default()
-    }
-
     /// Construction sites grouped by system name, in first-seen order, as indices into
     /// `todo.construction_items`.
     fn construction_groups(&self) -> Vec<(String, Vec<(usize, &crate::todo::ConstructionTodoItem)>)> {
@@ -109,9 +95,8 @@ impl TodoView {
     fn aggregate_materials(&self, journal: &JournalData) -> Vec<(String, i32, ModKind)> {
         let mut totals: HashMap<String, (i32, ModKind)> = HashMap::new();
         for item in &self.todo.items {
-            for cost in Self::grade_costs(&item.mod_id, item.grade, &item.kind) {
-                let entry = totals.entry(cost.name.clone()).or_insert((0, item.kind.clone()));
-                entry.0 += cost.count as i32 * item.count as i32;
+            for (name, count) in item.costs() {
+                totals.entry(name).or_insert((0, item.kind.clone())).0 += count as i32;
             }
         }
         let mut sorted: Vec<(String, i32, ModKind)> = totals
@@ -121,7 +106,7 @@ impl TodoView {
         sorted.sort_by(|a, b| {
             let ok_a = have_count(&a.0, &a.2, journal) >= a.1;
             let ok_b = have_count(&b.0, &b.2, journal) >= b.1;
-            ok_a.cmp(&ok_b).then(a.0.cmp(&b.0))
+            ok_a.cmp(&ok_b).then_with(|| material_label(&a.0, &a.2).cmp(&material_label(&b.0, &b.2)))
         });
         sorted
     }

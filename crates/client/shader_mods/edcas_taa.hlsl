@@ -49,6 +49,9 @@ Texture2D<float4> Hull : register(t123);
 Texture2D<float4> Planet : register(t124);
 // 0.43.446: a black hole's picture's own way since the frame before, pixels (edcas_black_hole.hlsl o2; 0 elsewhere)
 Texture2D<float4> HoleWay : register(t125);
+// 0.43.470: how far the clouds of edcas_clouds_final.hlsl are; null in a frame without them.
+Texture2D<float2> CloudDist : register(t126);
+#include "edcas_taa_cloud.hlsl"
 
 // Trial 10: the filter works on the scene's HDR picture, before the HUD. A mean of raw HDR values lets one very
 // bright sample outweigh all others (an edge against a lamp would stay stepped), so the mean and the hold are
@@ -217,6 +220,7 @@ void main(float4 at : SV_Position, out float4 o0 : SV_Target0, out float4 o1 : S
 	float4 sw = IniParams.Load(int2(690, 0));
 	float4 r0 = IniParams.Load(int2(692, 0)), r1 = IniParams.Load(int2(693, 0)), r2 = IniParams.Load(int2(694, 0));
 	float2 before = pos.xy;
+	bool cloudy = false;	// 0.43.470: the pixel went by a cloud's distance
 	float2 holeOff = 0;	// 0.43.446: a black hole's picture's own way at this pixel (HoleWay)
 	bool inside = true;
 	float2 uv = pos.xy / size;
@@ -256,13 +260,34 @@ void main(float4 at : SV_Position, out float4 o0 : SV_Target0, out float4 o1 : S
 				was.xyw += pw.xyz * z;
 		}
 		float2 uvWas = float2(was.x / was.w * 0.5 + 0.5, 0.5 - ys * was.y / was.w * 0.5);
+		// 0.43.470: a cloud's pixel goes by the cloud's own distance. Over the planet's rim the depth holds nothing (the
+		// stars' way: the rim's clouds were read 1.3 px off and torn, captures 264531 to 264533), over the disc the ground.
+		// As a way beside the depth's own (holeOff): a star seen through a thin cloud keeps its place, below.
+		float zCloud = ours ? z : cloudDepth(uv, z, IniParams.Load(int2(699, 0)).x);
+		if (zCloud != z) {
+			float4 cc = float4(ndc.xy, zCloud, 1);
+			float4 wc = float4(dot(IniParams.Load(int2(695, 0)), cc), dot(IniParams.Load(int2(696, 0)), cc),
+			                   dot(IniParams.Load(int2(697, 0)), cc), dot(IniParams.Load(int2(698, 0)), cc));
+			if (IniParams.Load(int2(699, 0)).x > 1e5 * zCloud) {
+				float4 pc = Planet.Load(int3(0, 0, 0));
+				if (pc.w > 0.5)
+					wc.xyw += pc.xyz * zCloud;
+			}
+			float2 uvCloud = float2(wc.x / wc.w * 0.5 + 0.5, 0.5 - ys * wc.y / wc.w * 0.5);
+			if (wc.w > 0) {
+				holeOff = (uvCloud - uvWas) * size;
+				cloudy = true;
+				uvWas = uvCloud;
+			}
+		}
 		// 0.43.446: a black hole's shadow and glow slide past the stars in supercruise (the hole 1.75 ls off, 4 px a frame
 		// off the turn's place: its rim in 8 px blocks, captures 18784 to 18786); the sky's shader says by how much.
 		uint qw, qh;
 		HoleWay.GetDimensions(qw, qh);
 		if (qw == w && qh == h && (z == 0 || metres > 1e5)) {	// the sky and the hole's shadow, never the ship
-			holeOff = HoleWay.Load(int3(pos.xy, 0)).xy;
-			uvWas += holeOff / size;
+			float2 hole = HoleWay.Load(int3(pos.xy, 0)).xy;
+			holeOff += hole;
+			uvWas += hole / size;
 		}
 		inside = was.w > 0 && all(uvWas >= 0) && all(uvWas <= 1);
 		before = uvWas * size;
@@ -378,6 +403,21 @@ void main(float4 at : SV_Position, out float4 o0 : SV_Target0, out float4 o1 : S
 		float3 offA = kept.rgb - clamp(kept.rgb, lo, hi), offB = sky.rgb - clamp(sky.rgb, lo, hi);
 		float errA = dot(abs(offA), 1) + 0.25 * dot(abs(kept.rgb - now), 1);
 		float errB = (sky.a > 0.5 && all(alt >= 0) && all(alt <= size) ? dot(abs(offB), 1) + 0.25 * dot(abs(sky.rgb - now), 1) : 1e9);
+		// 0.43.470: in the sky's clouds a star is told by its shape: a point, brighter than anything two pixels off, where a
+		// wisp goes on into that ring. Its pixels take the stars' place. And no pixel there keeps more light than stands
+		// round it now: a star's light, taken along the cloud's way, left a tail of some pixels.
+		if (cloudy && z == 0) {
+			float ring = 0;
+			for (int yr = -2; yr <= 2; yr++)
+				for (int xr = -2; xr <= 2; xr++)
+					if (max(abs(xr), abs(yr)) == 2)
+						ring = max(ring, dot(press(Now.Load(p + int3(xr, yr, 0)).rgb), 1));
+			kept.rgb = min(kept.rgb, hi);
+			if (dot(hi, 1) > 1.1 * ring && sky.a > 0.5) {
+				errA = 1e9;
+				errB = 0;
+			}
+		}
 		if (errA > 0.05 && errB < 0.5 * errA) {	// a clear misfit only (a star's sprite): at an even choice the dark pixels on the hole's rim flipped
 			kept = sky;
 			before = alt;
@@ -546,6 +586,15 @@ void main(float4 at : SV_Position, out float4 o0 : SV_Target0, out float4 o1 : S
 			}
 		}
 		dust = added > 0.004;
+	}
+	// 0.43.471: the streaks of Elite's line shader (edcas_taa_lines.hlsl marks them 0.25 in the hull's mask) jump outward 5 to
+	// 12 px a frame like the dust: each old stroke stood beside the new one, torn in blocks (capture 238649).
+	if (uw == w && uh == h && !dust) {
+		for (int yl = -1; yl <= 1; yl++)
+			for (int xl = -1; xl <= 1; xl++) {
+				float mark = Hull.Load(int3(clamp(p.xy + int2(xl, yl), 0, int2(w, h) - 1), 0)).r;
+				dust = dust || (mark > 0.1 && mark < 0.5);
+			}
 	}
 	float wasA = History.Load(int3(clamp(int2(before), 0, int2(w, h) - 1), 0)).a;
 	if (dust || (wasA > 0.1 && wasA < 0.5))

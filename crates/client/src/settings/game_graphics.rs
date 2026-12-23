@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use crate::cuppy::who::Trade;
 use serde::{Deserialize, Serialize};
 
 /// The game's `GraphicsConfigurationOverride.xml`, as EDCAS manages it: whether it may
@@ -192,6 +193,9 @@ pub struct GameGraphicsSettings {
     /// What the info panel shows: each part of it can be left out.
     #[serde(default)]
     pub info_panel_parts: PanelParts,
+    /// Cuppy, the flight companion (see [`crate::cuppy`]). Off unless the player asks.
+    #[serde(default)]
+    pub cuppy: CuppySettings,
     /// Picture effects (fake HDR, film looks, blur, chromatic aberration, grain),
     /// on Elite's tonemapped picture (see [`crate::post_effects`]). All off unless the player asks.
     #[serde(default)]
@@ -245,6 +249,82 @@ pub enum LifeShows {
     Distance,
     /// What its life can pay at Vista Genomics, low to high (the distance where that is unknown).
     ValueRange,
+}
+
+/// Cuppy, the flight companion ([`crate::cuppy`]): whether it shows, and where and how large.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CuppySettings {
+    pub enabled: bool,
+    /// Its place in percent of the room it has in the picture: across (0 the left edge, 100
+    /// the right one) and down (0 the top, 100 the bottom).
+    pub x: u8,
+    pub y: u8,
+    /// Its size in percent: 100 is about 50 pixels tall on a picture 1080 high.
+    pub size: u16,
+    /// How often it talks.
+    pub talk: CuppyTalk,
+    /// Whether it remarks on special planets ([`crate::cuppy::special`]).
+    pub special_planets: bool,
+    /// How long its speech bubble stays after the line is typed.
+    pub reading: CuppyReading,
+    /// It stands in the ship's HUD, on the scanner's other side from the compass and in the HUD's colour, and goes
+    /// where the scanner goes (0.43.481, the owner); where the scanner is not drawn it is not drawn either (0.43.483).
+    /// Only with this off it stands at `x` and `y`.
+    pub in_hud: bool,
+    /// Whether it notices how the commander plays ([`crate::cuppy::play`]).
+    pub play: bool,
+    /// Their trade, set by hand; `None`: as they play.
+    pub trade: Option<Trade>,
+    /// Whether it is on the side of the Power the commander pledged to ([`crate::cuppy::side`]).
+    pub side: bool,
+    /// Whether it tells what it knows of the galaxy ([`crate::cuppy::lore`]).
+    pub lore: bool,
+}
+
+/// Cuppy's size in percent.
+pub const CUPPY_SIZE_RANGE: std::ops::RangeInclusive<u16> = 50..=300;
+
+/// How often Cuppy talks ([`crate::cuppy::brain::gap`] has the minutes).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CuppyTalk {
+    /// Low fuel, heat, interdictions and a broken hull, nothing else.
+    WarningsOnly,
+    Rarely,
+    #[default]
+    Sometimes,
+    Often,
+}
+
+/// How long Cuppy's speech bubble stays after its line is typed: 4.5 s, and for slower readers
+/// time on top that grows with the line's length (a long line needs it, a short one hardly).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CuppyReading {
+    #[default]
+    Normal,
+    Long,
+    VeryLong,
+}
+
+impl CuppyReading {
+    /// The seconds the bubble stays longer per letter of the line: Long adds the time to read
+    /// it once more at 15 letters a second (about 180 words a minute), Very Long twice that.
+    /// Normal adds none, as before the setting.
+    pub fn per_letter(self) -> f32 {
+        match self {
+            CuppyReading::Normal => 0.0,
+            CuppyReading::Long => 1.0 / 15.0,
+            CuppyReading::VeryLong => 2.0 / 15.0,
+        }
+    }
+}
+
+impl Default for CuppySettings {
+    fn default() -> Self {
+        CuppySettings { enabled: false, x: 30, y: 62, size: 100, talk: CuppyTalk::Sometimes, special_planets: true, reading: CuppyReading::Normal, in_hud: true, play: true, trade: None, side: true, lore: true }
+    }
 }
 
 /// The parts of the in-game info panel ([`crate::info_panel`]), each on unless the player
@@ -746,6 +826,7 @@ impl Default for GameGraphicsSettings {
             info_panel_x: default_info_panel_x(),
             info_panel_y: default_info_panel_y(),
             info_panel_parts: PanelParts::default(),
+            cuppy: CuppySettings::default(),
             planet_clouds_strength: default_tint_strength(),
             planet_clouds_volumetric: true,
             planet_cloud_shadows: true,
@@ -795,6 +876,25 @@ pub struct OverrideChoice {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cuppys_settings_are_saved_and_an_old_file_keeps_it_off_and_talking_sometimes() {
+        let mut g = GameGraphicsSettings::default();
+        assert!(!g.cuppy.enabled);
+        g.cuppy = CuppySettings { enabled: true, x: 10, y: 20, size: 150, talk: CuppyTalk::WarningsOnly, special_planets: false, reading: CuppyReading::VeryLong, in_hud: false, play: false, trade: Some(Trade::XenoHunter), side: false, lore: false };
+        let json = serde_json::to_value(&g).unwrap();
+        assert_eq!(json["cuppy"]["talk"], "warnings_only");
+        assert_eq!(json["cuppy"]["reading"], "very_long");
+        assert_eq!(json["cuppy"]["trade"], "xeno_hunter");
+        assert_eq!(serde_json::from_value::<GameGraphicsSettings>(json.clone()).unwrap().cuppy, g.cuppy);
+        // Written before the frequency, then before Cuppy.
+        let mut old = json;
+        old["cuppy"].as_object_mut().unwrap().remove("talk");
+        old["cuppy"].as_object_mut().unwrap().remove("reading");
+        assert_eq!(serde_json::from_value::<GameGraphicsSettings>(old.clone()).unwrap().cuppy, CuppySettings { talk: CuppyTalk::Sometimes, reading: CuppyReading::Normal, ..g.cuppy });
+        old.as_object_mut().unwrap().remove("cuppy");
+        assert_eq!(serde_json::from_value::<GameGraphicsSettings>(old).unwrap().cuppy, CuppySettings::default());
+    }
 
     #[test]
     fn what_the_info_panel_shows_of_life_is_saved_and_an_old_file_shows_the_distance() {

@@ -50,7 +50,10 @@ void main(float4 pos : SV_Position, out float4 o0 : SV_Target0)
 	// The pixel's place in the picture, which the depth buffer covers at the picture's size.
 	float2 uv = pos.xy / size;
 	float depth = depthAt(uv, alt, size);
-	float2 at = uv * halfSize - 0.5;
+	// Each texel looked from a place of its own this frame (cloudShift in edcas_clouds.hlsl, client 0.43.470).
+	float4 moved = IniParams.Load(int2(691, 0));
+	float2 aside = moved.z > 0 ? 0.95 * moved.xy : 0;
+	float2 at = uv * halfSize - 0.5 - aside;
 	int2 base = int2(floor(at));
 
 	float4 sum = 0, nearest = 0;
@@ -60,7 +63,7 @@ void main(float4 pos : SV_Position, out float4 o0 : SV_Target0)
 			int2 t = clamp(base + int2(x, y), 0, last);
 			float2 d = abs(float2(t) - at);
 			float tent = max(1.75 - d.x, 0) * max(1.75 - d.y, 0);
-			float texelDepth = depthAt((float2(t) + 0.5) / halfSize, alt, size);
+			float texelDepth = depthAt((float2(t) + 0.5 + aside) / halfSize, alt, size);
 			float apart = abs(texelDepth - depth) / max(min(texelDepth, depth), 1e-6);
 			float4 c = Clouds.Load(int3(t, 0));
 			float w = tent * exp(-10 * apart);

@@ -1785,6 +1785,10 @@ fn the_ship_kit_asks_for_the_dll_that_draws_it_and_nobody_else_is_offered_one() 
     assert!(!runtime_outdated(&dir), "without the switch no download is offered for it");
     let mut new = taa_dll();
     new.extend(SHIP_KIT_DLL_MARK);
+    fs::write(dir.join("d3d11.dll"), &new).unwrap();
+    assert!(lacks_ship_kit(&dir), "0.43.456's dll, which lost the kit in a jump: Update offered");
+    assert_eq!(ship_kit_problem(&dir), None, "but it draws the kit");
+    new.extend(SHIP_KIT_JUMP_DLL_MARK);
     fs::write(dir.join("d3d11.dll"), new).unwrap();
     assert!(!lacks_ship_kit(&dir));
     assert_eq!(ship_kit_problem(&dir), None);
@@ -1795,6 +1799,7 @@ fn the_ship_kit_asks_for_the_dll_that_draws_it_and_nobody_else_is_offered_one() 
     let Some(dir) = scripts_dir() else { return };
     let patch = fs::read_to_string(dir.join("3dmigoto/params-file.patch")).unwrap();
     assert!(patch.contains(std::str::from_utf8(SHIP_KIT_DLL_MARK).unwrap()));
+    assert!(patch.contains(std::str::from_utf8(SHIP_KIT_JUMP_DLL_MARK).unwrap()));
     assert!(patch.contains("G->iniParams[540].x > 0.5f"));
 }
 
@@ -1969,83 +1974,167 @@ fn remove_without_an_original_deletes_edcas_dll_and_switches_the_export_off() {
     assert_eq!(fs::read(dir.join("d3d11.dll")).unwrap(), STOCK_DLL);
 }
 
+/// What EDCAS's 3DMigoto writes of the watched shaders (LiveShaders.cpp): `states` for some, the rest not made.
+fn write_live_report(dir: &Path, states: &[(&str, &str)]) {
+    let mut text = String::from("; EDCAS live shaders: loaded while the game runs (this game start; watched, made, loaded, replaced or failed)\n");
+    for hash in STAR_VS.iter().chain(&SKY_LENS_PS) {
+        text.push_str(&format!("{hash} = {}\n", states.iter().find(|(h, _)| h == hash).map_or("watched", |(_, s)| s)));
+    }
+    fs::write(dir.join(FIXES).join(LIVE_REPORT), text).unwrap();
+}
+
+/// A DLL of EDCAS's that brings shaders into the running game.
+fn live_dll() -> Vec<u8> {
+    [EDCAS_DLL, LIVE_SHADERS_DLL_MARK].concat()
+}
+
 #[test]
-fn the_lens_waits_for_the_star_copy_and_the_export_is_on_for_it_only_at_a_black_hole() {
-    let export = |dir: &Path| get_option(&read(dir, "d3dx.ini").replace("\r\n", "\n"), "Rendering", "export_shaders");
+fn a_first_black_hole_gets_its_lens_while_the_game_runs() {
+    use crate::black_hole::LensCopy;
+    let option = |dir: &Path, key: &str| get_option(&read(dir, "d3dx.ini").replace("\r\n", "\n"), "Rendering", key);
     let nothing = Wanted { ground: false, star_light: false, hud: HudWanted::NOTHING };
-    let dir = game("star-lens-export");
+    let dir = game("star-lens-live");
+    install(&dir, &bundle(&live_dll()), "1.0.0", nothing, |_| {}).unwrap();
+    assert_eq!(option(&dir, "live_shaders").unwrap(), "ab7e8fbee0fdb6d1, 2800a1f8462cc4ed, 0f9066188fcc9197, aa79b1b7c92b01ac, 9a46ec18c031f1de");
+    // Elsewhere: nothing on, nothing to load.
+    write_live_report(&dir, &[]);
+    assert_eq!(black_hole_lens(&dir, false), LensSwitch::default());
+    // At a black hole, the game has not drawn its stars yet: off, and the export of every shader stays off.
+    assert_eq!(black_hole_lens(&dir, true), LensSwitch::default());
+    assert_eq!(lens_copy(&dir), LensCopy::Waiting);
+    assert_eq!(option(&dir, "export_shaders").as_deref(), Some("0"));
+    assert!(!export_needed(&dir, nothing));
+    // The game makes the star shader: the copy is made at once and the DLL asked to load it, the lens still off.
+    let hash = STAR_VS[2];
+    fs::create_dir_all(dir.join("ShaderCache")).unwrap();
+    fs::write(dir.join("ShaderCache").join(format!("{hash}-vs.txt")), STAR_VS3_SAMPLE).unwrap();
+    write_live_report(&dir, &[(hash, "made")]);
+    assert_eq!(lens_copy(&dir), LensCopy::Loading);
+    let now = black_hole_lens(&dir, true);
+    assert_eq!((now.on, now.load.assignments()), (false, vec![("load_shaders", hash.to_string())]));
+    assert_eq!(read(&dir, &format!("{FIXES}/{hash}-vs.txt")), star_lens(STAR_VS3_SAMPLE).unwrap());
+    assert!(!dir.join(FIXES).join(format!("{hash}-vs.txt.tmp")).exists());
+    assert_eq!(black_hole_lens(&dir, true), now, "until the DLL says so");
+    // Loaded, and the sky shader seen: the lens is on, and the line stays.
+    write_live_report(&dir, &[(hash, "loaded"), (SKY_LENS_PS[1], "made")]);
+    assert_eq!(black_hole_lens(&dir, true), LensSwitch { on: true, load: now.load });
+    assert_eq!(lens_copy(&dir), LensCopy::Ready);
+    assert!(read(&dir, &format!("{FIXES}/{SKY_LENS_FILE}")).starts_with("made: 9a46ec18c031f1de"), "kept for later sessions");
+    // Away from the hole Elite's own lens; back there nothing is asked for again.
+    assert!(!black_hole_lens(&dir, false).on);
+    // The next game start: the copy is there before the shader is made.
+    write_live_report(&dir, &[]);
+    assert_eq!(black_hole_lens(&dir, true), LensSwitch { on: true, load: LoadStars::NONE });
+    write_live_report(&dir, &[(hash, "replaced")]);
+    assert_eq!(black_hole_lens(&dir, true), LensSwitch { on: true, load: LoadStars::NONE });
+    // The game does not take it: off, and said with the reason.
+    write_live_report(&dir, &[(hash, "failed: it does not assemble: line 7")]);
+    assert!(!black_hole_lens(&dir, true).on);
+    assert_eq!(lens_copy(&dir), LensCopy::Failed);
+    assert_eq!(star_lens_failure(&dir), format!("{hash}: it does not assemble: line 7"));
+    // Removed: the report and the list go.
+    remove(&dir).unwrap();
+    assert!(!dir.join(FIXES).join(LIVE_REPORT).exists());
+    assert_eq!(option(&dir, "live_shaders"), None);
+    black_hole_lens(&dir, false);
+    assert!(EDCAS_INI.contains(&format!("[ShaderOverrideEdcasBlackHole]\nhash = {}\n", SKY_LENS_PS[0])), "the sky's hash edcas.ini replaces");
+    assert!(EDCAS_INI.contains(&format!("[ShaderOverrideEdcasBlackHole3]\nhash = {}\n", SKY_LENS_PS[1])), "and its form for three lenses");
+}
+
+#[test]
+fn a_star_shader_edcas_does_not_know_is_said_once_and_leaves_the_games_own() {
+    let nothing = Wanted { ground: false, star_light: false, hud: HudWanted::NOTHING };
+    let dir = game("star-lens-unknown");
+    install(&dir, &bundle(&live_dll()), "1.0.0", nothing, |_| {}).unwrap();
+    fs::create_dir_all(dir.join("ShaderCache")).unwrap();
+    fs::write(dir.join("ShaderCache").join(format!("{}-vs.txt", STAR_VS[0])), "vs_5_0\ndcl_temps 4\nret\n").unwrap();
+    write_live_report(&dir, &[(STAR_VS[0], "made")]);
+    for _ in 0..2 {
+        assert_eq!(black_hole_lens(&dir, true), LensSwitch::default());
+        assert_eq!(lens_copy(&dir), crate::black_hole::LensCopy::Failed);
+    }
+    assert!(star_lens_failure(&dir).contains("not the star vertex shader"));
+    black_hole_lens(&dir, false);
+}
+
+#[test]
+fn an_older_dll_takes_one_update_for_the_black_holes_and_only_who_needs_it_is_offered_one() {
+    use crate::black_hole::LensCopy;
+    let nothing = Wanted { ground: false, star_light: false, hud: HudWanted::NOTHING };
+    let dir = game("star-lens-old-dll");
     install(&dir, &bundle(EDCAS_DLL), "1.0.0", nothing, |_| {}).unwrap();
-    assert_eq!(export(&dir).as_deref(), Some("0"));
-    // Elsewhere: no lens, no export.
-    assert!(!black_hole_lens(&dir, false, nothing));
-    assert_eq!(export(&dir).as_deref(), Some("0"));
-    // At a black hole without the copy: the lens stays off (Elite's stars would stand in the shadow), and the
-    // game is asked to export from its next start.
-    assert!(!black_hole_lens(&dir, true, nothing));
-    assert_eq!(export(&dir).as_deref(), Some("1"));
-    assert!(export_needed(&dir, nothing));
-    // Leaving the system before the export came: off again.
-    assert!(!black_hole_lens(&dir, false, nothing));
-    assert_eq!(export(&dir).as_deref(), Some("0"));
-    // Back there, the game exports the star shader and the sky's; at the game's close the copy is made, the sky
-    // shader is known to be made, the export goes off, and the lens is on.
-    assert!(!black_hole_lens(&dir, true, nothing));
-    assert_eq!(lens_copy(&dir), crate::black_hole::LensCopy::Missing);
+    assert!(lacks_live_shaders(&dir) && !brings_in_shaders(&dir));
+    assert!(!black_hole_lens(&dir, true).on);
+    assert_eq!(lens_copy(&dir), LensCopy::OldDll);
+    // Who has the copy and has seen the sky shader keeps the lens as before and is offered nothing.
     fs::create_dir_all(dir.join("ShaderCache")).unwrap();
     fs::write(dir.join("ShaderCache").join(format!("{}-vs.txt", STAR_VS[0])), STAR_VS_SAMPLE).unwrap();
     fs::write(dir.join("ShaderCache").join(format!("{}-ps.txt", SKY_LENS_PS[0])), "ps_5_0\n").unwrap();
     assert!(star_lens_pending(&dir));
-    assert_eq!(lens_copy(&dir), crate::black_hole::LensCopy::Exported);
-    let p = finish_game_shaders(&dir, nothing).unwrap();
-    assert_eq!(p.star_lens, StarLens::Done);
-    assert_eq!(lens_copy(&dir), crate::black_hole::LensCopy::Ready);
-    assert!(read(&dir, &format!("{FIXES}/{SKY_LENS_FILE}")).starts_with("made: "), "kept, should the export go");
-    fs::remove_file(dir.join("ShaderCache").join(format!("{}-ps.txt", SKY_LENS_PS[0]))).unwrap();
-    assert_eq!(sky_lens(&dir), SkyLens::Made);
-    assert_eq!(export(&dir).as_deref(), Some("0"));
-    assert!(black_hole_lens(&dir, true, nothing));
-    assert!(!black_hole_lens(&dir, false, nothing), "not a black hole: Elite's own lens");
-    assert!(!export_needed(&dir, nothing));
-    assert!(EDCAS_INI.contains(&format!("[ShaderOverrideEdcasBlackHole]\nhash = {}\n", SKY_LENS_PS[0])), "the diagnostics name the sky's hash edcas.ini replaces");
-    assert!(EDCAS_INI.contains(&format!("[ShaderOverrideEdcasBlackHole3]\nhash = {}\n", SKY_LENS_PS[1])), "and its form for three lenses");
+    assert_eq!(finish_game_shaders(&dir, nothing).unwrap().star_lens, StarLens::Done);
+    assert!(black_hole_lens(&dir, true).on);
+    assert_eq!(lens_copy(&dir), LensCopy::Ready);
+    assert!(!lacks_live_shaders(&dir));
+    black_hole_lens(&dir, false);
+    // The new DLL, and another program's, which is not EDCAS's to update.
+    fs::remove_file(dir.join(FIXES).join(format!("{}-vs.txt", STAR_VS[0]))).unwrap();
+    assert!(lacks_live_shaders(&dir));
+    fs::write(dir.join("d3d11.dll"), live_dll()).unwrap();
+    assert!(!lacks_live_shaders(&dir) && brings_in_shaders(&dir));
+    fs::write(dir.join("d3d11.dll"), STOCK_DLL).unwrap();
+    assert!(!lacks_live_shaders(&dir));
+    // The mark and the report's name are the DLL's, the list is install.py's. Read at run time, as below.
+    let Some(scripts) = scripts_dir() else { return };
+    let patch = fs::read_to_string(scripts.join("3dmigoto/params-file.patch")).unwrap();
+    assert!(patch.contains(std::str::from_utf8(LIVE_SHADERS_DLL_MARK).unwrap()) && patch.contains(&format!("L\"{LIVE_REPORT}\"")));
+    // The same for the DLL's word on whether Cuppy is on the screen, whose file edcas.ini names.
+    assert!(patch.contains(std::str::from_utf8(REPORT_FILE_DLL_MARK).unwrap()) && patch.contains("L\"report_file\""));
+    assert!(EDCAS_INI.contains(&format!("report_file = {}\n", crate::cuppy::sight::SEEN_FILE.replace('/', "\\"))));
+    assert!(fs::read_to_string(scripts.join("install.py")).unwrap().contains(&format!("LIVE_SHADERS = '{}'", live_shaders())));
+}
+
+/// 3DMigoto runs a section's lines in their order, and binding a render target drops every pixel bound for writing
+/// (OMSetRenderTargets): bound before them, "Cuppy is on the screen" was never written (2026-12-23).
+#[test]
+fn a_pixel_to_write_is_bound_after_the_render_targets() {
+    let mut found = 0;
+    for section in EDCAS_INI.split("\n[") {
+        let keys: Vec<&str> = section.lines().filter_map(|l| l.split_once('=')).map(|(key, _)| key.trim()).collect();
+        let target = |k: &&str| matches!(k.as_bytes(), [b'o', b'0'..=b'9' | b'D']);
+        if let Some(first) = keys.iter().position(|k| k.starts_with("ps-u")) {
+            found += 1;
+            assert!(!keys[first..].iter().any(target), "[{}", section.lines().next().unwrap_or_default());
+        }
+    }
+    assert!(found >= 2, "{found}");
 }
 
 #[test]
 fn a_game_that_never_makes_the_black_hole_sky_shader_is_found_out() {
     // Report of 2026-12-02: the star copy was there, the game arrived at a black hole with 3DMigoto's log on and
     // created no aa79b1b7c92b01ac, so EDCAS's override never ran and nothing said so.
-    let export = |dir: &Path| get_option(&read(dir, "d3dx.ini").replace("\r\n", "\n"), "Rendering", "export_shaders");
     let nothing = Wanted { ground: false, star_light: false, hud: HudWanted::NOTHING };
     let dir = game("sky-lens-check");
-    install(&dir, &bundle(EDCAS_DLL), "1.0.0", nothing, |_| {}).unwrap();
+    install(&dir, &bundle(&live_dll()), "1.0.0", nothing, |_| {}).unwrap();
     fs::write(dir.join(FIXES).join(format!("{}-vs.txt", STAR_VS[0])), star_lens(STAR_VS_SAMPLE).unwrap()).unwrap();
-    assert!(star_lens_installed(&dir));
-    assert_eq!(sky_lens(&dir), SkyLens::Unknown);
-    // Away from a hole: no export for it.
-    assert!(!black_hole_lens(&dir, false, nothing));
-    assert_eq!(export(&dir).as_deref(), Some("0"));
-    // At a hole, the copy there: the lens is on, and the export too, until the game shows the sky shader.
-    assert!(black_hole_lens(&dir, true, nothing));
-    assert_eq!(export(&dir).as_deref(), Some("1"));
+    // At a hole, the copy there, nothing made yet: the lens is on, no word on the sky however long it takes.
+    write_live_report(&dir, &[]);
+    assert!(black_hole_lens(&dir, true).on);
+    judge_sky_lens(&dir, &live_report(&dir), SKY_LENS_PATIENCE);
     assert_eq!(lens_copy(&dir), crate::black_hole::LensCopy::Unconfirmed);
-    // A close with nothing exported since the hole (the game ran from before the export came on): no word.
-    finish_game_shaders(&dir, nothing).unwrap();
+    // The game draws the hole's stars, but makes no sky shader: found out after a while, not at once.
+    write_live_report(&dir, &[(STAR_VS[0], "replaced")]);
+    black_hole_lens(&dir, true);
     assert_eq!(sky_lens(&dir), SkyLens::Unknown);
-    assert_eq!(export(&dir).as_deref(), Some("1"));
-    // The next session exports at the hole, but not the sky shader: found out, and the export goes off.
-    fs::create_dir_all(dir.join("ShaderCache")).unwrap();
-    fs::write(dir.join("ShaderCache").join("8697e3cc4cc6991c-ps.txt"), "ps_5_0\n").unwrap();
-    finish_game_shaders(&dir, nothing).unwrap();
+    judge_sky_lens(&dir, &live_report(&dir), SKY_LENS_PATIENCE);
     assert_eq!(sky_lens(&dir), SkyLens::NotMade);
     assert_eq!(lens_copy(&dir), crate::black_hole::LensCopy::SkyNotMade);
-    assert_eq!(export(&dir).as_deref(), Some("0"));
-    assert!(!export_needed(&dir, nothing));
-    // Should the game make it after all (a game update), its export overrules the old word.
-    fs::write(dir.join("ShaderCache").join(format!("{}-ps.txt", SKY_LENS_PS[0])), "ps_5_0\n").unwrap();
+    // Should the game make it after all (a game update), that overrules the old word.
+    write_live_report(&dir, &[(STAR_VS[0], "replaced"), (SKY_LENS_PS[0], "made")]);
+    black_hole_lens(&dir, true);
     assert_eq!(sky_lens(&dir), SkyLens::Made);
-    finish_game_shaders(&dir, nothing).unwrap();
     assert!(read(&dir, &format!("{FIXES}/{SKY_LENS_FILE}")).starts_with("made: "));
-    assert!(!black_hole_lens(&dir, false, nothing));
+    black_hole_lens(&dir, false);
 }
 
 #[test]

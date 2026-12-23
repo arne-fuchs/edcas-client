@@ -2,6 +2,7 @@ pub mod broker;
 pub mod colonisation;
 pub mod privacy;
 pub mod scan;
+pub mod ship;
 pub mod station;
 pub mod travel;
 pub mod types;
@@ -13,6 +14,7 @@ pub use scan::{
     carrier_from_signal, FssAllBodiesFound, FssBodySignals, FssDiscoveryScan, FssSignalDiscovered, NavBeaconScan,
     SaaSignalsFound, Scan, ScanBaryCentre, ScanOrganic,
 };
+pub use ship::Loadout;
 pub use station::{Commodities, Docked, Outfitting, Shipyard};
 pub use station::{MarketJournal, OutfittingJournal, ShipyardJournal};
 pub use station::CarrierStats;
@@ -45,6 +47,7 @@ pub enum JournalEvent {
     SupercruiseExit(SupercruiseExit),
     TechnologyBroker(TechnologyBroker),
     MaterialTrade(MaterialTrade),
+    Loadout(Loadout),
 }
 
 impl JournalEvent {
@@ -159,6 +162,9 @@ impl JournalEvent {
             "MaterialTrade" => serde_json::from_value::<MaterialTrade>(value)
                 .ok()
                 .map(Self::MaterialTrade),
+            "Loadout" => serde_json::from_value::<Loadout>(value)
+                .ok()
+                .map(Self::Loadout),
             _ => None,
         }
     }
@@ -186,6 +192,7 @@ impl JournalEvent {
             Self::SupercruiseExit(_) => "SupercruiseExit",
             Self::TechnologyBroker(_) => "TechnologyBroker",
             Self::MaterialTrade(_) => "MaterialTrade",
+            Self::Loadout(_) => "Loadout",
         }
     }
 }
