@@ -103,6 +103,7 @@ fn about(topic: Topic) -> (&'static str, &'static str, &'static str) {
         Topic::Mapped => ("A first map", "A planet nobody had mapped, mapped with probes.", "4 probes"),
         Topic::Sampled => ("A species sampled", "The third sample of a species: its analysis is complete.", "Tussock Propagito"),
         Topic::Codex => ("A new codex entry", "Something new to the commander's codex: life, a kind of star or planet, geology, something of the Thargoids or Guardians.", "Bacterium Aurasus"),
+        Topic::Visit => ("A planet with life, left", "The commander takes off for supercruise or another system after work on a planet with two kinds of life or more. While they are down there, its map, its samples and its codex entries only show on Cuppy's face: this one line tells of all of them.", "a first map, 4 of 5 kinds of life sampled, 2 new codex entries"),
         Topic::Trip => ("The leg so far", "Nothing said for 10 minutes with Often, 25 with Sometimes, 50 with Rarely, and the leg has grown by 10 jumps or 50 bodies since the last count. Then it comes before a remark about nothing.", "31 jumps, 280 bodies scanned, 190 of them new, 4 planets mapped"),
         Topic::MaterialsReady => ("Materials complete", "The last material for a ship upgrade on the Todo list came in (picked up, traded, a reward). Trades still to make don't count.", "Increased Range G5"),
         Topic::StarExit => ("Dropped out at a star", "Left supercruise beside a star, too hot, with nothing there to drop at.", ""),

@@ -24,8 +24,8 @@ pub fn look(dir: &Path, now: SystemTime) -> Option<bool> {
     Some(seen && !old())
 }
 
-/// A frame or two without the HUD (a panel painted anew) isn't Cuppy gone.
-const BLINK: Duration = Duration::from_secs(1);
+/// A frame or two without the HUD (a panel painted anew) isn't Cuppy gone: a no comes this late.
+pub const BLINK: Duration = Duration::from_secs(1);
 
 /// When the game last said yes.
 #[derive(Default)]

@@ -12,9 +12,12 @@
 //!   `edcas_common::journal::privacy`.
 //! - **Alerts:** `alerts`, `alert_service`, `tts` (voice), `activity` (what EDCAS does by itself).
 //! - **Game graphics:** `shader_mods` (installs the 3DMigoto mods), `ground_tint` (writes the
-//!   values the shaders read), `ground_detail`, `planet_clouds`, `planet_dust`, `post_effects`,
+//!   values the shaders read), `ground_detail`, `planet_clouds`, `planet_dust`,
+//!   `weather` (wind and storms, for both), `post_effects`,
 //!   `star_light`, `black_hole`, `info_panel`, `cuppy`, `game_graphics` (the game's graphics XML),
-//!   `draw_distance` (the game's `LODDistanceScale` in its Custom fxcfg), `diagnostics`.
+//!   `draw_distance` (the game's `LODDistanceScale` in its Custom fxcfg), `dxvk_config` (one line in the
+//!   game folder's `dxvk.conf`, for games on DXVK), `thread_placement` (the switch for the DLL's
+//!   placing of the game's threads), `diagnostics`.
 //! - **Settings and updates:** `settings` (the settings file), `updater` (self-update with the
 //!   signature check), `build_info`, `whats_new` (the "What's new" window's text, `CHANGES.md`,
 //!   and the version the player last ran).
@@ -33,6 +36,7 @@ pub mod diagnostics;
 pub mod direct_upload;
 pub mod download;
 pub mod draw_distance;
+pub mod dxvk_config;
 pub mod eddn;
 pub mod game_graphics;
 pub mod ground_detail;
@@ -48,17 +52,20 @@ pub mod my_carriers;
 pub mod pins;
 pub mod planet_clouds;
 pub mod planet_dust;
+pub mod aurora;
 pub mod post_effects;
 pub mod settings;
 pub mod shader_mods;
 pub mod black_hole;
 pub mod star_light;
 pub mod text;
+pub mod thread_placement;
 pub mod theme;
 pub mod ship_upgrades;
 pub mod todo;
 pub mod tts;
 pub mod wake;
+pub mod weather;
 pub mod updater;
 pub mod views;
 pub mod whats_new;

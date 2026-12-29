@@ -51,6 +51,9 @@ Texture2D<float4> Planet : register(t124);
 Texture2D<float4> HoleWay : register(t125);
 // 0.43.470: how far the clouds of edcas_clouds_final.hlsl are; null in a frame without them.
 Texture2D<float2> CloudDist : register(t126);
+// 0.43.533: the terrain mask (ground_tint.py mask: the ground's distance from the camera along the ray, metres, 0 no
+// ground; null in a frame without a ground draw). Ground is never the ship round the camera (see groundThere).
+Texture2D<float> Ground : register(t127);
 #include "edcas_taa_cloud.hlsl"
 
 // Trial 10: the filter works on the scene's HDR picture, before the HUD. A mean of raw HDR values lets one very
@@ -186,6 +189,22 @@ bool moveFits(uint w, uint h)
 	return mw * 8 + 8 > w && mw * 8 < w + 8 && mh * 8 + 8 > h && mh * 8 < h + 8;
 }
 
+// 0.43.533: the pixel shows the planet's ground. What is nearer than w690 metres counted as the ship round the camera
+// (30 m where there is a cockpit), and flying low the ground is: while the camera turned, the ground 2 to 27 m off was
+// read back along the ship's way, 8 px a frame off over half the picture (the owner: "ground fog smears when moving",
+// captures 175887 to 175889: the ground moved -9.9 2.0, read at -2.3 0.9). The mask holds the distance along the ray and
+// `metres` is the depth along the view's axis, at most the ray and no less than about half of it at the picture's corner:
+// the cockpit in front of ground is nearer than that, but for ground under 2 or 3 m, where the ship hardly moves over it.
+bool groundThere(int2 px, float metres, uint w, uint h)
+{
+	uint gw, gh;
+	Ground.GetDimensions(gw, gh);
+	if (gw != w || gh != h)
+		return false;
+	float ray = Ground.Load(int3(clamp(px, 0, int2(w, h) - 1), 0));
+	return ray > 0 && metres < 1.02 * ray + 0.2 && metres > 0.5 * ray;
+}
+
 void main(float4 at : SV_Position, out float4 o0 : SV_Target0, out float4 o1 : SV_Target1, out float4 o2 : SV_Target2)
 {
 	uint w, h;
@@ -240,7 +259,7 @@ void main(float4 at : SV_Position, out float4 o0 : SV_Target0, out float4 o1 : S
 	uint uw, uh;
 	Hull.GetDimensions(uw, uh);
 	bool hull = sw.w > 0 && uw == w && uh == h && Hull.Load(p).r > 0.5 && shipWay(4).x > 0.5;
-	bool ours = metres < sw.w || hull;
+	bool ours = (metres < sw.w && !groundThere(p.xy, metres, w, h)) || hull;
 	if (sw.y > 1.5 && sw.y < 3.5) {
 		// y690 2: the distance as a picture, white at 100 m, for checking that the depth arrives.
 		o0 = float4(saturate(metres / 100).xxx * 4, 1);
@@ -336,7 +355,8 @@ void main(float4 at : SV_Position, out float4 o0 : SV_Target0, out float4 o1 : S
 		for (int ye = -1; ye <= 1; ye++) {
 			for (int xe = -1; xe <= 1; xe++) {
 				float zn = Depth.Load(int3(clamp(ze + int2(xe, ye), 0, int2(dw, dh) - 1), 0)).r;
-				bool shipThere = zn > 0 && IniParams.Load(int2(699, 0)).x < sw.w * zn;
+				bool shipThere = zn > 0 && IniParams.Load(int2(699, 0)).x < sw.w * zn
+				                 && !groundThere(p.xy + int2(xe, ye), IniParams.Load(int2(699, 0)).x / zn, w, h);
 				if (!shipThere && uw == w && uh == h && sw.w > 0)
 					shipThere = Hull.Load(int3(clamp(p.xy + int2(xe, ye), 0, int2(w, h) - 1), 0)).r > 0.5;
 				if (shipThere && zn > zShip) {

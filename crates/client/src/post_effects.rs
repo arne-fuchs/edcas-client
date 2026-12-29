@@ -111,6 +111,10 @@ pub const TAA_DETAILS: &str = "Smooths edges over several frames: the camera mov
 /// that turns the filter's passes on. A variable, as the post rows: on and off at once, no fade through halves.
 pub const TAA_VARIABLE: &str = "$\\ShaderFixes\\edcas.ini\\taa";
 
+/// The variable `edcas.ini` copies into `x686`: EDCAS's 3DMigoto then places the game's threads
+/// ([`crate::thread_placement`]). A DLL from before 0.43.553 reads no such row and does nothing.
+pub const PLACE_VARIABLE: &str = "$\\ShaderFixes\\edcas.ini\\place";
+
 /// 1 while one of Elite's maps is open (`Status.json` `GuiFocus` 6 galaxy map, 7 system map, 8 orrery): `edcas.ini`
 /// then holds the filter and the camera's shift back (`$taa_map`), as its map shaders' hooks do. The second line
 /// after those hooks: the client sees `Status.json` up to a second late (README.md, the system map guard entry).
@@ -192,6 +196,8 @@ pub struct PostLook {
     /// The temporal anti-aliasing ([`TAA_VARIABLE`]): the player's switch, and in the values file only where it can
     /// run ([`TaaGate::Ready`], set by `ground_tint::tick`).
     pub taa: bool,
+    /// The thread placement's switch ([`PLACE_VARIABLE`]).
+    pub place: bool,
     /// One of Elite's maps is open ([`TAA_MAP_VARIABLE`], set by `ground_tint::tick` from `Status.json`).
     pub map: bool,
 }
@@ -229,7 +235,7 @@ post_variables!(
 const LGG_ROWS: [[&str; 3]; 3] = [["x604", "y604", "z604"], ["x605", "y605", "z605"], ["x606", "y606", "z606"]];
 
 impl PostLook {
-    pub const NONE: PostLook = PostLook { strengths: [0.0; 25], temperature: 5000.0, lgg: [[1.0; 3]; 3], colour_blindness: 0.0, downscale: false, taa: false, map: false };
+    pub const NONE: PostLook = PostLook { strengths: [0.0; 25], temperature: 5000.0, lgg: [[1.0; 3]; 3], colour_blindness: 0.0, downscale: false, taa: false, place: false, map: false };
 
     /// What the settings ask for: an effect that is off is 0; one without a strength is 1 when on.
     pub fn of(g: &GameGraphicsSettings) -> Self {
@@ -252,6 +258,7 @@ impl PostLook {
             colour_blindness: f32::from(p.colour_blindness.index()),
             downscale: p.supersampling_downscale,
             taa: p.temporal_aa,
+            place: g.thread_placement,
             map: false,
         }
     }
@@ -266,6 +273,7 @@ impl PostLook {
         ours.push((DALTONIZE_TYPE_VARIABLE, format!("{:.0}", self.colour_blindness)));
         ours.push((variable("x608"), if self.downscale { "1" } else { "0" }.to_string()));
         ours.push((TAA_VARIABLE, if self.taa { "1" } else { "0" }.to_string()));
+        ours.push((PLACE_VARIABLE, if self.place { "1" } else { "0" }.to_string()));
         ours.push((TAA_MAP_VARIABLE, if self.map { "1" } else { "0" }.to_string()));
         ours
     }
@@ -323,7 +331,7 @@ mod tests {
         let ini = include_str!("../shader_mods/edcas.ini");
         let rows = PostLook::NONE.assignments();
         assert!(rows.iter().all(|(name, _)| name.starts_with('$')), "an IniParam would fade over seconds: {rows:?}");
-        assert_eq!(rows.len(), POST_ROWS.len() + 3, "every post row, Daltonize's type, the temporal anti-aliasing's switch and its map flag");
+        assert_eq!(rows.len(), POST_ROWS.len() + 4, "every post row, Daltonize's type, the temporal anti-aliasing's switch, the thread placement's and the map flag");
         for row in POST_ROWS {
             assert_eq!(variable(row), format!("$\\ShaderFixes\\edcas.ini\\post_{row}"));
             assert!(rows.iter().any(|(name, _)| *name == variable(row)), "{row} is written");
@@ -356,7 +364,7 @@ mod tests {
         let ini = include_str!("../shader_mods/edcas.ini");
         assert_eq!(TAA_MAP_VARIABLE, "$\\ShaderFixes\\edcas.ini\\taa_gui");
         assert!(ini.contains("\nglobal $taa_gui = 0\n"), "declared, 0 until the client writes it");
-        assert!(ini.contains("\n[CommandListEdcasTaa]\nx685 = $taa\nif $taa_gui > 0\n\t$taa_map = 3\nendif\n"), "before the shift's settings");
+        assert!(ini.contains("\n[CommandListEdcasTaa]\nx685 = $taa\nx686 = $place\nif $taa_gui > 0\n\t$taa_map = 3\nendif\n"), "before the shift's settings");
         // The maps' own shaders, drawn in both setups' maps (README.md, the system map guard entry).
         // The first one draws in the tunnel between two systems too: it holds the filter back, but is no word of a map.
         for (hash, run) in [("d263b48e80c3d3a2", "TaaMap"), ("eba3769e6d3f45e3", "MapSeen"), ("6e5f1e69f8bfbcda", "MapSeen"), ("91badcb77f115370", "MapSeen"), ("a4a4a3d2d0bbc5e4", "MapSeen")] {

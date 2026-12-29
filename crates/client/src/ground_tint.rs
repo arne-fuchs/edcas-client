@@ -37,6 +37,7 @@ use tracing::{info, warn};
 
 use crate::journal_reader::{BodyScan, JournalData, Place};
 use crate::planet_clouds::{self, Clouds, Forecast};
+use crate::aurora::{self, Aurora};
 use crate::planet_dust::{self, Dust};
 use crate::black_hole;
 use crate::cuppy::{brain::Flight, companion::Companion, CuppyLook};
@@ -45,6 +46,7 @@ use crate::post_effects::PostLook;
 use crate::star_light::{self, StarLight};
 use crate::settings::game_graphics::{FadeWay, GameGraphicsSettings, GaugeLook, PartLook, TintMode, DUST_REACH_RANGE, FOG_DEPTH_RANGE, MAX_LOOK_PERCENT};
 use crate::settings::Settings;
+use crate::weather::{self, StormPatch, Weather};
 
 /// The values file, in the game folder.
 pub const PARAMS_FILE: &str = "ShaderFixes/edcas_params.txt";
@@ -186,7 +188,7 @@ impl Tint {
 /// is no tint) stay as they were.
 pub fn params_text(existing: &str, look: &Look) -> String {
     let ours = look.assignments();
-    let mut text = String::from("; written by EDCAS: planet ground tint (x500 y500 z500 w500), ground detail (x511, z511, $ground_type) and its ice look's switches (x520, w520), clouds (x503 to w504, z505, x501 to w501, x502, y502, their shadow z502, the air's Rayleigh depth x550 y550 z550 and methane w550, x507, w507, y507, x508, x509, w509, x521 to w521, the waves x529 y529, the deck's cells and rows z529 w529, the fall streaks x530, the smooth veil and its halo y530 z530, a droplet layer's edges w530, the haze x522 to w522 and x528 to z528), dust (x515 to z516, x519 to w519, the haze x531 y531), the star's light (x526 y526 z526 w526, x527 the witch-space rainbow), the HUD (the gauges x533 to w533 and x535 to w539, their fades x554 to w559 and y592 to w597, the colour's turn and brightness x534 y534 on the panels, x542 y542 on the head-up lines, x543 y543 on the radar, a part's own colour y z w of 544 to 546, the holograms' colours y540 z540 w540 and y541 z541 w541, the ship kit in the ship's x540, the accents x598 to w598, y599 to w599 and y613 to w613), a black hole's accretion disc (x551 to w551, x552 to z552, the blackbody table x560 to z591) whether EDCAS's lens is on (x553), the post effects (x600 to z611), the info panel (x620 to w620, $info_panel) Cuppy (x621 to w621, its bubble's reading time x624, $cuppy, $cuppy_mood, $cuppy_say) and the shaders the running game is to load (load_shaders)\n");
+    let mut text = String::from("; written by EDCAS: planet ground tint (x500 y500 z500 w500), ground detail (x511, z511, $ground_type) and its ice look's switches (x520, w520), clouds (x503 to w504, z505, x501 to w501, x502, y502, their shadow z502, the air's Rayleigh depth x550 y550 z550 and methane w550, x507, w507, y507, x508, the deep haze z508, x509, w509, x521 to w521, the waves x529 y529, the deck's cells and rows z529 w529, the fall streaks x530, the smooth veil and its halo y530 z530, a droplet layer's edges w530, the wind's belts x618 to w619, the haze x522 to w522 and x528 to z528), dust (x515 to z516, x519 to w519, the haze x531 y531, a storm's patch x625 to w626), the aurora (x614 to w617), the star's light (x526 y526 z526 w526, x527 the witch-space rainbow, y527 the least strength of a planet's air), the HUD (the gauges x533 to w533 and x535 to w539, their fades x554 to w559 and y592 to w597, the colour's turn and brightness x534 y534 on the panels, x542 y542 on the head-up lines, x543 y543 on the radar, a part's own colour y z w of 544 to 546, the holograms' colours y540 z540 w540 and y541 z541 w541, the ship kit in the ship's x540, the accents x598 to w598, y599 to w599 and y613 to w613), a black hole's accretion disc (x551 to w551, x552 to z552, the blackbody table x560 to z591) whether EDCAS's lens is on (x553), the post effects (x600 to z611), the thread placement ($place), the info panel (x620 to w620, $info_panel) Cuppy (x621 to w621, its bubble's reading time x624, $cuppy, $cuppy_mood, $cuppy_say) and the shaders the running game is to load (load_shaders)\n");
     for (name, value) in &ours {
         text.push_str(&format!("{name} = {value}\n"));
     }
@@ -291,9 +293,13 @@ pub struct Look {
     pub tint: Tint,
     pub clouds: Clouds,
     pub dust: Dust,
+    /// The aurora over the night side (see [`crate::aurora`]).
+    pub aurora: Aurora,
     pub detail: Detail,
     /// The colour of the system's star's light (see [`crate::star_light`]).
     pub star: StarLight,
+    /// Planets keep their air's light in analysis mode ([`AIR_KEPT`]).
+    pub keep_air: bool,
     /// The ship's HUD in other colours (see [`crate::shader_mods::hud`]): the player's choice,
     /// whatever the place.
     pub hud: HudLook,
@@ -481,16 +487,23 @@ impl HudLook {
     }
 }
 
+/// The strength Elite gives a planet's air in combat mode (the sky pass's `cb1[24].x`: the same on two bodies of
+/// different size, from orbit and on the ground, 2026-12-29); in analysis mode it is 0. The sky pass's copies take
+/// at least `y527` (`shader_mods::asm_patch::air_block`).
+pub const AIR_KEPT: f32 = 0.7;
+
 impl Look {
-    pub const NONE: Look = Look { tint: Tint::NONE, clouds: Clouds::NONE, dust: Dust::NONE, detail: Detail::NONE, star: StarLight::NONE, hud: HudLook::NONE, disc: black_hole::Disc::NONE, post: PostLook::NONE, panel: PanelLook::NONE, cuppy: CuppyLook::NONE, load_stars: crate::shader_mods::LoadStars::NONE };
+    pub const NONE: Look = Look { tint: Tint::NONE, clouds: Clouds::NONE, dust: Dust::NONE, aurora: Aurora::NONE, detail: Detail::NONE, star: StarLight::NONE, keep_air: false, hud: HudLook::NONE, disc: black_hole::Disc::NONE, post: PostLook::NONE, panel: PanelLook::NONE, cuppy: CuppyLook::NONE, load_stars: crate::shader_mods::LoadStars::NONE };
 
     /// The values file's lines for it.
     pub fn assignments(&self) -> Vec<(&'static str, String)> {
         let mut ours = self.tint.assignments();
         ours.extend(self.clouds.assignments());
         ours.extend(self.dust.assignments());
+        ours.extend(self.aurora.assignments());
         ours.extend(self.detail.assignments());
         ours.extend(self.star.assignments());
+        ours.push(("y527", if self.keep_air { AIR_KEPT.to_string() } else { "0".to_string() }));
         ours.extend(self.hud.assignments());
         ours.extend(self.disc.assignments());
         ours.extend(self.post.assignments());
@@ -591,7 +604,12 @@ fn look_scale(percent: u16) -> f32 {
 /// are off or the commander is at no scanned body; while off, the body's radius and air still.
 fn clouds_at(g: &GameGraphicsSettings, body: Option<&BodyScan>) -> Forecast {
     if !g.planet_clouds {
-        return body.map_or(Forecast::AIRLESS, |b| planet_clouds::for_body(b, 0.0).body_only());
+        // The shade pass's switch stays the player's: a dust storm dims the ground through the same pass.
+        return body.map_or(Forecast::AIRLESS, |b| {
+            let mut bare = planet_clouds::for_body(b, 0.0).body_only();
+            (bare.clouds.volumetric, bare.clouds.shadows) = (g.planet_clouds_volumetric, g.planet_cloud_shadows);
+            bare
+        });
     }
     let strength = f32::from(g.planet_clouds_strength) / 100.0;
     let mut forecast = body.map_or(Forecast::AIRLESS, |b| planet_clouds::for_body(b, strength));
@@ -619,13 +637,15 @@ fn clouds_at(g: &GameGraphicsSettings, body: Option<&BodyScan>) -> Forecast {
     forecast
 }
 
-/// The wind-blown dust for `body`, given the settings: none while it is off or the commander
+/// The wind-blown dust for `body` in `weather`, given the settings: none while it is off or the commander
 /// is at no scanned body.
-fn dust_at(g: &GameGraphicsSettings, body: Option<&BodyScan>) -> Dust {
+fn dust_at(g: &GameGraphicsSettings, body: Option<&BodyScan>, weather: &Weather) -> Dust {
     let wind = if g.planet_dust { look_scale(g.planet_dust_strength) } else { 0.0 };
-    let dust = body.map_or(Dust::NONE, |b| planet_dust::for_body(b, wind));
+    let dust = body.map_or(Dust::NONE, |b| planet_dust::in_weather(b, wind, weather));
     let reach_m = 1000.0 * f32::from(g.planet_dust_reach_km.clamp(*DUST_REACH_RANGE.start(), *DUST_REACH_RANGE.end()));
-    Dust { reach_m, ..dust }
+    // The lifted dust's height and steady part, and the grains, by their dials; a height of 0 % is the lowest the shader takes.
+    let layer_m = (dust.layer_m * look_scale(g.planet_dust_height)).max(planet_dust::LOWEST_LAYER_M);
+    Dust { reach_m, layer_m, steady: dust.steady * look_scale(g.planet_dust_steady), ..dust }
 }
 
 /// The ground detail for `body` (where the commander is), given the settings: none while it is
@@ -653,13 +673,50 @@ fn star_at(g: &GameGraphicsSettings, near: Option<&BodyScan>, lists: &[&[BodySca
     }
 }
 
+/// How fast a storm's patch travels east on `body`, radians a second: with the weather of its belt
+/// (`edcas_clouds.hlsl` `weatherTurn`: [`planet_clouds::REGION_DRIFT`] of the cloud layer's wind; of 20 m/s
+/// where the body has no clouds). From the body alone, whatever the settings: the storm is at the same place for
+/// every player (the review of 2026-12-28: with the clouds switched off it stood up to a third of the way round).
+fn storm_turn(body: Option<&BodyScan>, weather: &Weather) -> f64 {
+    let Some(radius) = body.map(|b| f64::from(b.radius)).filter(|r| *r > 0.0) else { return 0.0 };
+    let forecast = body.map_or(Forecast::AIRLESS, |b| planet_clouds::for_body(b, 1.0));
+    let wind = if forecast.clouds.wind_ms > 0.0 { f64::from(forecast.clouds.wind_ms) } else { 20.0 };
+    forecast.clouds.belts.turn_at(weather.storm_latitude()) * planet_clouds::REGION_DRIFT * wind / radius
+}
+
 /// What the settings want for `body` (the one at or targeted) and `near` (the one the game
 /// says the commander is close to); `lists` are the bodies known of the system (the journal's
-/// and the server's), for the stars that light it.
-fn look_at(g: &GameGraphicsSettings, body: Option<&BodyScan>, near: Option<&BodyScan>, lists: &[&[BodyScan]], jump: Option<&str>) -> Look {
-    let dust = dust_at(g, body);
+/// and the server's), for the stars that light it; `weather` is the one at `body`.
+fn look_at(g: &GameGraphicsSettings, body: Option<&BodyScan>, near: Option<&BodyScan>, lists: &[&[BodyScan]], jump: Option<&str>, weather: &Weather) -> Look {
+    // The body's rows are the weather outside a storm; the storm's patch says what differs inside it.
+    let outside = weather.outside();
+    let mut dust = dust_at(g, body, &outside);
+    let forecast = clouds_at(g, body);
+    if let (Some(b), Some(patch)) = (body, weather.patch(storm_turn(body, weather))) {
+        let inside = dust_at(g, body, weather);
+        let cover = f64::from(forecast.clouds.coverage);
+        // The ratios against the values as they are written (3 and 4 decimals): on very thin air the rounding is a
+        // fifth of the value. Without dust (switched off, or none here) the patch still thins the low clouds.
+        let (written, written_haze) = ((dust.strength * 1e3).round() / 1e3, (dust.haze * 1e4).round() / 1e4);
+        let dusty = written > 0.0 && written_haze > 0.0;
+        if b.radius > 0.0 && (dusty || cover > 0.0) {
+            let clouds = if cover > 0.0 { f64::from(forecast.in_weather(weather).coverage) / cover } else { 1.0 };
+            let (centre, radius) = (patch.centre().map(|v| v as f32), patch.radius as f32);
+            dust.storm = if dusty {
+                StormPatch { centre, radius, dust: inside.strength / written, haze: inside.haze / written_haze, activity: inside.activity, clouds: clouds as f32, layer_m: inside.layer_m, steady: inside.steady }
+            } else {
+                StormPatch { centre, radius, clouds: clouds as f32, ..StormPatch::NONE }
+            };
+        }
+    }
+    // The aurora stands by the air's scale height, which the clouds' forecast works out with or without clouds.
+    let aurora = match body {
+        Some(b) if g.planet_aurora => aurora::for_body(b, lists, forecast.clouds.scale_height_m, look_scale(g.planet_aurora_strength)),
+        _ => Aurora::NONE,
+    };
+    let clouds = forecast.in_weather(&outside);
     let disc = if g.black_holes { black_hole::at(near, lists) } else { black_hole::Disc::NONE };
-    Look { tint: tint_at(g, body), clouds: clouds_at(g, body).clouds, dust, detail: detail_at(g, body), star: star_at(g, near, lists, jump), hud: HudLook::of(g), disc, post: PostLook::of(g), panel: PanelLook::NONE, cuppy: CuppyLook::of(g), load_stars: crate::shader_mods::LoadStars::NONE }
+    Look { tint: tint_at(g, body), clouds, dust, aurora, detail: detail_at(g, body), star: star_at(g, near, lists, jump), keep_air: g.analysis_air, hud: HudLook::of(g), disc, post: PostLook::of(g), panel: PanelLook::NONE, cuppy: CuppyLook::of(g), load_stars: crate::shader_mods::LoadStars::NONE }
 }
 
 /// What the GUI and the journal reader hand to the background thread. Each part is its
@@ -759,7 +816,7 @@ impl GroundTint {
             .spawn(move || {
                 let mut updater = Updater::default();
                 loop {
-                    tick(&thread_feed, &mut updater);
+                    tick(&thread_feed, &mut updater, |body| weather::at(body, weather::now()));
                     // A message or the sender going away both mean: stop.
                     if !matches!(stopped.recv_timeout(TICK), Err(mpsc::RecvTimeoutError::Timeout)) {
                         break;
@@ -832,6 +889,20 @@ impl GroundTint {
         let fog = fog_words(&forecast).map_or("no ground fog here".to_string(), |f| f.to_lowercase());
         format!("{summary} · {fog}")
     }
+
+    /// The weather at the commander's body at `unix_s`, for the settings; empty while neither the clouds nor
+    /// the dust are on, or there is no body with air here.
+    pub fn weather_status(settings: &Settings, journal: &JournalData, unix_s: f64) -> String {
+        let g = &settings.game_graphics;
+        match Self::body_here(journal) {
+            Some(body) if (g.planet_clouds || g.planet_dust) && weather::has_air(body) => {
+                let weather = weather::at(body, unix_s);
+                let here = journal.status.latitude.zip(journal.status.longitude);
+                weather.status(here, storm_turn(Some(body), &weather))
+            }
+            _ => String::new(),
+        }
+    }
 }
 
 impl Drop for GroundTint {
@@ -857,8 +928,9 @@ fn next_disc(place: &Place, next: &(i64, Vec<BodyScan>)) -> Option<black_hole::D
 }
 
 /// One tick of the background thread: looks at the settings and where the commander is
-/// and writes the file when that changed. Everything the thread does, bar the sleeping.
-pub fn tick(feed: &Feed, updater: &mut Updater) {
+/// and writes the file when that changed. Everything the thread does, bar the sleeping. `weather_of` is the
+/// weather at a body now.
+pub fn tick(feed: &Feed, updater: &mut Updater, weather_of: impl Fn(&BodyScan) -> Weather) {
     let config = locked(&feed.config).clone();
     let dir = game_dir_of(&config.graphics.game_folder, &config.journal_directory).filter(|d| installed(d));
     let cuppy = config.graphics.cuppy;
@@ -906,7 +978,11 @@ pub fn tick(feed: &Feed, updater: &mut Updater) {
             None
         };
         let panel = panel.map(|content| info_panel::Content { paint: info_panel::paint_of(&config.graphics), ..content });
-        let mut look = look_at(&config.graphics, body, near, &lists, place.jump.as_deref());
+        let weather = body.map_or(Weather::CALM, |b| updater.hold_wind(b, weather_of(b)));
+        let mut look = look_at(&config.graphics, body, near, &lists, place.jump.as_deref(), &weather);
+        // The sand grains round a commander on foot outside, and past the windows of a ship, a vehicle and the Nomad's cabin.
+        let seat = planet_dust::Seat::of(&place.status, updater.lander.holds(&place.status));
+        look.dust = look.dust.seen_from(seat, look_scale(config.graphics.planet_dust_grains));
         // In witch space the next system's hole already, so its disc is there on arrival.
         if let Some(disc) = next_disc(&place, &next).filter(|_| config.graphics.black_holes) {
             look.disc = disc;
@@ -947,6 +1023,10 @@ pub fn tick(feed: &Feed, updater: &mut Updater) {
 /// Keeps the values file in step with what is wanted. Resets the file when dropped.
 #[derive(Default)]
 pub struct Updater {
+    /// The last scanned body the commander was at, and the wind's factor there at the arrival ([`Self::hold_wind`]).
+    arrival: Option<(String, f64)>,
+    /// Where the Nomad stands, for its cabin.
+    lander: planet_dust::Lander,
     /// The body last logged by [`Self::note_body`].
     noted_body: Option<String>,
     /// What the file was last asked to hold (ours), once known.
@@ -971,6 +1051,19 @@ struct Written {
 }
 
 impl Updater {
+    /// `weather` at `body` with the wind rows' factor of the arrival there: a wind that changes while the
+    /// commander looks moves the whole pattern ([`crate::weather`]).
+    fn hold_wind(&mut self, body: &BodyScan, weather: Weather) -> Weather {
+        match &self.arrival {
+            Some((name, drift)) if *name == body.body_name => weather.with_drift(*drift),
+            _ => {
+                info!("{} at '{}'", weather.line(), body.body_name);
+                self.arrival = Some((body.body_name.clone(), weather.drift));
+                weather
+            }
+        }
+    }
+
     /// [`crate::shader_mods::taa_gate`] for `dir`, looked at again after 5 s: it reads the DLL (megabytes), and
     /// this runs four times a second. An Update or Repair counts within 5 s.
     fn taa_gate(&mut self, dir: &Path) -> crate::post_effects::TaaGate {

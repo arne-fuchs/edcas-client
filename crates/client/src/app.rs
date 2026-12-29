@@ -202,6 +202,7 @@ impl App {
         crate::shader_mods::maintain(&settings);
         // The game may have put its own draw distance back (a menu change, an update).
         crate::draw_distance::maintain(&settings);
+        crate::dxvk_config::maintain(&settings);
         crate::theme::set_accent(&settings.appearance.color);
 
         let journal_dir = if !settings.journal_reader.journal_directory.is_empty() {
@@ -467,6 +468,7 @@ impl App {
         // current settings from here.
         self.ground_tint.sync(&self.settings);
         self.settings_view.cloud_status = crate::ground_tint::GroundTint::cloud_status(&self.settings, &self.journal);
+        self.settings_view.weather_status = crate::ground_tint::GroundTint::weather_status(&self.settings, &self.journal, crate::weather::now());
         self.settings_view.black_hole_status = self.ground_tint.black_hole_status();
 
         let fired = self.alerts.fired();
@@ -900,6 +902,7 @@ pub fn body_from_api(br: &edcas_common::api::BodyResponse) -> BodyScan {
         surface_temperature: br.surface_temperature.unwrap_or(0.0),
         surface_gravity: br.surface_gravity.unwrap_or(0.0),
         tidal_lock: br.tidal_lock,
+        rotation_period: 0.0,
         volcanism: br.volcanism.clone().unwrap_or_default(),
         atmosphere: br.atmosphere.clone().unwrap_or_default(),
         terraform_state: br.terraform_state.clone().unwrap_or_default(),

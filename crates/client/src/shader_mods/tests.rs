@@ -83,75 +83,85 @@ fn gloss_blends_the_roughness_and_f0_of_ice_before_the_normal_is_encoded() {
     let out = gloss(&detailed).unwrap();
     let lines: Vec<&str> = out.lines().collect();
     let at = |needle: &str| lines.iter().position(|l| *l == needle).unwrap_or_else(|| panic!("{needle} missing"));
-    // Nine more scratch registers after the detail's (r30 to r37 here; the detail's r6 to r18), counted in dcl_temps.
-    assert!(out.contains("dcl_temps 38\n"));
+    // Ten more scratch registers after the detail's (r33 to r42 here; the detail's are r6 to r32, r29 its surface), counted in dcl_temps.
+    assert!(out.contains("dcl_temps 43\n"));
     // Row 20 (the gloss) and row 14 (the ground type: 2 and 3 only).
-    assert!(out.contains("ld_indexable(texture1d)(float,float,float,float) r29.xyzw, l(520, 0, 0, 0), t120.xyzw\n"));
-    assert!(out.contains("ld_indexable(texture1d)(float,float,float,float) r30.xyzw, l(514, 0, 0, 0), t120.xyzw\nge r29.z, r30.x, l(1.500000)\nlt r29.w, r30.x, l(3.500000)\n"));
+    assert!(out.contains("ld_indexable(texture1d)(float,float,float,float) r33.xyzw, l(520, 0, 0, 0), t120.xyzw\n"));
+    assert!(out.contains("ld_indexable(texture1d)(float,float,float,float) r34.xyzw, l(514, 0, 0, 0), t120.xyzw\nge r33.z, r34.x, l(1.500000)\nlt r33.w, r34.x, l(3.500000)\n"));
     // Roughness: the game's (r1.w) towards y520, written over o0.x. F0: the game's own (r3.xy, which
     // the shader copies to o2) towards ice's, in place; at strength 0 both are what the game wrote.
-    let blend = at("mad r30.x, r30.z, r30.x, r1.w");
-    assert_eq!(lines[blend - 1], "add r30.x, r29.y, -r1.w");
-    // The sparkle (r32 to r37): the facet's normal and the glint roughness go into the normal (r0 here) and r30.x.
+    let blend = at("mad r34.x, r34.z, r34.x, r1.w");
+    assert_eq!(lines[blend - 1], "add r34.x, r33.y, -r1.w");
+    // The sparkle (r36 to r41): the facet's normal and the glint roughness go into the normal (r0 here) and r34.x.
     let end = lines[blend..].iter().position(|l| *l == "endif").map(|i| blend + i).expect("the sparkle's endif");
-    assert_eq!(lines[blend + 1], "// EDCAS sparkle: z520 (0 = off, the default; above 0 = on: 1 the cone of facets that glint as built, more widens it)");
-    // Off unless z520 is above 0: the flag r36.w zeroes the glints' weight, and the cells are skipped.
-    assert_eq!(lines[blend + 3], "ge r36.w, l(0.000000), r36.z");
-    assert_eq!(lines[blend + 2], "ld_indexable(texture1d)(float,float,float,float) r36.xyzw, l(520, 0, 0, 0), t120.xyzw");
-    assert!(out.contains("deriv_rtx_fine r32.xyz, v3.xyzx\nderiv_rty_fine r33.xyz, v3.xyzx\n"));
-    // The glints fade with the pixel's size on the ground (r34, SPARKLE_FADE_START); the footprint (r36.x) is the level's, from which the cells' size follows, two levels' worth.
-    assert!(out.contains("max r32.w, r32.w, r33.w\nsqrt r36.x, r32.w\nmovc r32.w, r36.w, l(0.000000), r29.x\nmul r34.xyz, r32.yzxy, r33.zxyz\nmad r34.xyz, -r32.zxyz, r33.yzxy, r34.xyzx\ndp3 r34.x, r34.xyzx, r34.xyzx\nsqrt r34.x, r34.x\nlog r34.x, r34.x\nmad_sat r34.x, r34.x, l(-0.163458), l(-0.653831)\nmul r32.w, r32.w, r34.x\nmov r32.y, l(0.000000)\nlt r33.x, l(0.000000), r32.w\nif_nz r33.x\n"));
-    assert!(out.contains("  mul r33.x, r36.x, l(50.000000)\n  max r33.x, r33.x, l(1.000000)\n  log r33.x, r33.x\n  min r33.x, r33.x, l(20.000000)\n  round_ni r32.x, r33.x\n  add r36.y, r33.x, -r32.x\n  exp r32.z, -r32.x\n  mul r32.z, r32.z, l(50.000000)\n  mul r33.xy, v1.xyxx, cb2[0].xxxx\n  mul r33.xy, r33.xyxx, r32.zzzz\n"));
-    assert!(out.contains("  ftoi r33.zw, cb2[1].xxxy\n  imul null, r33.xyzw, r33.xyzw, l(0x9e3779b1, 0x85ebca6b, 0xc2b2ae35, 0x27d4eb2f)\n"));
+    // The roughness map's factor (the detail's surface, r29.y) on the roughness so far, before the sparkle and the anti-aliasing,
+    // which also runs where that factor is under 1 (r29.z, below).
+    assert_eq!(lines[blend + 1], "mul r34.x, r34.x, r29.y");
+    assert_eq!(lines[blend + 2], "// EDCAS sparkle: z520 (0 = off, the default; above 0 = on: 1 the cone of facets that glint as built, more widens it)");
+    // Off unless z520 is above 0: the flag r40.w zeroes the glints' weight, and the cells are skipped.
+    assert_eq!(lines[blend + 4], "ge r40.w, l(0.000000), r40.z");
+    assert_eq!(lines[blend + 3], "ld_indexable(texture1d)(float,float,float,float) r40.xyzw, l(520, 0, 0, 0), t120.xyzw");
+    assert!(out.contains("deriv_rtx_fine r36.xyz, v3.xyzx\nderiv_rty_fine r37.xyz, v3.xyzx\n"));
+    // The glints fade with the pixel's size on the ground (r38, SPARKLE_FADE_START); the footprint (r40.x) is the level's, from which the cells' size follows, two levels' worth.
+    assert!(out.contains("max r36.w, r36.w, r37.w\nsqrt r40.x, r36.w\nmovc r36.w, r40.w, l(0.000000), r33.x\nmul r38.xyz, r36.yzxy, r37.zxyz\nmad r38.xyz, -r36.zxyz, r37.yzxy, r38.xyzx\ndp3 r38.x, r38.xyzx, r38.xyzx\nsqrt r38.x, r38.x\nlog r38.x, r38.x\nmad_sat r38.x, r38.x, l(-0.163458), l(-0.653831)\nmul r36.w, r36.w, r38.x\nmov r36.y, l(0.000000)\nlt r37.x, l(0.000000), r36.w\nif_nz r37.x\n"));
+    assert!(out.contains("  mul r37.x, r40.x, l(50.000000)\n  max r37.x, r37.x, l(1.000000)\n  log r37.x, r37.x\n  min r37.x, r37.x, l(20.000000)\n  round_ni r36.x, r37.x\n  add r40.y, r37.x, -r36.x\n  exp r36.z, -r36.x\n  mul r36.z, r36.z, l(50.000000)\n  mul r37.xy, v1.xyxx, cb2[0].xxxx\n  mul r37.xy, r37.xyxx, r36.zzzz\n"));
+    assert!(out.contains("  ftoi r37.zw, cb2[1].xxxy\n  imul null, r37.xyzw, r37.xyzw, l(0x9e3779b1, 0x85ebca6b, 0xc2b2ae35, 0x27d4eb2f)\n"));
     // The level goes into the hash; the second pass is the level above.
-    assert_eq!(out.matches("  ftoi r35.w, r32.x\n  imul null, r35.w, r35.w, l(0x165667b1)\n  xor r33.x, r33.x, r35.w\n").count(), 2);
-    assert!(out.contains("  add r32.x, r32.x, l(1.000000)\n  exp r32.z, -r32.x\n"));
+    assert_eq!(out.matches("  ftoi r39.w, r36.x\n  imul null, r39.w, r39.w, l(0x165667b1)\n  xor r37.x, r37.x, r39.w\n").count(), 2);
+    assert!(out.contains("  add r36.x, r36.x, l(1.000000)\n  exp r36.z, -r36.x\n"));
     // The dot: the pixel's place in its cell against the larger of 1.5 footprints and 0.15 cell.
-    assert!(out.contains("  round_ni r34.xy, r33.xyxx\n  add r33.xy, r33.xyxx, -r34.xyxx\n  add r33.xy, r33.xyxx, l(-0.500000, -0.500000, 0.000000, 0.000000)\n  dp2 r37.w, r33.xyxx, r33.xyxx\n  mul r35.w, r36.x, r32.z\n  mul r35.w, r35.w, l(3.000000)\n  max r35.w, r35.w, l(0.300000)\n  mul r35.w, r35.w, r35.w\n  div r37.w, r37.w, r35.w\n  add r37.w, -r37.w, l(1.000000)\n  max r37.w, r37.w, l(0.000000)\n  mul r37.w, r37.w, r37.w\n  ftoi r33.xy, r34.xyxx\n"));
-    // Each level's weight: the finer one's 1 - the fraction (r36.y), the coarser one's the fraction; summed in r32.y.
-    assert!(out.contains("  and r33.x, r33.x, r32.w\n  mul r33.x, r33.x, r37.w\n  add r33.y, -r36.y, l(1.000000)\n  mul r33.x, r33.x, r33.y\n  add r32.y, r32.y, r33.x\n"));
-    assert!(out.contains("  mul r33.x, r33.x, r37.w\n  mov r33.y, r36.y\n  mul r33.x, r33.x, r33.y\n  add r32.y, r32.y, r33.x\n"));
-    assert!(out.contains("  add r37.xyz, r37.xyzx, -cb1[4].xyzx\n"));
-    assert!(out.contains("  add r34.xyz, r37.xyzx, -r35.xyzx\n  mad r34.xyz, r34.xyzx, r33.xxxx, r35.xyzx\n"));
-    assert!(out.contains("  mul r0.xyz, r34.xyzx, r33.yyyy\n  add r33.y, -r30.x, l(0.450000)\n  mad r30.x, r33.x, r33.y, r30.x\nendif\n"));
-    // The broad gloss' weight (b.z = r30.z, times 1 - mask) goes back into a.x after the sparkle, whose glints used a.x before it.
-    assert_eq!(lines[end + 1], "mov r29.x, r30.z");
-    // Specular anti-aliasing (client 0.43.207): the roughness (r30.x) widened by the spread of the world normal (r0) over the pixel, at most
+    assert!(out.contains("  round_ni r38.xy, r37.xyxx\n  add r37.xy, r37.xyxx, -r38.xyxx\n  add r37.xy, r37.xyxx, l(-0.500000, -0.500000, 0.000000, 0.000000)\n  dp2 r41.w, r37.xyxx, r37.xyxx\n  mul r39.w, r40.x, r36.z\n  mul r39.w, r39.w, l(3.000000)\n  max r39.w, r39.w, l(0.300000)\n  mul r39.w, r39.w, r39.w\n  div r41.w, r41.w, r39.w\n  add r41.w, -r41.w, l(1.000000)\n  max r41.w, r41.w, l(0.000000)\n  mul r41.w, r41.w, r41.w\n  ftoi r37.xy, r38.xyxx\n"));
+    // Each level's weight: the finer one's 1 - the fraction (r40.y), the coarser one's the fraction; summed in r36.y.
+    assert!(out.contains("  and r37.x, r37.x, r36.w\n  mul r37.x, r37.x, r41.w\n  add r37.y, -r40.y, l(1.000000)\n  mul r37.x, r37.x, r37.y\n  add r36.y, r36.y, r37.x\n"));
+    assert!(out.contains("  mul r37.x, r37.x, r41.w\n  mov r37.y, r40.y\n  mul r37.x, r37.x, r37.y\n  add r36.y, r36.y, r37.x\n"));
+    assert!(out.contains("  add r41.xyz, r41.xyzx, -cb1[4].xyzx\n"));
+    assert!(out.contains("  add r38.xyz, r41.xyzx, -r39.xyzx\n  mad r38.xyz, r38.xyzx, r37.xxxx, r39.xyzx\n"));
+    assert!(out.contains("  mul r0.xyz, r38.xyzx, r37.yyyy\n  add r37.y, -r34.x, l(0.450000)\n  mad r34.x, r37.x, r37.y, r34.x\nendif\n"));
+    // The broad gloss' weight (b.z = r34.z, times 1 - mask) goes back into a.x after the sparkle, whose glints used a.x before it.
+    assert_eq!(lines[end + 1], "mov r33.x, r34.z");
+    // Specular anti-aliasing (client 0.43.207): the roughness (r34.x) widened by the spread of the world normal (r0) over the pixel, at most
     // 0.18 of alpha squared, on the ice types (2, 3), then written.
-    assert_eq!(lines[end + 2..end + 9].join("\n"), "deriv_rtx_fine r33.xyz, r0.xyzx\nderiv_rty_fine r34.xyz, r0.xyzx\ndp3 r33.x, r33.xyzx, r33.xyzx\ndp3 r33.y, r34.xyzx, r34.xyzx\nadd r33.x, r33.x, r33.y\nmul r33.x, r33.x, l(0.500000)\nmin r33.x, r33.x, l(0.180000)");
-    assert_eq!(lines[end + 9..end + 14].join("\n"), "ld_indexable(texture1d)(float,float,float,float) r34.xyzw, l(514, 0, 0, 0), t120.xyzw\nge r34.y, r34.x, l(1.500000)\nlt r34.z, r34.x, l(3.500000)\nand r34.y, r34.y, r34.z\nand r33.x, r33.x, r34.y");
-    assert_eq!(lines[end + 14..end + 20].join("\n"), "mul r33.y, r30.x, r30.x\nmul r33.y, r33.y, r33.y\nadd_sat r33.y, r33.y, r33.x\nsqrt r33.y, r33.y\nsqrt r33.y, r33.y\nmax r30.x, r30.x, r33.y");
-    assert_eq!(lines[end + 20], "max o0.x, r30.x, l(0.001000)");
-    // The glints' F0 (0.02) replaces the game's where a glint is (r32.y, the sum of the weights), before the broad blend.
-    assert_eq!(lines[end + 21], "mad_sat r33.x, r32.y, l(1.000000), l(0.000000)");
-    assert_eq!(lines[end + 22], "add r33.y, l(0.020000), -r3.x");
-    assert_eq!(lines[end + 23], "mad r3.xy, r33.xxxx, r33.yyyy, r3.xyxx");
-    assert_eq!(lines[end + 24], "add r30.yz, l(0.000000, 0.018000, 0.018000, 0.000000), -r3.xxyx");
-    assert_eq!(lines[end + 25], "mad r3.xy, r29.xxxx, r30.yzyy, r3.xyxx");
+    assert_eq!(lines[end + 2..end + 9].join("\n"), "deriv_rtx_fine r37.xyz, r0.xyzx\nderiv_rty_fine r38.xyz, r0.xyzx\ndp3 r37.x, r37.xyzx, r37.xyzx\ndp3 r37.y, r38.xyzx, r38.xyzx\nadd r37.x, r37.x, r37.y\nmul r37.x, r37.x, l(0.500000)\nmin r37.x, r37.x, l(0.180000)");
+    assert_eq!(lines[end + 9..end + 15].join("\n"), "ld_indexable(texture1d)(float,float,float,float) r38.xyzw, l(514, 0, 0, 0), t120.xyzw\nge r38.y, r38.x, l(1.500000)\nlt r38.z, r38.x, l(3.500000)\nand r38.y, r38.y, r38.z\nor r38.y, r38.y, r29.z\nand r37.x, r37.x, r38.y");
+    assert_eq!(lines[end + 15..end + 21].join("\n"), "mul r37.y, r34.x, r34.x\nmul r37.y, r37.y, r37.y\nadd_sat r37.y, r37.y, r37.x\nsqrt r37.y, r37.y\nsqrt r37.y, r37.y\nmax r34.x, r34.x, r37.y");
+    assert_eq!(lines[end + 21], "max o0.x, r34.x, l(0.001000)");
+    // The glints' F0 (0.02) replaces the game's where a glint is (r36.y, the sum of the weights), before the broad blend.
+    assert_eq!(lines[end + 22], "mad_sat r37.x, r36.y, l(1.000000), l(0.000000)");
+    assert_eq!(lines[end + 23], "add r37.y, l(0.020000), -r3.x");
+    assert_eq!(lines[end + 24], "mad r3.xy, r37.xxxx, r37.yyyy, r3.xyxx");
+    assert_eq!(lines[end + 25], "add r34.yz, l(0.000000, 0.018000, 0.018000, 0.000000), -r3.xxyx");
+    assert_eq!(lines[end + 26], "mad r3.xy, r33.xxxx, r34.yzyy, r3.xyxx");
     // The game's own branch stays as it is.
     assert_eq!(lines[at("if_nz r0.x") + 1], "  mad r3.xy, r0.wwww, r1.xyxx, l(0.040000, 0.040000, 0.000000, 0.000000)");
-    // The snow crust (the detail's r18) is matte: the broad gloss' strength (r30.z) is times one minus the mask, before the blend; the sparkle's (r29.x) is not.
-    assert!(out.contains("movc r29.x, r29.z, r29.x, l(0.000000)\nadd r30.y, -r18.x, l(1.000000)\nmul r30.z, r29.x, r30.y\neq r30.y, r29.y, l(0.000000)\n"));
-    assert!(out.contains("add r30.x, r29.y, -r1.w\nmad r30.x, r30.z, r30.x, r1.w\n"), "{out}");
+    // The snow crust (the detail's r18) is matte: the broad gloss' strength (r34.z) is times one minus the mask, before the blend; the sparkle's (r33.x) is not.
+    assert!(out.contains("movc r33.x, r33.z, r33.x, l(0.000000)\nadd r34.y, -r18.x, l(1.000000)\nmul r34.z, r33.x, r34.y\neq r34.y, r33.y, l(0.000000)\n"));
+    assert!(out.contains("add r34.x, r33.y, -r1.w\nmad r34.x, r34.z, r34.x, r1.w\n"), "{out}");
     // After the detail, before the encoding.
     let detail_at = lines.iter().position(|l| l.starts_with("// EDCAS ground detail")).expect("the detail's comment");
     assert!(detail_at < at("// EDCAS ground gloss: x520 strength (0 = 1, under 0 = off), y520 roughness of polished ice (0 = 0.5); ground types 2, 3 only"));
     // The debug views (y511 = 7 and 8) paint the ground colour the tint blends (r1), before the encoding.
-    assert_eq!(lines[end + 26], "ld_indexable(texture1d)(float,float,float,float) r33.xyzw, l(511, 0, 0, 0), t120.xyzw");
-    assert_eq!(lines[end + 30], "movc r1.xyz, r34.xxxx, l(1.000000, 1.000000, 1.000000, 0.000000), r1.xyzx");
-    assert_eq!(lines[end + 32], "movc r1.xyz, r34.xxxx, r32.wwww, r1.xyzx");
-    assert_eq!(lines[end + 33], "dp3 r2.y, r0.xyzx, cb1[276].xyzx");
+    assert_eq!(lines[end + 27], "ld_indexable(texture1d)(float,float,float,float) r37.xyzw, l(511, 0, 0, 0), t120.xyzw");
+    assert_eq!(lines[end + 31], "movc r1.xyz, r38.xxxx, l(1.000000, 1.000000, 1.000000, 0.000000), r1.xyzx");
+    assert_eq!(lines[end + 33], "movc r1.xyz, r38.xxxx, r36.wwww, r1.xyzx");
+    assert_eq!(lines[end + 34], "dp3 r2.y, r0.xyzx, cb1[276].xyzx");
     // The shader that writes o2.xy itself (8d4f6f85ad025132): both writes go to a spare register,
     // the block blends from it into o2.xy.
+    // The occlusion (the surface's r29.x) goes onto the component the whole move takes for o2.w.
+    assert!(out.contains("mul r3.z, r3.z, r29.x\nmov o2.xyzw, r3.xywz\n"), "{out}");
+    // That shader writes o2.w itself too, long before the detail: the product is kept (r42.x) and the block writes it with the factor.
     let own = detailed
+        .replace("// EDCAS ground detail", "mul o2.w, r0.w, r1.w\n// EDCAS ground detail")
         .replace("mov o2.xyzw, r3.xywz\n", "")
         .replace("  mad r3.xy, r0.wwww", "  mad o2.xy, r0.wwww")
         .replace("  mov r3.xy, l(0.04", "  mov o2.xy, l(0.04");
     let out = gloss(&own).unwrap();
-    assert!(out.contains("if_nz r0.x\n  mad r31.xy, r0.wwww, r1.xyxx, l(0.040000, 0.040000, 0.000000, 0.000000)\nelse\n  mov r31.xy, l(0.04"), "{out}");
+    assert!(out.contains("if_nz r0.x\n  mad r35.xy, r0.wwww, r1.xyxx, l(0.040000, 0.040000, 0.000000, 0.000000)\nelse\n  mov r35.xy, l(0.04"), "{out}");
     assert!(!out.contains("o2.xy, r0.wwww") && !out.contains("mov o2.xy, l("));
-    assert!(out.contains("add r30.yz, l(0.000000, 0.018000, 0.018000, 0.000000), -r31.xxyx\nmad o2.xy, r29.xxxx, r30.yzyy, r31.xyxx\n"));
-    assert!(out.contains("dcl_temps 38\n"));
+    assert!(out.contains("add r34.yz, l(0.000000, 0.018000, 0.018000, 0.000000), -r35.xxyx\nmad o2.xy, r33.xxxx, r34.yzyy, r35.xyxx\nmul o2.w, r42.x, r29.x\n"));
+    assert!(out.contains("mul r42.x, r0.w, r1.w\n// EDCAS ground detail") && !out.contains("mul o2.w, r0.w"));
+    // Neither write of the occlusion: refused.
+    assert!(gloss(&own.replace("mul o2.w, r0.w, r1.w\n", "")).unwrap_err().contains("no write of the occlusion"));
+    assert!(out.contains("dcl_temps 43\n"));
     // No write of o2.xy to redirect and no copy: refused.
     assert!(gloss(&own.replace("  mad o2.xy, r0.wwww", "  mad r3.xy, r0.wwww").replace("  mov o2.xy, l(0.04", "  mov r3.xy, l(0.04")).unwrap_err().contains("no write of o2.xy"));
 }
@@ -188,8 +198,8 @@ fn the_reliefs_shadows_take_the_suns_direction_from_the_sun_pass() {
 fn the_mask_writes_the_grounds_distance_to_o4_after_the_colour() {
     let out = mask(&detail(&tint(GROUND).unwrap()).unwrap()).unwrap();
     let at = |needle: &str| out.find(needle).unwrap_or_else(|| panic!("{needle} missing"));
-    assert!(at("dcl_output o3.xyzw\ndcl_output o4.x\n") < at("dcl_temps 30\n"));
-    assert!(at("mov o1.xyzw, r1.xyzw\n// EDCAS terrain mask") < at("dp3 r29.x, v3.xyzx, v3.xyzx\nsqrt r29.x, r29.x\nmin o4.x, r29.x, l(60000.000000)\n"));
+    assert!(at("dcl_output o3.xyzw\ndcl_output o4.x\n") < at("dcl_temps 34\n"));
+    assert!(at("mov o1.xyzw, r1.xyzw\n// EDCAS terrain mask") < at("dp3 r33.x, v3.xyzx, v3.xyzx\nsqrt r33.x, r33.x\nmin o4.x, r33.x, l(60000.000000)\n"));
     // The distance alone: the sunset is the sun pass's (sunset_block), and this shader reads neither the light's direction
     // for it nor writes a second channel (2026-11-19: cb1[4] is not the sun's in every frame of the ground pass).
     assert!(!out.contains("o4.y") && !out[at("// EDCAS terrain mask")..].contains("cb1[4]"), "{out}");
@@ -211,8 +221,8 @@ fn detail_goes_before_the_normal_is_encoded_with_its_textures_and_registers() {
     let at = |needle: &str| out.find(needle).unwrap_or_else(|| panic!("{needle} missing"));
     assert!(at("// EDCAS ground detail") < at("dp3 r2.y, r0.xyzx, cb1[276].xyzx"));
     assert!(at("// EDCAS planet ground tint") < at("// EDCAS ground detail") && at("// EDCAS ground detail") < at("dp3 r2.y, r0.xyzx, cb1[276].xyzx"));
-    // Scratch registers from r6 (the tint took r4, r5; r18 holds the crust's mask; r19 to r27 are the hex-tiling's, r28 the parallax's), counted in dcl_temps; no placeholder left.
-    assert!(out.contains("dcl_temps 29\n"));
+    // Scratch registers from r6 (the tint took r4, r5; r18 holds the crust's mask; r19 to r27 are the hex-tiling's, r28 the parallax's, r29 the surface's, r30 and r31 the relief shadows', r32 the snow's wind ridges'), counted in dcl_temps; no placeholder left.
+    assert!(out.contains("dcl_temps 33\n"));
     assert!(!out.contains('{') && !out.contains('}'));
     for t in ["t110", "t111", "t112", "t113", "t114", "t115"] {
         let declaration = format!("dcl_resource_texture2darray (float,float,float,float) {t}\n");
@@ -231,15 +241,26 @@ fn detail_goes_before_the_normal_is_encoded_with_its_textures_and_registers() {
     assert!(out.contains("lt r27.x, r18.w, l(0.000000)\nmovc r23.xyz, r27.xxxx,"));
     assert_eq!(out.matches("sincos r24.x, r23.x, r13.x\n").count(), 8);
     assert_eq!(out.matches("t115.xyzw, s0").count(), 6);
-    assert_eq!(out.matches("t112.xyxx, s0").count(), 6);
+    // The stones' slopes: six reads for the relief, and four in each of the two layers along the sun's ray for the relief's shadows
+    // (ground_tint.py `relief_shadow_layer`: reads with a named mip, inside a branch on the pixel's own weight); the same four in the 2 m and the 8 m layer.
+    assert_eq!(out.matches("t112.xyxx, s0").count(), 14);
+    assert_eq!(out.matches("sample_l_indexable(texture2darray)(float,float,float,float) r12.xy, r17.xyzx, t112.xyxx, s0, r11.w\n").count(), 8);
+    assert_eq!(out.matches("sample_l_indexable(texture2darray)(float,float,float,float) r12.xy, r17.xyzx, t111.xyzw, s0, r11.w\n").count(), 4);
+    assert_eq!(out.matches("sample_l_indexable(texture2darray)(float,float,float,float) r12.xy, r17.xyzx, t114.xyzw, s0, r11.w\n").count(), 4);
+    // Their weight (r30.w) is 0 on the ice types and without the sun pass's direction, and the shadow joins the ice's in r28.z.
+    assert!(out.contains("// EDCAS relief shadows: z627 (0 = on, under 0 = off, else a factor)\n"));
+    // It comes in over the sun's first degrees (a ramp on the sun's sine, r30.z), not at a cut.
+    assert!(out.contains("and r30.w, r30.w, r13.x\nmad_sat r13.y, r30.z, l(50.000000), l(-1.500000)\nmul r30.w, r30.w, r13.y\nmov r31.xyzw, l(0.000000, 0.000000, 0.000000, 0.000000)\n"), "{out}");
+    assert!(out.contains("mul r12.x, r12.x, r30.w\nmad r28.z, r12.x, l(1.555556), r28.z\n"), "{out}");
     assert!(out.contains("eq r15.w, r8.y, l(9.000000)\nmovc r1.xyz, r15.wwww, r18.zzzz, r1.xyzx\n"));
     assert!(out.contains("movc r18.y, r7.x, r15.w, l(0.000000)\n"));
     // The crust's fields are value noise of the point on the planet (three octaves, two of drifts and the snow relief's mounds; the pillows are off, ground_tint.py
     // `SNOW_PILLOWS` is empty; `crust_octave`), no tiled sample of the colour layer: the key constants once an octave, no
     // t110 read but the 32 m layer's, the 8 and 2 m and 0.5 m ones' (three each, hex-tiled) and the three planes'.
+    // Two more since client 0.43.535: the two slow noises of the snow's wind ridges (ground_tint.py `RIDGE_FIELDS`: one moves a ridge's line, one gates its height).
     // Two more since client 0.43.206: the two slower noises that bend the mounds' lattice (ground_tint.py `SNOW_MOUND_WARP`; the mounds stood in rows
     // and columns). The drifts are bent by the field before them (`CRUST_DRIFT_WARP`: their edges were ruler-straight along the wind).
-    assert_eq!(out.matches("imul null, r23.xyzw, r23.xyzw, l(0x8da6b343,").count(), 8);
+    assert_eq!(out.matches("imul null, r23.xyzw, r23.xyzw, l(0x8da6b343,").count(), 10);
     assert_eq!(out.matches("l(1.600000, -1.200000, 0.250000, 0.000000)").count(), 2, "{out}");
     assert_eq!(out.matches("t110.xyzw, s0").count(), 1 + 3 + 3);
     // The far look (ground_tint.py `CRUST_FAR_K`, client 0.43.180): no blend into the plain cover by the distance any more (it was 1 / (700 - 150) per
@@ -259,10 +280,11 @@ fn detail_goes_before_the_normal_is_encoded_with_its_textures_and_registers() {
     // The dusting (ground_tint.py `CRUST_DUST`): the ramp of w + d over 0.2 under the lace's threshold 0.9, squared, times 0.35 by the switch z532 (one
     // component of row 532 read into b.y); the mask is the stronger of the fragments and it.
     assert!(out.contains("mad_sat r7.x, r7.x, r7.y, l(0.500000)\nadd r7.w, r6.z, r6.y\nmad_sat r7.w, r7.w, l(5.000000), l(-3.500000)\nmul r7.w, r7.w, r7.w\nld_indexable(texture1d)(float,float,float,float) r7.y, l(532, 0, 0, 0), t120.xzxx\neq r7.z, r7.y, l(0.000000)\nmovc r7.y, r7.z, l(1.000000), r7.y\nmax r7.y, r7.y, l(0.000000)\nmul r7.y, r7.y, l(0.350000)\nmul r7.w, r7.w, r7.y\nmax r7.x, r7.x, r7.w\n"), "{out}");
+    // The wind ridges' height (ground_tint.py `snow_ridges`, r32.x) joins the snow's by its screen derivatives only.
     // The snow's own relief (ground_tint.py `snow_relief`): the scales' fades in b (r7), the height's screen derivatives
     // (b.x = r7.x) join the relief's i (r14), the ice's scaled by v.y (r26.y) first; off the ice (m.y = r18.y = 0) exactly nothing.
     assert!(out.contains("mul r6.y, r18.x, r18.y\nmin r6.y, r6.y, l(1.000000)\n"), "{out}");
-    assert!(out.contains("deriv_rtx_fine r7.y, r15.x\nderiv_rty_fine r7.z, r15.x\nadd r7.y, r7.y, r14.z\nadd r7.z, r7.z, r14.w\nmul r7.yz, r7.xyzx, r15.wwww\nmul r14.xy, r14.xyxx, r26.yyyy\nadd r14.xy, r14.xyxx, r7.yzyy\n"), "{out}");
+    assert!(out.contains("deriv_rtx_fine r7.y, r15.x\nderiv_rty_fine r7.z, r15.x\nadd r7.y, r7.y, r14.z\nadd r7.z, r7.z, r14.w\nderiv_rtx_fine r32.y, r32.x\nderiv_rty_fine r32.z, r32.x\nadd r7.y, r7.y, r32.y\nadd r7.z, r7.z, r32.z\nmul r7.yz, r7.xyzx, r15.wwww\nmul r14.xy, r14.xyxx, r26.yyyy\nadd r14.xy, r14.xyxx, r7.yzyy\n"), "{out}");
     // The lace from the snow height map (ground_tint.py `snow_lace`: k.y = r16.y smoothstepped between the levels into a.z = r6.z, the strongest of that and the
     // cracks in j.y = r15.y; no noise and no flakes), and the map's relief scaled by it (floors smooth, fragments rough) and by 1 - 0.7 thick (thick = r7.w, from the density in r6.y on entry to `snow_relief`: softer bend, no pillows, softer bend, blue hollows in v.w = r26.w).
     assert!(out.contains("mad_sat r6.z, r16.y, l(32.786885), l(0.377049)\nmad r15.z, r6.z, l(-2.000000), l(3.000000)\nmul r6.z, r6.z, r6.z\nmul r6.z, r6.z, r15.z\nmax r6.z, r6.z, r15.y\n"), "{out}");
@@ -517,6 +539,60 @@ fn star_lens_is_what_star_lens_py_makes() {
     }
     assert_eq!(STAR_LENS, fs::read_to_string(dir.join("edcas_star_lens.asm")).unwrap(), "cp scripts/ed-shader/edcas_star_lens.asm crates/client/shader_mods/");
     let _ = fs::remove_dir_all(&tmp);
+}
+
+/// The lines of Elite's star pixel shader the star veil goes by.
+const STAR_PS_SAMPLE: &str = "ps_5_0\ndcl_constantbuffer CB1[91], immediateIndexed\ndcl_resource_texture2d (float,float,float,float) t0\ndcl_resource_texture2d (float,float,float,float) t3\ndcl_input_ps linear v0.xyz\ndcl_input_ps linear v5.xy\ndcl_output o0.xyzw\ndcl_temps 6\nmax r0.xyz, r3.xywx, l(0.000000, 0.000000, 0.000000, 0.000000)\nmul o0.xyz, r0.xyzx, cb1[90].yyyy\nret\n";
+#[test]
+fn star_veil_dims_the_star_by_the_cloud_pictures_opacity_at_its_pixel() {
+    let text = star_veil(STAR_PS_SAMPLE).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    let at = |l: &str| lines.iter().position(|x| *x == l).unwrap_or_else(|| panic!("{l} is missing in\n{text}"));
+    // the pixel's place after the last input, the picture after the last resource, one more temporary
+    assert_eq!(at("dcl_input_ps_siv linear noperspective v6.xy, position"), at("dcl_input_ps linear v5.xy") + 1);
+    assert_eq!(at("dcl_resource_texture2d (float,float,float,float) t110"), at("dcl_resource_texture2d (float,float,float,float) t3") + 1);
+    assert!(text.contains("dcl_temps 7\n") && !text.contains("dcl_temps 6\n"));
+    // the opacity (the picture's alpha) of the half-size texel under the pixel, and the light times what is left
+    let mark = lines.iter().position(|l| l.starts_with(STAR_VEIL_MARK)).unwrap();
+    assert_eq!(lines[mark + 1], "mul r6.xy, v6.xyxx, l(0.500000, 0.500000, 0.000000, 0.000000)");
+    assert_eq!(lines[mark + 4], "ld_indexable(texture2d)(float,float,float,float) r6.x, r6.xyzw, t110.wxyz");
+    assert_eq!(lines[mark + 5], "add_sat r6.x, -r6.x, l(1.000000)");
+    assert_eq!(lines[mark + 6], "mul r0.xyz, r0.xyzx, r6.xxxx");
+    assert_eq!(lines[mark + 7], "mul o0.xyz, r0.xyzx, cb1[90].yyyy");
+    assert!(star_veil(&text).is_err(), "patched twice");
+    assert!(star_veil("ps_5_0\ndcl_temps 4\nret\n").is_err());
+    assert!(star_veil(&STAR_PS_SAMPLE.replace("dcl_input_ps linear v5.xy", "dcl_input_ps_siv linear noperspective v5.xy, position")).is_err());
+}
+
+#[test]
+fn star_veil_is_what_star_veil_py_makes() {
+    let Some(dir) = scripts_dir() else { return };
+    let tmp = std::env::temp_dir().join(format!("edcas-star-veil-{}", std::process::id()));
+    fs::create_dir_all(&tmp).unwrap();
+    fs::write(tmp.join("in.txt"), STAR_PS_SAMPLE).unwrap();
+    let Ok(out) = std::process::Command::new("python3").arg(dir.join("star_veil.py")).arg("--patch").arg(tmp.join("in.txt")).arg(tmp.join("out.txt")).output() else { return };
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(star_veil(STAR_PS_SAMPLE).unwrap(), fs::read_to_string(tmp.join("out.txt")).unwrap());
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn the_star_veils_copy_is_made_from_the_export_and_leaves_another_mods_file() {
+    let dir = std::env::temp_dir().join(format!("edcas-star-veil-copy-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join(FIXES)).unwrap();
+    fs::create_dir_all(dir.join("ShaderCache")).unwrap();
+    let copy = dir.join(FIXES).join(format!("{SKY_STARS_PS}-ps.txt"));
+    assert!(!make_star_veil(&dir), "no export yet");
+    fs::write(exported_path(&dir, SKY_STARS_PS), STAR_PS_SAMPLE).unwrap();
+    assert!(make_star_veil(&dir));
+    assert_eq!(fs::read_to_string(&copy).unwrap(), star_veil(STAR_PS_SAMPLE).unwrap());
+    assert!(star_veil_installed(&dir));
+    fs::write(&copy, "another mod's").unwrap();
+    assert!(make_star_veil(&dir));
+    assert_eq!(fs::read_to_string(&copy).unwrap(), "another mod's");
+    assert!(!star_veil_installed(&dir));
+    let _ = fs::remove_dir_all(&dir);
 }
 
 // ---- d3dx.ini
@@ -948,6 +1024,8 @@ fn export_ground_shaders(dir: &Path) {
     for h in GROUND_SHADERS {
         fs::write(exported_path(dir, h), GROUND).unwrap();
     }
+    // The sky's stars are drawn long before a landing: the star veil's export is there with the ground's.
+    fs::write(exported_path(dir, SKY_STARS_PS), STAR_PS_SAMPLE).unwrap();
 }
 
 /// A small made-up lighting shader in the shape of the sun pass: the sun's colour read twice.
@@ -1073,6 +1151,21 @@ fn star_light_tints_both_reads_of_the_suns_colour_once_after_the_declarations() 
     assert!(patched.contains("l(515, 0, 0, 0), t120.xyzw\nmul r4.x, r4.z, l(0.300000)\nfrc r4.x, r4.x\n") && patched.contains("sincos null, r4.xyz, r4.xyzx\n") && patched.contains("ld_indexable(texture1d)(float,float,float,float) r4.w, l(527, 0, 0, 0), t120.xxxx\nmov_sat r4.w, r4.w\n"), "{patched}");
 }
 
+/// A made-up sky pass with Elite's strength of the air's light in its end.
+fn with_air(sky: &str) -> String {
+    sky.replace("mul o0.xyz,", "mul r0.w, r0.w, cb1[24].x\nmul o0.xyz,")
+}
+
+#[test]
+fn the_sky_pass_keeps_its_air_in_analysis_mode() {
+    let sky = with_air(&SUN.replace("cb2[40]", "cb1[8]"));
+    let out = star_light(&sky, "cb1[8]").unwrap();
+    assert!(out.contains("t120.yxxx\nmax r3.w, r4.x, cb1[24].x\n") && out.contains("mul r0.w, r0.w, r3.w\n"), "{out}");
+    assert_eq!(out.matches("cb1[24].x").count(), 1, "read once, in our line: {out}");
+    // Only the sky pass: cb1[24] is something else in the others.
+    assert!(!star_light(&with_air(SUN), "cb2[40]").unwrap().contains("y527"));
+}
+
 /// `star_light.<function>(asm, arg)` of `scripts/ed-shader/star_light.py`, where python3 is.
 fn star_light_py(function: &str, asm: &str, arg: &str) -> Option<String> {
     let dir = scripts_dir()?;
@@ -1091,7 +1184,8 @@ fn star_light_py(function: &str, asm: &str, arg: &str) -> Option<String> {
 #[test]
 fn star_light_py_patches_as_the_port_does() {
     let sky = SUN.replace("cb2[40]", "cb1[8]");
-    for (asm, source) in [(SUN, "cb2[40]"), (sky.as_str(), "cb1[8]")] {
+    let air = with_air(&sky);
+    for (asm, source) in [(SUN, "cb2[40]"), (sky.as_str(), "cb1[8]"), (air.as_str(), "cb1[8]")] {
         let Some(py) = star_light_py("star_light", asm, source) else { return };
         assert_eq!(star_light(asm, source).unwrap(), py, "star_light.py and shader_mods::star_light differ on the made-up shader ({source})");
     }
@@ -1298,6 +1392,33 @@ fn the_ground_textures_are_kept_when_their_recipe_is_the_same() {
     assert!(steps.iter().any(|s| s.starts_with("Making")), "{steps:?}");
 }
 
+/// Which panel shader Elite takes depends on the graphics settings: one without the hook, and Cuppy never
+/// shows there (a player's report, 2026-12-29).
+#[test]
+fn cuppy_finds_its_place_with_every_panel_shader() {
+    let Some(dir) = scripts_dir() else { return };
+    let ini = fs::read_to_string(dir.join("edcas.ini")).unwrap();
+    for hash in HUD_PANEL_SHADERS.iter().chain(&HUD_PANEL_EXTRA) {
+        let hook = format!("[ShaderOverrideEdcasCuppyAnchor{}]\nhash = {hash}\nallow_duplicate_hash = overrule\npost run = CommandListEdcasCuppyAnchor\n", &hash[..8]);
+        assert!(ini.contains(&hook), "edcas.ini does not look for Cuppy's place at the panel shader {hash}");
+    }
+}
+
+/// The anti-aliasing's filter runs before the frame's first HUD draw, which is a panel shader's: one that the
+/// DLL or the ini does not know is shaken and smeared with the scene.
+#[test]
+fn the_anti_aliasing_knows_every_hud_shader() {
+    let Some(dir) = scripts_dir() else { return };
+    let ini = fs::read_to_string(dir.join("edcas.ini")).unwrap();
+    let dll = fs::read_to_string(dir.join("3dmigoto/params-file.patch")).unwrap();
+    let list = dll.split_once("static const UINT64 HUD[] = {").unwrap().1.split_once("};").unwrap().0;
+    for hash in HUD_PANEL_SHADERS.iter().chain(&HUD_PANEL_EXTRA).chain(&HUD_COLOUR_SHADERS) {
+        let hook = format!("[ShaderOverrideEdcasTaaHud{}]\nhash = {hash}\nallow_duplicate_hash = overrule\npre run = CommandListEdcasTaaPreHud\n", &hash[..8]);
+        assert!(ini.contains(&hook), "edcas.ini does not filter before the HUD shader {hash}");
+        assert!(list.contains(&format!("0x{hash}ULL")), "the DLL does not know the HUD shader {hash}");
+    }
+}
+
 #[test]
 fn hud_py_patches_as_the_port_does() {
     let Some(dir) = scripts_dir() else { return };
@@ -1422,7 +1543,7 @@ fn the_huds_copies_are_made_only_when_asked_and_never_over_another_mods_file() {
     assert_eq!(finish_game_shaders(&dir, target).unwrap().hud, Hud::Done);
     assert_eq!(fs::read_to_string(&target_copy).unwrap(), hologram(HUD_LINES, 541).unwrap());
     assert_eq!((HudWanted::SHIP_HOLOGRAM.shaders(), HudWanted::TARGET_HOLOGRAM.shaders()), (vec![HOLOGRAMS[0].shader], vec![HOLOGRAMS[1].shader]));
-    assert_eq!((HudWanted::ALL.shaders().len(), HudWanted::ALL.every().len()), (12, 15));
+    assert_eq!((HudWanted::ALL.shaders().len(), HudWanted::ALL.every().len()), (12, 12 + HUD_PANEL_EXTRA.len()));
 
     // A copy of client 0.43.187 (the fuel bar alone) is EDCAS's own and is made anew.
     fs::write(&copy, format!("{OLD_HUD_MARKER}: x533\nps_5_0\nret\n")).unwrap();
@@ -1752,8 +1873,16 @@ fn an_edcas_dll_from_before_the_kept_bytecode_is_outdated() {
     // The build of 0.43.366 reads the camera from the rows of Elite's build before 27235210.
     assert!(runtime_outdated(&dir), "a dll reading the old camera rows is outdated");
     new.extend(CAMERA_ROWS_DLL_MARK);
+    fs::write(dir.join("d3d11.dll"), &new).unwrap();
+    // The build of 0.43.558 has a clock of 16 ms steps.
+    assert!(runtime_outdated(&dir), "a dll with the coarse clock is outdated");
+    new.extend(SMOOTH_CLOCK_DLL_MARK);
     fs::write(dir.join("d3d11.dll"), new).unwrap();
     assert!(!runtime_outdated(&dir));
+    // The same text in the dll's source.
+    let Some(dir) = scripts_dir() else { return };
+    let patch = fs::read_to_string(dir.join("3dmigoto/params-file.patch")).unwrap();
+    assert!(patch.contains(std::str::from_utf8(SMOOTH_CLOCK_DLL_MARK).unwrap()));
 }
 
 #[test]
@@ -1789,6 +1918,9 @@ fn the_ship_kit_asks_for_the_dll_that_draws_it_and_nobody_else_is_offered_one() 
     assert!(lacks_ship_kit(&dir), "0.43.456's dll, which lost the kit in a jump: Update offered");
     assert_eq!(ship_kit_problem(&dir), None, "but it draws the kit");
     new.extend(SHIP_KIT_JUMP_DLL_MARK);
+    fs::write(dir.join("d3d11.dll"), &new).unwrap();
+    assert!(lacks_ship_kit(&dir), "0.43.566's dll, which left parts of the Mandalay's kits out: Update offered");
+    new.extend(SHIP_KIT_FLAPS_DLL_MARK);
     fs::write(dir.join("d3d11.dll"), new).unwrap();
     assert!(!lacks_ship_kit(&dir));
     assert_eq!(ship_kit_problem(&dir), None);
@@ -1800,6 +1932,7 @@ fn the_ship_kit_asks_for_the_dll_that_draws_it_and_nobody_else_is_offered_one() 
     let patch = fs::read_to_string(dir.join("3dmigoto/params-file.patch")).unwrap();
     assert!(patch.contains(std::str::from_utf8(SHIP_KIT_DLL_MARK).unwrap()));
     assert!(patch.contains(std::str::from_utf8(SHIP_KIT_JUMP_DLL_MARK).unwrap()));
+    assert!(patch.contains(std::str::from_utf8(SHIP_KIT_FLAPS_DLL_MARK).unwrap()));
     assert!(patch.contains("G->iniParams[540].x > 0.5f"));
 }
 
@@ -1811,6 +1944,7 @@ fn taa_dll() -> Vec<u8> {
     dll.extend(TAA_DLL_MARK);
     dll.extend(FAST_TURN_DLL_MARK);
     dll.extend(CAMERA_ROWS_DLL_MARK);
+    dll.extend(SMOOTH_CLOCK_DLL_MARK);
     dll
 }
 
@@ -2172,13 +2306,16 @@ fn the_export_is_on_only_while_something_switched_on_needs_a_game_shader() {
     // defaults themselves, not `Settings::default()`: that loads this machine's settings file,
     // where a HUD switch left on made `nothing` fail (2026-11-18).
     let mut g = crate::settings::game_graphics::GameGraphicsSettings::default();
-    (g.ground_tint, g.ground_detail, g.planet_dust, g.star_light) = (false, false, false, false);
+    (g.ground_tint, g.ground_detail, g.planet_dust, g.star_light, g.analysis_air) = (false, false, false, false, false);
     assert_eq!(Wanted::of(&g), nothing);
     g.planet_dust = true;
     assert_eq!(Wanted::of(&g), ground);
     (g.planet_dust, g.star_light) = (false, true);
     assert_eq!(Wanted::of(&g), star);
-    assert!(star_light_message(&StarLightShaders { made: 3, failed: vec![] }, false).contains("is off"));
+    // The air in analysis mode is in the star light's copy of the sky pass.
+    (g.star_light, g.analysis_air) = (false, true);
+    assert_eq!(Wanted::of(&g), star);
+    assert!(star_light_message(&StarLightShaders { made: 3, failed: vec![] }, false).contains("are off"));
 }
 
 #[test]

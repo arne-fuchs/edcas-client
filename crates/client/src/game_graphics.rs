@@ -125,7 +125,7 @@ pub const OPTIONS: &[GraphicsOption] = &[
         group: "Galaxy map",
         label: "Nebulae in low detail",
         help: "How many of the galaxy map's nebulae are drawn in low detail (the game's LowResNebulasCount).",
-        cost: "GPU: only while the galaxy map is open. VRAM: not measured.",
+        cost: "GPU: while the galaxy map is open. It also seems to count at each jump and while the game loads: high values can make both take minutes in or near a nebula. VRAM: not measured.",
         sections: &["GalaxyMap"],
         levels: GALAXY_MAP,
         key: "LowResNebulasCount",
@@ -139,7 +139,7 @@ pub const OPTIONS: &[GraphicsOption] = &[
         group: "Galaxy map",
         label: "Nebulae in high detail",
         help: "How many of the galaxy map's nebulae are drawn in high detail (the game's HighResNebulasCount). The game draws one.",
-        cost: "GPU: only while the galaxy map is open. VRAM: not measured; a nebula in high detail takes more than one in low detail.",
+        cost: "GPU: while the galaxy map is open. It also seems to count at each jump and while the game loads: high values can make both take minutes in or near a nebula. VRAM: not measured; a nebula in high detail takes more than one in low detail.",
         sections: &["GalaxyMap"],
         levels: GALAXY_MAP,
         key: "HighResNebulasCount",
@@ -153,7 +153,7 @@ pub const OPTIONS: &[GraphicsOption] = &[
         group: "Galaxy map",
         label: "Nebula samples, low detail",
         help: "Samples the galaxy map takes through a nebula in low detail (the game's LowResSamplesCount). More are smoother and slower.",
-        cost: "GPU: only while the galaxy map is open. The work goes with the count; players report that above about 100 it rises fast for little gain. VRAM: none.",
+        cost: "GPU: while the galaxy map is open. It also seems to count at each jump and while the game loads: high values can make both take minutes in or near a nebula. The work goes with the count; players report that above about 100 it rises fast for little gain. VRAM: none.",
         sections: &["GalaxyMap"],
         levels: GALAXY_MAP,
         key: "LowResSamplesCount",
@@ -167,7 +167,7 @@ pub const OPTIONS: &[GraphicsOption] = &[
         group: "Galaxy map",
         label: "Nebula samples, high detail",
         help: "Samples the galaxy map takes through a nebula in high detail (the game's HighResSamplesCount). More are smoother and slower.",
-        cost: "GPU: only while the galaxy map is open. The work goes with the count; players report that above about 100 it rises fast for little gain. VRAM: none.",
+        cost: "GPU: while the galaxy map is open. It also seems to count at each jump and while the game loads: high values can make both take minutes in or near a nebula. The work goes with the count; players report that above about 100 it rises fast for little gain. VRAM: none.",
         sections: &["GalaxyMap"],
         levels: GALAXY_MAP,
         key: "HighResSamplesCount",
@@ -181,7 +181,7 @@ pub const OPTIONS: &[GraphicsOption] = &[
         group: "Galaxy map",
         label: "Nebula size, low detail",
         help: "Resolution of a nebula in low detail in the galaxy map (the game's LowResNebulaDimensions). A report from 2016 says changing it made nebulae vanish; players change it in Odyssey.",
-        cost: "GPU: only while the galaxy map is open. VRAM: not measured; if a nebula is kept as a volume, each doubling takes eight times the memory.",
+        cost: "GPU: while the galaxy map is open. It also seems to count at each jump and while the game loads: high values can make both take minutes in or near a nebula. VRAM: not measured; if a nebula is kept as a volume, each doubling takes eight times the memory.",
         sections: &["GalaxyMap"],
         levels: GALAXY_MAP,
         key: "LowResNebulaDimensions",
@@ -195,7 +195,7 @@ pub const OPTIONS: &[GraphicsOption] = &[
         group: "Galaxy map",
         label: "Nebula size, high detail",
         help: "Resolution of a nebula in high detail in the galaxy map (the game's HighResNebulaDimensions). A report from 2016 says changing it made nebulae vanish; players change it in Odyssey.",
-        cost: "GPU: only while the galaxy map is open. VRAM: not measured; if a nebula is kept as a volume, each doubling takes eight times the memory.",
+        cost: "GPU: while the galaxy map is open. It also seems to count at each jump and while the game loads: high values can make both take minutes in or near a nebula. VRAM: not measured; if a nebula is kept as a volume, each doubling takes eight times the memory.",
         sections: &["GalaxyMap"],
         levels: GALAXY_MAP,
         key: "HighResNebulaDimensions",
@@ -265,7 +265,7 @@ pub const OPTIONS: &[GraphicsOption] = &[
         group: "Sky and planets",
         label: "Sky texture size",
         help: "Resolution of the galaxy in the background of space. 4096 is sharp on big screens.",
-        cost: "GPU: none while flying; the sky is drawn anew at each jump, which takes longer with a larger one. VRAM: about 12 MB at 2048, 48 MB at 4096 (counted in a capture), 190 MB at 8192.",
+        cost: "GPU: none while flying; the sky is drawn anew at each jump, which takes longer with a larger one, most of all in or near a nebula. VRAM: about 12 MB at 2048, 48 MB at 4096 (counted in a capture), 190 MB at 8192.",
         sections: &["GalaxyBackground"],
         levels: BACKGROUND,
         key: "TextureSize",
@@ -1040,6 +1040,15 @@ mod tests {
         assert_eq!(Kind::Row.normalize("0.2 0.5 1"), Ok("0.2, 0.5, 1".to_string()));
         assert!(Kind::Row.normalize("1, 0").is_err());
         assert_eq!(stars.range(), "1,000–128,000");
+    }
+
+    /// 2026-12-29: inside a nebula a jump took 126 s in place of about 20, with the graphics card at 99 % and the
+    /// processor idle; 50 nebulae in high detail, 552 and 276 samples, sizes 512 and 128, the sky at 8192.
+    #[test]
+    fn what_can_slow_a_jump_in_a_nebula_says_so() {
+        for o in OPTIONS.iter().filter(|o| o.id.starts_with("galaxy_map_nebula_s") || o.id.starts_with("galaxy_map_nebulae_") || o.id == "sky_texture") {
+            assert!(o.cost.contains("jump") && o.cost.contains("in or near a nebula"), "{}: {}", o.id, o.cost);
+        }
     }
 
     #[test]

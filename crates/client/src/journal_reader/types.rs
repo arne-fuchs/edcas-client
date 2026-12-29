@@ -56,6 +56,8 @@ pub struct BodyScan {
     pub surface_temperature: f32,
     pub surface_gravity: f32,
     pub tidal_lock: bool,
+    /// Seconds for one turn (`RotationPeriod`; negative when it turns backwards); 0 when not known (the server's bodies).
+    pub rotation_period: f32,
     pub volcanism: String,
     pub atmosphere: String,
     pub terraform_state: String,
@@ -626,12 +628,15 @@ impl StatusData {
     pub fn overheating(&self) -> bool { self.flag(20) }
     pub fn in_danger(&self) -> bool { self.flag(22) }
     pub fn being_interdicted(&self) -> bool { self.flag(23) }
+    pub fn in_main_ship(&self) -> bool { self.flag(24) }
     pub fn in_fighter(&self) -> bool { self.flag(25) }
     pub fn in_srv(&self) -> bool { self.flag(26) }
     pub fn analysis_mode(&self) -> bool { self.flag(27) }
     pub fn night_vision(&self) -> bool { self.flag(28) }
 
     pub fn on_foot(&self) -> bool { self.flag2(0) }
+    /// On foot under the open sky: `OnFootExterior`, not in a station, a hangar, a social space or a building.
+    pub fn on_foot_outside(&self) -> bool { self.flag2(0) && self.flag2(15) && !self.flag2(3) && !self.flag2(13) && !self.flag2(14) }
     pub fn in_taxi(&self) -> bool { self.flag2(1) }
 
     pub fn low_oxygen(&self) -> bool { self.flag2(6) }

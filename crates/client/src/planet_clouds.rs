@@ -25,6 +25,7 @@
 //! A trace gas makes less, a tidally locked body (long nights, §2.7) more.
 
 use crate::journal_reader::BodyScan;
+use crate::weather::{self, Weather};
 
 /// Gas constant, J/(mol K).
 const R: f64 = 8.314;
@@ -90,15 +91,20 @@ const BUFFERED_BASE_PER_K: f64 = 0.016;
 /// A slab's thickness in scale heights per share of Elite's shell it had (z505): 112 km / 45.8 km,
 /// so that 6 e's 0.1 stays its 11.2 km.
 const THICKNESS_SCALE_HEIGHTS: f64 = 112.0 / 45.84;
+/// A layer is no thicker than this scale height gives it: Mars's 11.1 km, so a deck of 2.7 km at most.
+///
+/// The thickness goes with the scale height, and on bodies of little gravity that is 20 to 46 km: a deck
+/// 5.1 km thick on Antliae Sector TY-S b3-3 1 (0.05 g, argon, 21 km), 11.2 km on 6 e. Drawn with the shapes
+/// of a thin layer, such a layer seen from inside its own height is a row of rounded, smeared lumps: four
+/// raters of four on pictures of the game named it first ("a cumulus bank, not a thin ice veil",
+/// 2026-12-26; `target/sheets/n26/v.jpg`). Client 0.43.520 held the thickness to what Mars's scale height
+/// gives (2.7 km), which is a limit no measurement sets. Branch deep-haze: the thickness is the body's own
+/// again, and the share of it beyond Mars's goes to the shader (`z508`), which draws that much of the layer
+/// as a deep haze of ice: no outlines, strata in place of lobes.
+const DEEP_FROM_SCALE_HEIGHT_M: f64 = 11_100.0;
 /// The main gas's high clouds sit this many scale heights up (§6.2: 5 to 8 H), or under the top of
 /// Elite's atmosphere where that is lower (the shader holds them there).
 const HIGH_BASE_SCALE_HEIGHTS: f64 = 5.0;
-
-/// The wind the clouds drift with, m/s, by regime (§5.5: Mars's mesospheric clouds 15 to 107 m/s;
-/// lower layers slower): the buffered deck 5 to 10, the veil 20 to 40, the main gas's high clouds 40
-/// to 80, each rising with the margin (the higher in its range the layer sits). Overhead that is
-/// 0.03 to 0.06 degrees a second at the heights phase 2 gives them: a drift, not a slide.
-const WIND_MS: [(Regime, f64, f64); 3] = [(Regime::Buffered, 5.0, 10.0), (Regime::Veil, 20.0, 40.0), (Regime::High, 40.0, 80.0)];
 
 /// The waves' amplitude at the bottom and the top of its range, and the heights (scale heights) where
 /// it reaches them (CLOUD-TYPES-PLAN.md phase 2; CLOUDS-RESEARCH.md §2.2: waves grow as the density falls).
@@ -441,6 +447,9 @@ pub struct Clouds {
     pub base_m: f32,
     /// `y501`: the slab's thickness, metres (the Thickness setting in it, as in `thickness`).
     pub thickness_m: f32,
+    /// `z508`: the share of that thickness beyond a layer of Mars's scale height (`DEEP_FROM_SCALE_HEIGHT_M`):
+    /// the shader draws that much of it as a deep haze of ice, not as taller clouds. 0 on Mars and below.
+    pub deep: f32,
     /// `z501`: the wind the clouds drift with, m/s (the shader's clock is `z515`); 0 = still.
     pub wind_ms: f32,
     /// `w501`: how strongly the cover follows the local time (1: 1.43 times `x503` at the terminator
@@ -467,6 +476,8 @@ pub struct Clouds {
     /// vertical path through a dense patch, and their wind (m/s). Cover 0 = none (also where the
     /// gravity, and so their height, is unknown).
     pub high: [f32; 4],
+    /// Rows 618 and 619: the wind's belts by latitude ([`belts`]).
+    pub belts: Belts,
     /// `x522` to `w522`, `x528` to `z528`: the photochemical haze, also over a sky without clouds.
     pub haze: Haze,
     /// `x529`, `y529`: the amplitude of the waves across the wind (undulatus, noctilucent bands and
@@ -519,7 +530,7 @@ pub struct Clouds {
 
 impl Clouds {
     /// No clouds. Only `x503` matters then; the writer leaves the others as they are.
-    pub const NONE: Clouds = Clouds { coverage: 0.0, size: 0.0, height: 0.0, brightness: 0.0, opacity: 0.0, slab_opacity: 0.0, thickness: 0.0, base_m: 0.0, thickness_m: 0.0, wind_ms: 0.0, local_time: 0.0, reddening: 0.0, scale_height_m: 0.0, shadows: false, air_depth: [0.0; 3], methane_kmam: 0.0, high: [0.0; 4], haze: Haze::NONE, waves: [0.0; 2], deck: [0.0; 2], virga: 0.0, smooth: 0.0, halo: 0.0, droplet_edges: 0.0, volumetric: false, streaks: 0.0, glow: 0.0, iridescence: 0.0, fog: 0.0, radius_m: 0.0, fog_depth_m: 0.0, softness: 0.0, frost: 0.0, lamp_glow: 0.0 };
+    pub const NONE: Clouds = Clouds { coverage: 0.0, size: 0.0, height: 0.0, brightness: 0.0, opacity: 0.0, slab_opacity: 0.0, thickness: 0.0, base_m: 0.0, deep: 0.0, thickness_m: 0.0, wind_ms: 0.0, local_time: 0.0, reddening: 0.0, scale_height_m: 0.0, shadows: false, air_depth: [0.0; 3], methane_kmam: 0.0, high: [0.0; 4], belts: Belts::ONE, haze: Haze::NONE, waves: [0.0; 2], deck: [0.0; 2], virga: 0.0, smooth: 0.0, halo: 0.0, droplet_edges: 0.0, volumetric: false, streaks: 0.0, glow: 0.0, iridescence: 0.0, fog: 0.0, radius_m: 0.0, fog_depth_m: 0.0, softness: 0.0, frost: 0.0, lamp_glow: 0.0 };
 
     /// The values file's lines. Without clouds that is `x503 = 0`, `x507 = 0` and `x521 = 0` alone: the other
     /// values are left as they were, so the file keeps the last clouds' look (or the defaults of
@@ -566,6 +577,7 @@ impl Clouds {
             ("w507", format!("{:.0}", self.radius_m)),
             ("y507", format!("{:.0}", self.fog_depth_m)),
             ("x508", format!("{:.3}", self.softness)),
+            ("z508", format!("{:.3}", self.deep)),
             ("x509", format!("{:.3}", self.frost)),
             ("w509", format!("{:.3}", self.lamp_glow)),
             ("x521", format!("{:.3}", self.high[0])),
@@ -581,6 +593,7 @@ impl Clouds {
             ("z530", format!("{:.3}", self.halo)),
             ("w530", format!("{:.3}", self.droplet_edges)),
         ])
+        .chain(self.belts.assignments())
         .chain(self.haze.assignments())
         .collect()
     }
@@ -590,16 +603,101 @@ impl Clouds {
     /// clouds' look, so none may stay from the last one: on a moon without clouds (Outorns EH-S
     /// d5-2 A 2 b, 425.6 km) its neighbour's 7,392.5 km radius and thick ammonia air stayed, and
     /// the dust haze took its sunlight's colour from that air (ed_frame133319, 2026-11-23).
-    fn body_assignments(&self) -> [(&'static str, String); 6] {
-        [
+    /// So the wind's belts (rows 618 and 619), which the dust blows in on every body, and the shade pass's switch
+    /// `z502`, which a dust storm's dimming of the ground needs too (the review of 2026-12-28: a cloudy planet's
+    /// belts and switch stayed on the next planet without clouds).
+    fn body_assignments(&self) -> Vec<(&'static str, String)> {
+        let mut rows = vec![
             ("y502", format!("{:.0}", self.scale_height_m)),
             ("x550", format!("{:.4}", self.air_depth[0])),
             ("y550", format!("{:.4}", self.air_depth[1])),
             ("z550", format!("{:.4}", self.air_depth[2])),
             ("w550", format!("{:.4}", self.methane_kmam)),
             ("w507", format!("{:.0}", self.radius_m)),
-        ]
+            ("z502", if self.shadows && self.volumetric { "1" } else { "0" }.to_string()),
+        ];
+        rows.extend(self.belts.assignments());
+        rows
     }
+}
+
+/// The most wind belts between the poles the shader takes (rows 618 and 619 hold seven turns and the count).
+pub const MAX_BELTS: usize = 7;
+
+/// How fast the weather's regions and a storm travel over the wind of the layer (the shader's `REGION_DRIFT`).
+pub const REGION_DRIFT: f64 = 0.35;
+
+/// The wind's belts by latitude, south pole to north pole (client 0.43.514; the second stage of the wind
+/// field, `edcas_clouds.hlsl` `setWind`). Inside a belt the clouds turn about the spin axis as one piece;
+/// `turn[b]` is how fast belt `b` turns against a layer whose wind blows east at its own speed on the
+/// equator (1, the one belt of 0.43.513), negative for a wind to the west.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Belts {
+    pub n: u8,
+    pub turn: [f32; MAX_BELTS],
+}
+
+impl Belts {
+    /// One belt round the whole planet, east at the layer's wind.
+    pub const ONE: Belts = Belts { n: 1, turn: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] };
+
+    fn assignments(&self) -> [(&'static str, String); 8] {
+        let t = |i: usize| format!("{:.3}", self.turn[i]);
+        [("x618", t(0)), ("y618", t(1)), ("z618", t(2)), ("w618", t(3)), ("x619", t(4)), ("y619", t(5)), ("z619", t(6)), ("w619", self.n.to_string())]
+    }
+
+    /// How fast the belt at the latitude `lat` (radians) turns against the layer's own turn; the edges as
+    /// the shader's `beltPlace` without its meander.
+    pub fn turn_at(&self, lat: f64) -> f64 {
+        let n = usize::from(self.n.max(1));
+        let b = (((lat / std::f64::consts::PI + 0.5) * n as f64).floor().max(0.0) as usize).min(n - 1);
+        f64::from(self.turn[b])
+    }
+
+    /// The wind's speed in belt `b` over the layer's own, east positive, at the belt's middle latitude.
+    pub fn speed(&self, b: usize) -> f64 {
+        f64::from(self.turn[b]) * belt_latitude(b, usize::from(self.n)).cos()
+    }
+}
+
+/// The middle latitude of belt `b` of `n`, radians, south negative.
+fn belt_latitude(b: usize, n: usize) -> f64 {
+    ((b as f64 + 0.5) / n as f64 - 0.5) * std::f64::consts::PI
+}
+
+/// How many belts a planet's wind falls into and how each blows, from its spin (`rotation_period_s`, the
+/// journal's, either sign), its radius (m) and the cloud layer's wind (m/s).
+///
+/// The count is the planet's width in Rhines scales: a jet is about pi sqrt(U / beta) wide, beta = 2 Omega / R
+/// on the equator, so pole to pole there is room for sqrt(2 Omega R / U) of them (Rhines 1975, "Waves and
+/// turbulence on a beta-plane"; Earth at 30 m/s: 5.6, its three cells a hemisphere; Mars 4; Jupiter at 50 m/s
+/// 22; Venus and Titan under 1, one wind round the whole planet). A slow or locked body so keeps the one belt
+/// it had, blowing east (superrotation, as on Venus and Titan).
+///
+/// With more than one, the belt next to the equator blows west at half the wind (the trades), the next one
+/// east at the full wind (the westerlies) and so on in turn, weaker towards the poles by the square root of
+/// the latitude's cosine (Earth's polar easterlies are about half its westerlies). The two hemispheres are the
+/// same; with an odd count one belt lies across the equator.
+pub fn belts(rotation_period_s: f32, radius_m: f32, wind_ms: f32) -> Belts {
+    let period = f64::from(rotation_period_s).abs();
+    let (radius, wind) = (f64::from(radius_m), f64::from(wind_ms));
+    if period <= 0.0 || radius <= 0.0 || wind <= 0.0 {
+        return Belts::ONE;
+    }
+    let omega = std::f64::consts::TAU / period;
+    let n = ((2.0 * omega * radius / wind).sqrt().round() as usize).clamp(1, MAX_BELTS);
+    if n == 1 {
+        return Belts::ONE;
+    }
+    let mut turn = [0.0; MAX_BELTS];
+    for (b, t) in turn.iter_mut().enumerate().take(n) {
+        // How many belts lie between this one and the equator.
+        let from_equator = if n % 2 == 1 { b.abs_diff((n - 1) / 2) } else if b >= n / 2 { b - n / 2 } else { n / 2 - 1 - b };
+        let cos = belt_latitude(b, n).cos();
+        let speed = if from_equator == 0 { -0.5 } else if from_equator % 2 == 1 { cos.sqrt() } else { -cos.sqrt() };
+        *t = (speed / cos) as f32;
+    }
+    Belts { n: n as u8, turn }
 }
 
 /// What makes a planet's photochemical haze (§4.2).
@@ -755,11 +853,25 @@ pub struct Forecast {
 impl Forecast {
     pub const AIRLESS: Forecast = Forecast { clouds: Clouds::NONE, source: Err(NoClouds::Airless), regime: None, high: None, droplets: false, smooth_veil: false };
 
+    /// The clouds to draw in `weather`: a storm's warm dust thins the low layers (the deck and the veil) and
+    /// its wind carries them faster. The main gas's high clouds stay: five scale heights up, over the
+    /// three a storm's dust reaches (CLOUDS-RESEARCH.md §6). The forecast itself, and so its words, is the
+    /// calm one.
+    pub fn in_weather(&self, weather: &Weather) -> Clouds {
+        let c = self.clouds;
+        match self.regime {
+            Some(Regime::Buffered | Regime::Veil) => {
+                Clouds { coverage: (f64::from(c.coverage) * weather.cloud_cover()) as f32, wind_ms: (f64::from(c.wind_ms) * weather.drift) as f32, ..c }
+            }
+            Some(Regime::High) | None => c,
+        }
+    }
+
     /// No clouds and no haze, but the body's own rows (Clouds::body_assignments): for the clouds
     /// switched off, so the dust haze still has the body's air.
     pub fn body_only(&self) -> Forecast {
         let c = &self.clouds;
-        let clouds = Clouds { radius_m: c.radius_m, scale_height_m: c.scale_height_m, air_depth: c.air_depth, methane_kmam: c.methane_kmam, ..Clouds::NONE };
+        let clouds = Clouds { radius_m: c.radius_m, scale_height_m: c.scale_height_m, air_depth: c.air_depth, methane_kmam: c.methane_kmam, belts: c.belts, ..Clouds::NONE };
         Forecast { clouds, ..Forecast::AIRLESS }
     }
 
@@ -983,6 +1095,7 @@ pub fn forecast(air: &Air, strength: f32) -> Forecast {
         thickness,
         base_m: (base_scale_heights * scale_height) as f32,
         thickness_m: (THICKNESS_SCALE_HEIGHTS * f64::from(thickness) * scale_height) as f32,
+        deep: (1.0 - DEEP_FROM_SCALE_HEIGHT_M / scale_height.max(DEEP_FROM_SCALE_HEIGHT_M)) as f32,
         wind_ms: wind(c.regime, c.margin) as f32,
         local_time: if c.regime == Regime::High { HIGH_LOCAL_TIME } else { LOCAL_TIME },
         reddening: if air.gravity_ms2 > 0.0 { (pressure / f64::from(air.gravity_ms2) / DENSE_COLUMN).clamp(0.01, 1.0) as f32 } else { 0.0 },
@@ -991,6 +1104,8 @@ pub fn forecast(air: &Air, strength: f32) -> Forecast {
         air_depth,
         methane_kmam,
         high: high_row,
+        // One belt until the body's spin and size are at hand (for_body).
+        belts: Belts::ONE,
         haze,
         // The waves need the layer's height in scale heights, so the gravity (none where unknown).
         waves: if scale_height > 0.0 {
@@ -1029,14 +1144,13 @@ pub fn forecast(air: &Air, strength: f32) -> Forecast {
     Forecast { clouds, source: Ok((label, m)), regime: Some(c.regime), high, droplets, smooth_veil }
 }
 
-/// The wind of a layer in `regime` at `margin` K above its frost point, m/s ([`WIND_MS`]).
+/// The wind of a layer in `regime` at `margin` K above its frost point, m/s ([`weather::in_layer`]).
 fn wind(regime: Regime, margin: f64) -> f64 {
-    let (_, slow, fast) = WIND_MS.iter().copied().find(|(r, ..)| *r == regime).unwrap_or((regime, 0.0, 0.0));
     let share = match regime {
         Regime::Buffered => margin / BUFFERED_MARGIN_K,
         Regime::Veil | Regime::High => (margin - BUFFERED_MARGIN_K) / (CLEAR_MARGIN_K - BUFFERED_MARGIN_K),
     };
-    slow + (fast - slow) * share.clamp(0.0, 1.0)
+    weather::in_layer(regime, share)
 }
 
 /// The share of the sky the main gas's high clouds cover, at the clear sky's edge (90 K over the frost
@@ -1078,6 +1192,7 @@ pub fn for_body(body: &BodyScan, strength: f32) -> Forecast {
     let mut forecast = air_forecast(body, strength);
     // The radius with or without clouds (Clouds::body_assignments).
     forecast.clouds.radius_m = body.radius;
+    forecast.clouds.belts = belts(body.rotation_period, body.radius, forecast.clouds.wind_ms);
     if forecast.clouds.haze.depth > 0.0 {
         forecast.clouds.haze.radius_m = body.radius;
     }

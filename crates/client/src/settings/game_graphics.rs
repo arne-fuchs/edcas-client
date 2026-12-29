@@ -18,6 +18,14 @@ pub struct GameGraphicsSettings {
     /// The overrides the player touched: opted in or out, and the value they set.
     #[serde(default)]
     pub options: BTreeMap<String, OverrideChoice>,
+    /// EDCAS keeps one line in `dxvk.conf` in the game folder that makes DXVK (Linux) read the game's
+    /// constant buffers faster ([`crate::dxvk_config`]). Off: its line is out of the file.
+    #[serde(default)]
+    pub dxvk_cached_buffers: bool,
+    /// EDCAS's 3DMigoto keeps the game's drawing thread on one of the processor's caches and the other threads
+    /// on the rest ([`crate::thread_placement`]). Off by default.
+    #[serde(default)]
+    pub thread_placement: bool,
     /// Tint the ground of the planet the commander is at after its makeup, through
     /// 3DMigoto (see [`crate::ground_tint`]).
     #[serde(default)]
@@ -69,6 +77,22 @@ pub struct GameGraphicsSettings {
     /// How thick the dust is, as a percent of what the planet's air works out to.
     #[serde(default = "default_full_percent")]
     pub planet_dust_strength: u16,
+    /// How high the lifted dust stands, as a percent of what the weather sets ([`crate::planet_dust`]).
+    #[serde(default = "default_full_percent")]
+    pub planet_dust_height: u16,
+    /// How much dust hangs between the gusts, as a percent of what the weather sets.
+    #[serde(default = "default_full_percent")]
+    pub planet_dust_steady: u16,
+    /// How many sand grains fly past a commander on foot or a ship low over the ground, as a percent of the tuned amount.
+    #[serde(default = "default_full_percent")]
+    pub planet_dust_grains: u16,
+    /// The aurora over the night side of planets that would have one: air, a magnetic field and a star's wind
+    /// (see [`crate::aurora`]).
+    #[serde(default = "default_true")]
+    pub planet_aurora: bool,
+    /// How bright the aurora is, as a percent of what works out for the planet.
+    #[serde(default = "default_full_percent")]
+    pub planet_aurora_strength: u16,
     /// How far away the dust drifting over the land is drawn, in kilometres.
     #[serde(default = "default_dust_reach")]
     pub planet_dust_reach_km: u16,
@@ -106,6 +130,10 @@ pub struct GameGraphicsSettings {
     /// keeping the last star's colour.
     #[serde(default = "default_true")]
     pub star_light_rainbow: bool,
+    /// Planets keep their air's light in analysis mode, where Elite turns it off (through the sky pass's
+    /// copies the star light makes, see [`crate::ground_tint::AIR_KEPT`]).
+    #[serde(default = "default_true")]
+    pub analysis_air: bool,
     /// EDCAS's black holes: the physical lens round a black hole and its accretion disc
     /// ([`crate::black_hole`]). Off: Elite's own lens and no disc, as without the shader mods.
     #[serde(default = "default_true")]
@@ -836,6 +864,11 @@ impl Default for GameGraphicsSettings {
             planet_dust: true,
             planet_dust_strength: default_full_percent(),
             planet_dust_reach_km: default_dust_reach(),
+            planet_dust_height: default_full_percent(),
+            planet_dust_steady: default_full_percent(),
+            planet_dust_grains: default_full_percent(),
+            planet_aurora: true,
+            planet_aurora_strength: default_full_percent(),
             planet_cloud_thickness: default_full_percent(),
             planet_cloud_softness: default_full_percent(),
             planet_canopy_frost: true,
@@ -844,6 +877,7 @@ impl Default for GameGraphicsSettings {
             star_light_percent: None,
             star_light_strength_before_default: None,
             star_light_rainbow: true,
+            analysis_air: true,
             black_holes: true,
             fuel_bar_spectrum_before_gauge: false,
             hud_colour: false,
@@ -863,6 +897,8 @@ impl Default for GameGraphicsSettings {
             planet_lamp_glow: default_lamp_glow(),
             post: PostEffects::default(),
             game_folder: String::new(),
+            dxvk_cached_buffers: false,
+            thread_placement: false,
         }
     }
 }

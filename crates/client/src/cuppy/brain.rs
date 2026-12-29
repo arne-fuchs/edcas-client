@@ -38,7 +38,9 @@
 //! rarest one (of finds the one worth most) speaks for all; a jump leaves the special planets
 //! behind, while finds and finished work are said of "that system" after it. What is sold comes in
 //! many small events, each with the sum so far: the sum is told once no more was added
-//! ([`SUM_SETTLES`]). In a menu, in combat and while docking or landing only
+//! ([`SUM_SETTLES`]). On a planet with several kinds of life the map, the samples and the codex entries only show
+//! on the face: one line sums them up when the ship leaves ([`Chronicle::is_visiting`]). For [`TOUCHDOWN`] after a
+//! landing nothing but a warning is said: most pilots are out of the seat two seconds later. In a menu, in combat and while docking or landing only
 //! warnings come through. The round numbers of the time together ([`super::memory`]) wait as
 //! milestones do ([`Brain::offer`]).
 //!
@@ -74,6 +76,7 @@ use super::knows::{Family, Knows, Level};
 use super::lines::{self, More, Topic, Turns, Variant};
 use super::lore::{self, Fact, Kin, Met, Sort, Subject};
 use super::memory::Mark;
+use super::sight::BLINK;
 use super::special::{Kind, Special};
 use super::who::{Cond, Habit, Side, Who};
 use super::work::money;
@@ -168,15 +171,22 @@ const TALE_WAITS: Duration = secs(6);
 /// Cuppy is back on the screen this long before it speaks; after boarding the HUD comes up first.
 const BACK: Duration = secs(2);
 const BOARDING: Duration = secs(5);
+/// After a touchdown most pilots leave the seat at once (126 landings: half of them within 2 s, all but one within
+/// 20): a line begun then is cut off.
+const TOUCHDOWN: Duration = secs(15);
 /// What was saved up while nobody saw Cuppy ([`Brain::saved`]): so many things at most. The first is told when the
 /// ordinary [`gap`] allows, the others this long after one another as long as the silence of the time out of sight
 /// pays for them, a gap each: an hour never holds more lines than the player's setting has room for.
 const SAVED_MOST: usize = 5;
 const SAVED_PAUSE: Duration = secs(30);
+/// A map, a sample or a codex entry is news for so long, the time out of sight counted: "4 probes for this planet"
+/// after a walk among its plants is old (the owner, 2026-12-29).
+const SMALL_FRESH: Duration = mins(5);
 /// And what happened out of sight is told within so long after Cuppy is back.
 const SAVED_FRESH: Duration = mins(20);
-/// A bubble that goes off the screen with less than this to stand was read.
-const UNREAD: Duration = secs(3);
+/// The end of [`bubble_time`]: the fade and the second for the files' way into the game. A bubble that goes off the
+/// screen before that was cut off, and its line is said again, also when it had been read already (the owner, 2026-12-29).
+const FADES: Duration = Duration::from_millis(1300);
 const TALE_FRESH: Duration = mins(12);
 /// Cuppy's own feelings are few: so long between two of them, and [`lines::TINT_RESTS`] between two of a kind.
 /// What it feels about a thing (a relic, a log) is said while it's in hand or not at all.
@@ -246,6 +256,9 @@ pub struct Flight {
     pub supercruise: bool,
     /// In witch space: the system in the data is the one left behind.
     pub jumping: bool,
+    /// On the ground, in a ship or a lander; and out of it, on foot.
+    pub landed: bool,
+    pub on_foot: bool,
     /// Under attack.
     pub danger: bool,
     /// A menu or map is open, there is a fight, or the ship is docking or landing.
@@ -281,6 +294,8 @@ impl Flight {
             drawn: None,
             supercruise: s.supercruise(),
             jumping: place.jump.is_some(),
+            landed: s.landed(),
+            on_foot: s.on_foot(),
             danger: s.in_danger(),
             busy: s.gui_focus != 0 || s.in_danger() || (s.hardpoints() && !s.analysis_mode()) || (s.landing_gear() && !s.docked() && !s.landed()),
             complete: Default::default(),
@@ -408,6 +423,8 @@ struct Note {
     /// Not worth a word after this long.
     fresh: Duration,
     born: Instant,
+    /// When it really happened: `born` stands still while nobody sees Cuppy.
+    happened: Instant,
     /// Its mood was shown already.
     shown: bool,
     /// Too ordinary for words: only its mood shows.
@@ -455,12 +472,17 @@ impl Note {
         let fades = weight == COMMENTARY || matches!(topic, Topic::Sampled | Topic::Stronghold | Topic::Slipping | Topic::PowerRank | Topic::UpgradeFinished | Topic::EffectApplied) || (topic.is_trade_work() && topic != Topic::BestSale);
         // (At a workshop the next roll follows within seconds, and may bring more to tell.)
         let sum = topic.is_of_workshop() || matches!(topic, Topic::Sold | Topic::BestSale | Topic::OreSold | Topic::Delivered | Topic::Vouchers | Topic::DataSold | Topic::SamplesSold);
-        Note { planet: None, more: More::default(), body: String::new(), system: String::new(), value: 0, burst, sum, topic, fact, weight, mood, strength, hold, fresh, born, shown: false, routine: false, fades }
+        Note { planet: None, more: More::default(), body: String::new(), system: String::new(), value: 0, burst, sum, topic, fact, weight, mood, strength, hold, fresh, born, happened: born, shown: false, routine: false, fades }
     }
 
     /// About this very moment, or the rock in front of the ship: soon it isn't true any more.
     fn passes(&self) -> bool {
         matches!(self.topic, Topic::StarExit | Topic::NeutronBoost | Topic::Motherlode | Topic::RichRock | Topic::Cracked)
+    }
+
+    /// Too long ago to speak of, or overtaken: who stands on the ground knows of its map and its life.
+    fn is_old(&self, now: Instant, down: bool) -> bool {
+        is_old(self.topic, self.happened, now, down)
     }
 
     /// The silence it wants before it. Finished work is worth less than a find: it waits half a gap more, so a busy
@@ -528,6 +550,8 @@ impl Note {
                 // In unknown space nearly every system is new: only a big one stays news.
                 return Note { routine: *bodies < SYSTEM_WORTH || new.is_none_or(|n| n == 0), fades: *bodies < BIG_SYSTEM, ..note };
             }
+            // Before any planet but the best: the next system's scans come soon after.
+            Moment::Visited { body, done } => return Note { body: body.clone(), value: 35, ..Note::new(Topic::Visit, done.clone(), FIND, now) },
             Moment::Sampled(species) => (Topic::Sampled, species.clone(), WORK),
             Moment::Codex(species) => (Topic::Codex, species.clone(), WORK),
             Moment::FirstLanding => (Topic::Landing, String::new(), ONCE),
@@ -602,6 +626,12 @@ impl Tale {
 const SYSTEM_WORTH: u32 = 3;
 const BIG_SYSTEM: u32 = 20;
 
+/// Whether something of this topic that `happened` then is old news ([`Note::is_old`]).
+fn is_old(topic: Topic, happened: Instant, now: Instant, down: bool) -> bool {
+    let small = matches!(topic, Topic::Mapped | Topic::Sampled | Topic::Codex);
+    small && now.duration_since(happened) > SMALL_FRESH || down && matches!(topic, Topic::Mapped | Topic::Life)
+}
+
 /// What Cuppy makes of a special planet, and how strongly.
 fn planet_face(kind: Kind) -> (Mood, f32) {
     match kind {
@@ -627,7 +657,7 @@ pub(super) fn mood_of(topic: Topic) -> Mood {
         t if t.is_trade_work() => WORK,
         Topic::StarExit | Topic::NeutronBoost | Topic::Rebuy | Topic::ShipBought | Topic::LongTrip | Topic::HomeGround | Topic::RivalGround => COMMENTARY,
         Topic::Stronghold => FIND,
-        Topic::NewWorld | Topic::Life => FIND,
+        Topic::NewWorld | Topic::Life | Topic::Visit => FIND,
         Topic::SystemAllNew | Topic::SystemDone | Topic::Mapped | Topic::Sampled | Topic::Codex | Topic::UpgradeFinished | Topic::EffectApplied | Topic::MaterialsReady => WORK,
         _ => FIRST,
     };
@@ -642,7 +672,14 @@ struct Cut {
     line: String,
     topic: Topic,
     at: Instant,
+    /// What it was made of, to say it in other words; `None`: these words are the only ones.
+    of: Option<Told>,
+    /// The mood it came with, and how strong.
+    face: Option<(Mood, f32)>,
 }
+
+/// What a line was made of: its fact, its planet, and what else was known.
+type Told = (String, String, More);
 
 /// What Cuppy does now.
 #[derive(Clone, Debug, PartialEq)]
@@ -667,7 +704,11 @@ pub struct Brain {
     silence: Duration,
     /// The last line's text while its bubble stands, and the line that went off the screen unread.
     last_words: String,
+    last_told: Option<Told>,
     cut: Option<Cut>,
+    /// The ship or the lander is off the ground, and since when it is down.
+    aloft: bool,
+    down: Option<Instant>,
     last_line: Option<Instant>,
     /// Until when the last line's bubble stands, and whose warning it is.
     bubble: Option<(Instant, Option<Warning>)>,
@@ -726,7 +767,10 @@ impl Brain {
             saved: Vec::new(),
             silence: Duration::ZERO,
             last_words: String::new(),
+            last_told: None,
             cut: None,
+            aloft: false,
+            down: None,
             last_line: None,
             bubble: None,
             reading: CuppyReading::Normal,
@@ -811,7 +855,8 @@ impl Brain {
         if self.hidden {
             self.back = Some(now + if f.away { BOARDING } else { BACK });
             if !was_hidden {
-                self.vanish(now);
+                // The game's own word comes late: the moment itself counts.
+                self.vanish(now, if f.drawn.is_some() { BLINK } else { Duration::ZERO });
             }
         }
         if self.hidden {
@@ -842,9 +887,10 @@ impl Brain {
             return Thought { mood: Mood::Idle, strength: 0.6, line: None };
         }
 
+        let settling = self.touches_down(now, f);
         let mut line = self.warn(now, talk, f, past.hull());
         let alarm = Warning::ALL.into_iter().zip(self.incidents).find(|(_, i)| i.face_until.is_some_and(|t| t > now)).map(|(w, _)| w);
-        if alarm.is_none() && !f.busy {
+        if alarm.is_none() && !f.busy && !settling {
             line = line
                 .or_else(|| self.say_again(now))
                 .or_else(|| self.tell(now, talk, told, true))
@@ -856,7 +902,7 @@ impl Brain {
             self.waiting = None;
         }
         let face = self.face.filter(|(_, _, until)| *until > now && !f.busy);
-        line = line.or_else(|| self.doze(now, talk, f, past, alarm.is_some() || face.is_some() || line_is_up(&self.bubble, now)));
+        line = line.or_else(|| self.doze(now, talk, f, past, settling || alarm.is_some() || face.is_some() || line_is_up(&self.bubble, now)));
         // A note of the leg brings its face along.
         let face = self.face.filter(|(_, _, until)| *until > now && !f.busy);
 
@@ -872,12 +918,24 @@ impl Brain {
         Thought { mood, strength, line }
     }
 
-    /// Cuppy goes off the screen: a line nobody could read to its end is said again later, and what
+    /// Whether the ship came down a moment ago. Boarding one that stands there is no touchdown.
+    fn touches_down(&mut self, now: Instant, f: &Flight) -> bool {
+        if !f.landed || f.on_foot {
+            self.aloft = !f.on_foot;
+            self.down = None;
+        } else if std::mem::take(&mut self.aloft) {
+            self.down = Some(now);
+        }
+        self.down.is_some_and(|t| now.duration_since(t) < TOUCHDOWN)
+    }
+
+    /// Cuppy went off the screen, `late` ago: a line whose bubble was cut off is said again later, and what
     /// waits for its turn is saved with what happens from now on.
-    fn vanish(&mut self, now: Instant) {
-        if self.bubble.is_some_and(|(until, warning)| warning.is_none() && now + UNREAD < until) {
+    fn vanish(&mut self, now: Instant, late: Duration) {
+        if self.bubble.is_some_and(|(until, warning)| warning.is_none() && now + FADES < until + late) {
             self.bubble = None;
-            self.cut = self.topic.map(|topic| Cut { line: std::mem::take(&mut self.last_words), topic, at: now });
+            let face = self.face.filter(|(_, _, until)| *until > now).map(|(mood, strength, _)| (mood, strength));
+            self.cut = self.topic.map(|topic| Cut { line: std::mem::take(&mut self.last_words), topic, at: now, of: self.last_told.take(), face });
         }
         if let Some(note) = self.waiting.take() {
             self.save(note, true);
@@ -915,9 +973,14 @@ impl Brain {
         }
     }
 
-    /// The line that went off the screen before it could be read, once more.
+    /// The line that went off the screen before it could be read, once more: with its face, and in other words
+    /// where there are some, as its beginning may have been read.
     fn say_again(&mut self, now: Instant) -> Option<String> {
-        let Cut { line, topic, .. } = self.cut.take()?;
+        let Cut { line, topic, of, face, .. } = self.cut.take()?;
+        self.face = face.map(|(mood, strength)| (mood, strength, now + secs(12)));
+        if let Some(again) = of.and_then(|(fact, body, more)| self.say_of(now, topic, &fact, &body, &more, None)) {
+            return Some(again);
+        }
         (self.topic, self.fact) = (Some(topic), None);
         self.show(now, &line, None);
         Some(line)
@@ -983,6 +1046,12 @@ impl Brain {
         if f.supercruise || f.jumping {
             self.bench = None;
         }
+        // What waits of a planet that will be summed up is no news of its own any more.
+        let summed_up = |t: Topic| past.is_visiting() && matches!(t, Topic::Mapped | Topic::Sampled | Topic::Codex);
+        let down = f.landed || f.on_foot;
+        self.waiting = self.waiting.take().filter(|n| !summed_up(n.topic) && !n.is_old(now, down));
+        self.saved.retain(|n| !summed_up(n.topic) && !n.is_old(now, down));
+        self.cut = self.cut.take().filter(|c| !summed_up(c.topic) && !is_old(c.topic, c.at, now, down));
         let bench = self.bench;
         self.tale = self.tale.take().filter(|t| wishes.lore && !t.is_over(now, f) && !(bench.is_some() && t.met.is_of_an_engineer()));
         let met = past.since(self.heard).filter_map(|m| if let Moment::Met(met) = m { Some(met.clone()) } else { None });
@@ -1014,7 +1083,7 @@ impl Brain {
                 }
                 let worth = if matches!(note.topic, Topic::HomeGround | Topic::RivalGround) { worth_a_word_of_ground } else { worth_a_word };
                 let said = note.topic.is_of_workshop() && bench.is_some_and(|b| b >= note.weight);
-                Note { routine: note.routine || said || (note.fades && !worth(past.times(m))), ..note }
+                Note { routine: note.routine || said || summed_up(note.topic) || (note.fades && !worth(past.times(m))), ..note }
             })
             .collect();
         self.heard = past.count();
@@ -1033,7 +1102,7 @@ impl Brain {
             }
             // A trade's routine only shows on the face and doesn't cost a waiting note its line. (An
             // explorer's does, as it always did: kept too, those lines made a tenth more an hour.)
-            if note.routine && (note.topic.is_trade_work() || note.topic.is_of_side() || note.topic.is_of_workshop()) && self.waiting.as_ref().is_some_and(|w| !w.routine) {
+            if note.routine && (note.topic.is_trade_work() || note.topic.is_of_side() || note.topic.is_of_workshop() || summed_up(note.topic)) && self.waiting.as_ref().is_some_and(|w| !w.routine) {
                 self.face = Some((note.mood, note.strength, now + note.hold));
                 continue;
             }
@@ -1263,7 +1332,9 @@ impl Brain {
     /// The same of a moment of which more is known than its fact.
     fn say_of(&mut self, now: Instant, topic: Topic, fact: &str, body: &str, more: &More, warning: Option<Warning>) -> Option<String> {
         let variant = self.turns.next(now, lines::variants(topic), &self.who, fact, more)?;
-        Some(self.spell(now, topic, variant, (fact, body, more), warning))
+        let line = self.spell(now, topic, variant, (fact, body, more), warning);
+        self.last_told = Some((fact.to_string(), body.to_string(), more.clone()));
+        Some(line)
     }
 
     fn put(&mut self, now: Instant, topic: Topic, variant: &'static Variant, fact: &str, body: &str, warning: Option<Warning>) -> String {
@@ -1284,6 +1355,7 @@ impl Brain {
         self.last_line = Some(now);
         self.bubble = Some((now + bubble_time(line, self.reading), warning));
         self.last_words = line.to_string();
+        self.last_told = None;
     }
 }
 
@@ -1912,7 +1984,7 @@ mod tests {
         let evening = |talk: CuppyTalk, minutes: u64| {
             let mut g = Game::new(talk);
             g.flight.away = true;
-            g.happens("ScanOrganic", SAMPLED);
+            g.live.push(life(3, 3));
             assert_eq!(g.said(0..60), []);
             g.happens("Disembark", "\"OnPlanet\":true");
             g.happens("Promotion", "\"Explore\":3");
@@ -1922,11 +1994,11 @@ mod tests {
         };
         // The weightiest first, of equals the older one; the silence out there pays for the others.
         let said = evening(CuppyTalk::Often, 30);
-        assert_eq!(said.iter().map(|s| s.1).collect::<Vec<_>>()[..3], [Topic::Footfall, Topic::Rank, Topic::Sampled], "{said:?}");
+        assert_eq!(said.iter().map(|s| s.1).collect::<Vec<_>>()[..3], [Topic::Footfall, Topic::Rank, Topic::Life], "{said:?}");
         assert!(said[0].0 == 4 && said[1].0 < 60 && said[2].0 < 120, "{said:?}");
         // A short walk pays for none: they come a gap apart, and none is lost.
         let said = evening(CuppyTalk::Sometimes, 3);
-        assert_eq!(said[..3], [(4, Topic::Footfall), (364, Topic::Rank), (904, Topic::Sampled)]);
+        assert_eq!(said[..3], [(4, Topic::Footfall), (364, Topic::Rank), (724, Topic::Life)]);
         assert_eq!(evening(CuppyTalk::WarningsOnly, 30), []);
     }
 
@@ -1964,8 +2036,12 @@ mod tests {
         assert_eq!(g.said(2..60), []);
         assert!(g.brain.was_cut_short(), "its bubble is taken back");
         g.flight.drawn = Some(true);
-        let again: Vec<(u64, String)> = (60..150).filter_map(|s| g.at(s).line.map(|l| (s, l))).collect();
-        assert_eq!(again, [(61, line)]);
+        g.at(60);
+        let again = g.at(61);
+        let other = again.line.expect("said again");
+        assert!(topic_of(&other) == Topic::Landing && other != line, "the same thing in other words: {other}");
+        assert_eq!(again.mood, Mood::Happy, "and with its face");
+        assert_eq!(g.said(62..150), []);
         assert!(!g.brain.was_cut_short());
         // One read to its end isn't.
         g.flight.drawn = Some(false);
@@ -1984,6 +2060,95 @@ mod tests {
         g.flight.jumping = true;
         g.at(9);
         assert!(!g.brain.was_cut_short());
+    }
+
+    #[test]
+    fn a_bubble_cut_off_just_before_it_fades_is_said_again() {
+        // The game tells it a second late, `Status.json` at once: the same moment on the screen counts.
+        for (by_the_game, late) in [(true, BLINK), (false, Duration::ZERO)] {
+            for (before_the_fade, again) in [(2000, true), (300, true), (-300, false)] {
+                let mut g = Game::new(CuppyTalk::Often);
+                g.flight.drawn = by_the_game.then_some(true);
+                g.happens("Touchdown", LAND);
+                let line = g.at(0).line.unwrap();
+                let fades = g.start + bubble_time(&line, CuppyReading::Normal) - FADES;
+                let gone = if before_the_fade > 0 { fades - Duration::from_millis(before_the_fade as u64) } else { fades + Duration::from_millis(-before_the_fade as u64) };
+                if by_the_game { g.flight.drawn = Some(false) } else { g.flight.screen = true }
+                g.flight.seq += 1;
+                let past = after(&g.past, &g.live);
+                g.brain.step(gone + late, g.wishes(), &g.flight, &past, &g.who, &g.told);
+                assert_eq!(g.brain.was_cut_short(), again, "{before_the_fade} ms before the fade, told by the game: {by_the_game}");
+            }
+        }
+    }
+
+    #[test]
+    fn nothing_but_a_warning_is_said_right_after_a_touchdown() {
+        let codex = |g: &mut Game| g.happens("CodexEntry", NEW_CODEX);
+        let mut g = voyager(CuppyTalk::Often);
+        g.at(0);
+        g.flight.landed = true;
+        codex(&mut g);
+        assert_eq!(g.said(1..60), [(16, Topic::Codex)]);
+        // Out of the seat at once: told after boarding, and the ship that stands there is no landing.
+        let mut g = voyager(CuppyTalk::Often);
+        g.at(0);
+        g.flight.landed = true;
+        codex(&mut g);
+        assert_eq!(g.said(1..3), []);
+        g.flight = Flight { landed: false, on_foot: true, away: true, ..g.flight };
+        assert_eq!(g.said(3..60), []);
+        g.flight = Flight { landed: true, on_foot: false, away: false, ..g.flight };
+        assert_eq!(g.said(60..100), [(64, Topic::Codex)]);
+        let mut g = voyager(CuppyTalk::Often);
+        g.at(0);
+        g.flight = Flight { landed: true, overheating: true, ..g.flight };
+        assert_eq!(g.said(1..3), [(1, Topic::Heat)]);
+    }
+
+    #[test]
+    fn what_was_done_long_ago_is_not_brought_up() {
+        let map = r#""BodyName":"X 3", "SystemAddress":42, "BodyID":3, "ProbesUsed":4, "EfficiencyTarget":6"#;
+        // Mapped from orbit, landed, a walk among the plants: back in the ship not a word of the probes.
+        for walk in [30, 1200] {
+            let mut g = voyager(CuppyTalk::Often);
+            g.live.push(world(3, &[super::super::chronicle::tests::UNMAPPED]));
+            g.happens("Touchdown", LAND);
+            assert_eq!(g.said(0..60).iter().map(|s| s.1).collect::<Vec<_>>(), [Topic::Landing]);
+            g.happens("SAAScanComplete", map);
+            assert_eq!(g.said(60..70), [], "its turn hasn't come");
+            g.flight = Flight { on_foot: true, away: true, ..g.flight };
+            g.said(70..70 + walk);
+            g.flight = Flight { on_foot: false, away: false, landed: true, ..g.flight };
+            assert!(!g.said(70 + walk..1500 + walk).iter().any(|s| s.1 == Topic::Mapped), "{walk}");
+        }
+        // A sample: told after a short time out of sight, not after a long one.
+        for (minutes, told) in [(4, true), (6, false)] {
+            let mut g = voyager(CuppyTalk::Often);
+            g.flight.away = true;
+            g.happens("ScanOrganic", SAMPLED);
+            g.said(0..60 * minutes);
+            g.flight.away = false;
+            assert_eq!(g.said(60 * minutes..60 * minutes + 600).iter().any(|s| s.1 == Topic::Sampled), told, "{minutes} minutes");
+        }
+    }
+
+    #[test]
+    fn work_on_a_planet_with_life_is_one_line_when_it_is_left() {
+        let mut g = voyager(CuppyTalk::Often);
+        g.live.push(world(3, &[super::super::chronicle::tests::UNMAPPED]));
+        g.live.push(life(3, 2));
+        assert_eq!(g.said(0..30).iter().map(|s| s.1).collect::<Vec<_>>(), [Topic::Life]);
+        // The map waits for its turn, and gives way once the work begins.
+        g.happens("SAAScanComplete", r#""BodyName":"X 3", "SystemAddress":42, "BodyID":3, "ProbesUsed":4, "EfficiencyTarget":6"#);
+        assert_eq!(g.said(30..60), []);
+        g.happens("ScanOrganic", SAMPLED);
+        assert_eq!(g.at(60).mood, Mood::Happy, "the face shows it");
+        let quiet: Vec<_> = g.said(61..900).into_iter().filter(|s| matches!(s.1, Topic::Mapped | Topic::Sampled)).collect();
+        assert_eq!(quiet, []);
+        g.happens("StartJump", r#""JumpType":"Supercruise""#);
+        let line = (900..1100).find_map(|s| g.at(s).line).unwrap();
+        assert!(topic_of(&line) == Topic::Visit && line.contains("1 of 2 kinds of life sampled") && line.to_lowercase().contains("a first map") && line.to_lowercase().contains("planet 3"), "{line}");
     }
 
     #[test]
@@ -2254,8 +2419,8 @@ mod tests {
 
     #[test]
     fn a_find_waits_for_the_gap_and_finished_work_half_a_gap_more() {
-        for (what, fields, when) in [("Scan", world(3, &[NEW, WATER]), 360), ("CodexEntry", ev(0, "CodexEntry", NEW_CODEX), 540)] {
-            let mut g = voyager(CuppyTalk::Sometimes);
+        for (what, fields, when) in [("Scan", world(3, &[NEW, WATER]), 120), ("CodexEntry", ev(0, "CodexEntry", NEW_CODEX), 180)] {
+            let mut g = voyager(CuppyTalk::Often);
             g.happens("Touchdown", LAND);
             assert_eq!(g.said(0..10), [(0, Topic::Landing)]);
             g.live.push(fields);

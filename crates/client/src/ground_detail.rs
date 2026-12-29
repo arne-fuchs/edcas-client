@@ -280,13 +280,18 @@ fn cavity(height: &[f64], size: usize, metres: f64, scale: f64) -> Grid {
 // ------------------------------------------------------------------ features
 
 /// Stones' shape: `crown` rounds the top (1.5 facets, 2.5 a boulder), `faces` their range.
+/// `top` (lo, hi) breaks each stone off at that share of its height, the break tilted, so the faces do not meet in
+/// one point; `rough` roughens the faces by that share of the height; `solid` lets the higher stone hide the lower.
 struct Shape {
     ridge: f64,
     crown: f64,
     faces: (usize, usize),
+    top: Option<(f64, f64)>,
+    rough: f64,
+    solid: bool,
 }
 
-const FACETED: Shape = Shape { ridge: 0.5, crown: 1.5, faces: (5, 8) };
+const FACETED: Shape = Shape { ridge: 0.5, crown: 1.5, faces: (5, 8), top: None, rough: 0.0, solid: false };
 
 /// Stones at (px, py) pixels of `radius` metres each, half buried: angular, elongated at random
 /// angles, rising to a ridge. `tone` is each one's darkness (negative = lighter), `bury` (0..1)
@@ -301,6 +306,13 @@ fn stones(rng: &mut Rng, size: usize, metres: f64, px: &[f64], py: &[f64], radiu
     let faces: Vec<usize> = rng.below(count, shape.faces.1 - shape.faces.0 + 1).iter().map(|f| shape.faces.0 + f).collect();
     let jitter_n = rng.uniform(count * 8);
     let jitter_h = rng.uniform(count * 8);
+    let (mut cut, mut lean, mut lean_at) = (Vec::new(), Vec::new(), Vec::new());
+    if let Some((lo, hi)) = shape.top {
+        cut = rng.uniform(count).iter().map(|u| lo + (hi - lo) * u).collect();
+        lean = rng.uniform(count).iter().map(|u| 0.35 * u).collect();
+        lean_at = rng.uniform(count).iter().map(|u| u * 2.0 * PI).collect();
+    }
+    let field = if shape.rough > 0.0 { band_noise(rng, size, size as f64 / 48.0, size as f64 / 5.0, 1.0) } else { Vec::new() };
     let n = size as i64;
     for i in 0..count {
         let r = radius[i] * size as f64 / metres;
@@ -326,8 +338,29 @@ fn stones(rng: &mut Rng, size: usize, metres: f64, px: &[f64], py: &[f64], radiu
                 let inside = d < 1.0;
                 let ring = if inside { 0.0 } else { clip((1.35 - d) / 0.35, 0.0, 1.0) };
                 let at = (y.rem_euclid(n) * n + x.rem_euclid(n)) as usize;
-                let value = if inside { tone[i] * clip((1.0 - d) * 6.0, 0.0, 1.0) } else { shade[at].max(0.25 * ring) };
-                let rise = shape.ridge * bury.map_or(1.0, |b| b[i]) * radius[i] * clip(1.0 - d.max(0.0).powf(shape.crown), 0.0, 1.0);
+                let mut body = clip(1.0 - d.max(0.0).powf(shape.crown), 0.0, 1.0);
+                if shape.top.is_some() {
+                    body = body.min(clip(cut[i] + lean[i] * (u * lean_at[i].cos() + w * lean_at[i].sin()) / r, 0.2, 1.0));
+                }
+                if shape.rough > 0.0 {
+                    body *= 1.0 + shape.rough * field[at];
+                }
+                let rise = shape.ridge * bury.map_or(1.0, |b| b[i]) * radius[i] * body;
+                let own = tone[i] * clip((1.0 - d) * 6.0, 0.0, 1.0);
+                let value = if shape.solid {
+                    let under = height[at];
+                    if inside && rise >= under {
+                        own
+                    } else if inside || under > 0.0 {
+                        shade[at]
+                    } else {
+                        shade[at].max(0.25 * ring)
+                    }
+                } else if inside {
+                    own
+                } else {
+                    shade[at].max(0.25 * ring)
+                };
                 writes.push((at, f32r(value), f32r(rise)));
             }
         }
@@ -424,12 +457,16 @@ struct CraterSpec {
     ejecta: bool,
     age: (f64, f64),
     bowl: f64,
+    /// Only craters fresher than this uncover bright soil, rising to full at 1 (None: every crater by its freshness squared).
+    halo_from: Option<f64>,
+    /// How far the outline leaves the circle (an ellipse and a three-lobed term, each crater's own).
+    wobble: f64,
 }
 
 impl CraterSpec {
     /// Simple craters 0.2 deep and 0.036 high (Pike 1977), a saturated surface (exponent 2).
     fn new(diameter: (f64, f64)) -> Self {
-        CraterSpec { diameter, exponent: 2.0, depth: 0.2, rim: 0.036, ejecta: true, age: (0.3, 1.0), bowl: 1.0 }
+        CraterSpec { diameter, exponent: 2.0, depth: 0.2, rim: 0.036, ejecta: true, age: (0.3, 1.0), bowl: 1.0, halo_from: None, wobble: 0.0 }
     }
 }
 
@@ -451,6 +488,13 @@ fn craters(rng: &mut Rng, size: usize, metres: f64, count: usize, spec: &CraterS
     let count = px.len();
     let dia = power_radii(rng, count, spec.diameter.0, spec.diameter.1, spec.exponent);
     let fresh: Vec<f64> = rng.uniform(count).iter().map(|u| spec.age.0 + (spec.age.1 - spec.age.0) * u * u).collect();
+    // The outlines' turns are drawn only when there is a wobble, as the script does.
+    let (turn2, turn3): (Vec<f64>, Vec<f64>) = if spec.wobble != 0.0 {
+        let turn2 = rng.uniform(count).iter().map(|u| u * PI).collect();
+        (turn2, rng.uniform(count).iter().map(|u| u * 2.0 * PI).collect())
+    } else {
+        (Vec::new(), Vec::new())
+    };
     let n = size as i64;
     for i in 0..count {
         let r = dia[i] / 2.0 * size as f64 / metres;
@@ -458,13 +502,22 @@ fn craters(rng: &mut Rng, size: usize, metres: f64, count: usize, spec: &CraterS
         let span = (r * reach) as i64 + 2;
         let (x0, y0) = (px[i] as i64 - span, py[i] as i64 - span);
         let profile = crater_profile(spec.rim * dia[i] * fresh[i], spec.depth * dia[i] * fresh[i].powf(1.3), spec.ejecta, spec.bowl, 0.04 + 0.3 * (1.0 - fresh[i]));
+        let strength = match spec.halo_from {
+            None => fresh[i] * fresh[i],
+            Some(from) => clip((fresh[i] - from) / (1.0 - from), 0.0, 1.0),
+        };
         let mut writes = Vec::new();
         for y in y0..=(py[i] as i64 + span) {
             for x in x0..=(px[i] as i64 + span) {
-                let rho = ((x as f64 - px[i]).powi(2) + (y as f64 - py[i]).powi(2)).sqrt() / r;
+                let (dx, dy) = (x as f64 - px[i], y as f64 - py[i]);
+                let mut rho = (dx.powi(2) + dy.powi(2)).sqrt() / r;
+                if spec.wobble != 0.0 {
+                    let theta = dy.atan2(dx);
+                    rho *= 1.0 + spec.wobble * (2.0 * (theta - turn2[i])).cos() + 0.5 * spec.wobble * (3.0 * theta + turn3[i]).cos();
+                }
                 let at = (y.rem_euclid(n) * n + x.rem_euclid(n)) as usize;
                 let keep = if rho < 1.0 { rho.powi(4) } else { 1.0 };
-                let glow = fresh[i] * fresh[i] * clip((2.2 - rho) / 1.2, 0.0, 1.0);
+                let glow = strength * clip((2.2 - rho) / 1.2, 0.0, 1.0);
                 writes.push((at, height[at] * keep + interp(&profile, rho), bright[at].max(glow)));
             }
         }
@@ -493,50 +546,6 @@ struct Cells {
 }
 
 impl Cells {
-    fn new(rng: &mut Rng, size: usize, n: usize) -> Self {
-        let jitter = 0.8;
-        let jx = rng.uniform(n * n);
-        let jy = rng.uniform(n * n);
-        let seed_x: Vec<f64> = (0..n * n).map(|i| ((i % n) as f64 + 0.5 + jitter * (jx[i] - 0.5)) * size as f64 / n as f64).collect();
-        let seed_y: Vec<f64> = (0..n * n).map(|i| ((i / n) as f64 + 0.5 + jitter * (jy[i] - 0.5)) * size as f64 / n as f64).collect();
-        let total = size * size;
-        let (mut d1, mut d2) = (vec![f64::INFINITY; total], vec![f64::INFINITY; total]);
-        let (mut i1, mut i2) = (vec![0usize; total], vec![0usize; total]);
-        let (mut ox, mut oy) = (vec![0.0; total], vec![0.0; total]);
-        let ni = n as i64;
-        for oy_cell in -1..=1i64 {
-            for ox_cell in -1..=1i64 {
-                for y in 0..size {
-                    let py = y as f64 + 0.5;
-                    let cyp = (py * n as f64 / size as f64) as i64;
-                    let (gy, wy) = (cyp + oy_cell, (cyp + oy_cell).rem_euclid(ni));
-                    for x in 0..size {
-                        let px = x as f64 + 0.5;
-                        let cxp = (px * n as f64 / size as f64) as i64;
-                        let (gx, wx) = (cxp + ox_cell, (cxp + ox_cell).rem_euclid(ni));
-                        let seed = (wy * ni + wx) as usize;
-                        let dx = px - (seed_x[seed] + gx.div_euclid(ni) as f64 * size as f64);
-                        let dy = py - (seed_y[seed] + gy.div_euclid(ni) as f64 * size as f64);
-                        let d = dx * dx + dy * dy;
-                        let at = y * size + x;
-                        if d < d1[at] {
-                            d2[at] = d1[at];
-                            i2[at] = i1[at];
-                            ox[at] = dx;
-                            oy[at] = dy;
-                            d1[at] = d;
-                            i1[at] = seed;
-                        } else if d < d2[at] {
-                            d2[at] = d;
-                            i2[at] = seed;
-                        }
-                    }
-                }
-            }
-        }
-        Cells { size, stride: n * n, n, f1: d1.iter().map(|d| d.sqrt()).collect(), f2: d2.iter().map(|d| d.sqrt()).collect(), i1, i2, dx: ox, dy: oy }
-    }
-
     /// Cells of mixed sizes round randomly scattered seeds, periodic (port of `Scatter`: the lava's
     /// and the ice's polygons on a jittered grid lined up as a grid): seeds are thrown at random with a
     /// size factor of 0.55 to 2.05 and kept where they keep their distance to the kept ones. Returns
@@ -640,42 +649,89 @@ fn cracks(cells: &Cells, metres: f64, share: f64, width: f64, depth: f64, lip: f
 }
 
 /// Wind ripples, crests across x, `waves` per tile: a gentle windward and a steep lee side,
-/// meandering by `sinuous` wavelengths, dying out in patches. Height in metres.
-fn ripples(rng: &mut Rng, size: usize, waves: f64, sinuous: f64, height: f64, lee: f64) -> Grid {
+/// meandering by `sinuous` wavelengths, dying out in patches. `forks`: so many pairs of crest
+/// defects (a crest that forks and one that ends a little along it): each turns the phase once
+/// round its point, and a window takes the pair's turn to zero within 2.5 gaps. `calm`: a crest tapers to its end,
+/// and about half the ground stays plain between the rippled drifts. Height in metres.
+#[allow(clippy::too_many_arguments)]
+fn ripples(rng: &mut Rng, size: usize, waves: f64, sinuous: f64, height: f64, lee: f64, forks: usize, calm: bool) -> Grid {
     let warp = band_noise(rng, size, 1.0, 4.0, 1.0);
-    let dies = band_noise(rng, size, 1.0, 3.0, 1.0);
+    let sz = size as f64;
+    let mut phase: Grid = (0..size * size).map(|at| waves * ((at % size) as f64 / sz) + sinuous * warp[at]).collect();
+    let mut taper: Grid = vec![1.0; size * size];
+    let reach = 0.6 * sz / waves;
+    if forks > 0 {
+        let fx: Vec<f64> = rng.uniform(forks).iter().map(|u| u * sz).collect();
+        let fy: Vec<f64> = rng.uniform(forks).iter().map(|u| u * sz).collect();
+        let gap: Vec<f64> = rng.uniform(forks).iter().map(|u| (1.0 + 2.0 * u) * sz / waves).collect();
+        for i in 0..forks {
+            let h = 0.5 * gap[i];
+            for (at, p) in phase.iter_mut().enumerate() {
+                let dx = (at % size) as f64 + 0.5 - fx[i];
+                let dy = (at / size) as f64 + 0.5 - fy[i];
+                let dx = dx - sz * (dx / sz + 0.5).floor();
+                let dy = dy - sz * (dy / sz + 0.5).floor();
+                let turn = (2.0 * h * dx).atan2(dx * dx + dy * dy - h * h) / (2.0 * PI);
+                *p += turn * (1.0 - smooth01((dx.hypot(dy) / gap[i] - 1.2) / 1.3));
+                if calm {
+                    taper[at] *= (1.0 - (-(dx * dx + (dy - h).powi(2)) / (reach * reach)).exp()) * (1.0 - (-(dx * dx + (dy + h).powi(2)) / (reach * reach)).exp());
+                }
+            }
+        }
+    }
+    let dies = band_noise(rng, size, 1.0, if calm { 2.0 } else { 3.0 }, 1.0);
     (0..size * size)
         .map(|at| {
-            let x = (at % size) as f64 / size as f64;
-            let phase = (waves * x + sinuous * warp[at]).rem_euclid(1.0);
+            let phase = phase[at].rem_euclid(1.0);
             let tri = if phase < 1.0 - lee { phase / (1.0 - lee) } else { (1.0 - phase) / lee };
             let profile = 0.5 - 0.5 * (PI * tri).cos();
-            f32r(profile * clip(0.75 + 0.5 * dies[at], 0.0, 1.0) * height)
+            let patch = if calm { smooth01(0.55 + 0.4 * dies[at]) } else { clip(0.75 + 0.5 * dies[at], 0.0, 1.0) };
+            f32r(profile * taper[at] * patch * height)
         })
         .collect()
 }
 
-/// Pahoehoe ropes: arcs round a point behind each lobe (cells of n x n), `wavelength` metres
-/// apart; a third of the lobes are smooth. Height in metres.
-fn ropes(rng: &mut Rng, size: usize, metres: f64, n: usize, wavelength: (f64, f64), height: f64) -> Grid {
-    let cells = Cells::new(rng, size, n);
-    let per = n * n;
-    let angle: Vec<f64> = rng.uniform(per).iter().map(|u| u * 2.0 * PI).collect();
-    let behind: Vec<f64> = rng.uniform(per).iter().map(|u| 0.4 + 1.2 * u).collect();
-    let length: Vec<f64> = rng.uniform(per).iter().map(|u| (wavelength.0 + (wavelength.1 - wavelength.0) * u) * size as f64 / metres).collect();
-    let smooth = rng.uniform(per);
-    let strength = rng.uniform(per);
-    let amount: Vec<f64> = (0..per).map(|i| if smooth[i] < 0.33 { 0.0 } else { 0.5 + 0.5 * strength[i] }).collect();
-    let cell_px = size as f64 / n as f64;
-    (0..size * size)
-        .map(|at| {
-            let c = cells.i1[at];
-            let (cx, cy) = (angle[c].cos() * behind[c] * cell_px, angle[c].sin() * behind[c] * cell_px);
-            let phase = (cells.dx[at] - cx).hypot(cells.dy[at] - cy) / length[c];
-            let fade = clip(cells.edge(at) / (0.2 * cell_px), 0.0, 1.0);
-            (0.5 - 0.5 * (2.0 * PI * phase).cos()) * amount[c] * fade * height
-        })
-        .collect()
+/// The value under which the share `q` of `a` lies, between two values in a straight line (numpy's
+/// `quantile`, also in how it rounds).
+fn quantile(a: &[f64], q: f64) -> f64 {
+    let mut sorted = a.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    let at = q * (sorted.len() - 1) as f64;
+    let lo = (at.floor() as usize).min(sorted.len() - 1);
+    let hi = (lo + 1).min(sorted.len() - 1);
+    let t = at - lo as f64;
+    let (x, y) = (sorted[lo], sorted[hi]);
+    if t >= 0.5 {
+        y - (y - x) * (1.0 - t)
+    } else {
+        x + (y - x) * t
+    }
+}
+
+/// The share of the places `clustered` keeps outside the fields.
+const STRAY: f64 = 0.06;
+
+/// The places (pixels) that lie where a band noise (`lo` to `hi` cycles per tile) is in its upper
+/// `share`, and a few strays: fields of stones with bare ground between.
+fn clustered(rng: &mut Rng, size: usize, px: &[f64], py: &[f64], share: f64, lo: f64, hi: f64) -> (Vec<f64>, Vec<f64>) {
+    let field = band_noise(rng, size, lo, hi, 1.0);
+    let cut = quantile(&field, 1.0 - share);
+    let stray = rng.uniform(px.len());
+    let n = size as i64;
+    let keep = |i: usize| field[((py[i] as i64).rem_euclid(n) * n + (px[i] as i64).rem_euclid(n)) as usize] > cut || stray[i] < STRAY;
+    let kept: Vec<usize> = (0..px.len()).filter(|&i| keep(i)).collect();
+    (kept.iter().map(|&i| px[i]).collect(), kept.iter().map(|&i| py[i]).collect())
+}
+
+/// Grains and crumbs of all sizes, stronger in patches: three bands of noise (16 to 64, 64 to 200 and 200 cycles
+/// per tile upward), weighted 0.5, 0.3, 0.2, times a patch field that falls to `calm`. Height in metres, `amount`
+/// the standard deviation where it is strongest.
+fn grain(rng: &mut Rng, size: usize, amount: f64, calm: f64) -> Grid {
+    let a = band_noise(rng, size, 16.0, 64.0, 1.0);
+    let b = band_noise(rng, size, 64.0, 200.0, 1.0);
+    let c = band_noise(rng, size, 200.0, (size / 2) as f64, 1.0);
+    let field = band_noise(rng, size, 1.0, 5.0, 1.0);
+    (0..size * size).map(|i| f32r(amount * (0.5 * a[i] + 0.3 * b[i] + 0.2 * c[i]) * (calm + (1.0 - calm) * smooth01(0.5 + 0.6 * field[i])))).collect()
 }
 
 /// The height's slopes along x and y (metres per metre), wrapping round, as 0..1.
@@ -1035,45 +1091,53 @@ fn sand(rng: &mut Rng, size: usize, psize: usize) -> Look {
     let (px, py) = random_places(rng, size, 2500);
     let radius = radii(rng, 2500, 0.002, 0.003, 3.0);
     let tone = tones(rng, 2500, 0.7, 0.9);
-    let (granules, _) = stones(rng, size, SMALL, &px, &py, &radius, &tone, None, &FACETED);
-    let impact = ripples(rng, size, 25.0, 0.15, 0.005, 0.25);
-    let drag = ripples(rng, size, 22.0, 0.3, 0.02, 0.3);
+    let (granules, _) = stones(rng, size, SMALL, &px, &py, &radius, &tone, None, &Shape { crown: 2.5, solid: true, ..FACETED });
+    // The larger ripples run on without forks (a pair of forks closed them into eye-shaped loops).
+    let impact = ripples(rng, size, 25.0, 0.25, 0.005, 0.35, 14, true);
+    let drag = ripples(rng, size, 22.0, 0.22, 0.02, 0.35, 0, true);
     let speckle = speckle(rng, size);
     // Granules darken, coarse grains on the impact ripples' crests a little; mean back to 0.5.
     let g: Grid = (0..size * size).map(|i| 0.5 - 0.3 * granules[i] - 6.0 * impact[i]).collect();
     let shift = 0.5 - mean(&g);
     let g: Grid = g.iter().map(|v| clip(v + shift, 0.0, 1.0)).collect();
     let b = to_unit(&scaled(&drag, -1.0), 3.0);
-    let (qx, qy) = grid_places(rng, psize, 900);
-    let radius = radii(rng, qx.len(), 0.008, 0.032, 3.0);
+    // The pebbles in fields with bare sand between.
+    let (qx, qy) = grid_places(rng, psize, 3600);
+    let (qx, qy) = clustered(rng, psize, &qx, &qy, 0.4, 1.0, 5.0);
+    let radius = power_radii(rng, qx.len(), 0.007, 0.09, 2.2);
     let tone = tones(rng, qx.len(), 0.7, 0.9);
-    let (shade, height) = stones(rng, psize, PEBBLES, &qx, &qy, &radius, &tone, None, &FACETED);
-    Look { colour: [patches, g, b, speckle], relief2: impact, relief8: drag, shade, height }
+    let (shade, height) = stones(rng, psize, PEBBLES, &qx, &qy, &radius, &tone, None, &Shape { ridge: 0.5, crown: 2.0, faces: (5, 8), top: Some((0.55, 0.95)), rough: 0.15, solid: true });
+    let relief2 = add(&impact, &grain(rng, size, 0.0008, 0.35));
+    Look { colour: [patches, g, b, speckle], relief2, relief8: drag, shade, height }
 }
 
 /// The Moon's regolith: craters of all sizes, old ones soft, fresh ones sharp and bright, rocks
 /// around the young ones.
 fn regolith(rng: &mut Rng, size: usize, psize: usize) -> Look {
-    let spec = |d| CraterSpec { depth: 0.12, rim: 0.025, bowl: 1.3, ..CraterSpec::new(d) };
-    let (h2, bright2) = craters(rng, size, SMALL, 500, &spec((0.02, 0.08)), None);
-    let (h8, bright8) = craters(rng, size, LARGE, 700, &spec((0.08, 0.30)), None);
+    // Fewer small craters, their outlines off the circle, bright soil only round the freshest, and clods between them.
+    let spec = |d, rim, halo_from, wobble| CraterSpec { depth: 0.12, rim, bowl: 1.3, halo_from: Some(halo_from), wobble, ..CraterSpec::new(d) };
+    let (h2, bright2) = craters(rng, size, SMALL, 170, &spec((0.02, 0.08), 0.015, 0.9, 0.12), None);
+    let h2 = add(&h2, &grain(rng, size, 0.0012, 0.35));
+    let (h8, bright8) = craters(rng, size, LARGE, 320, &CraterSpec { exponent: 2.8, age: (0.15, 1.0), ..spec((0.06, 0.70), 0.04, 0.8, 0.06) }, None);
+    let h8 = add(&h8, &grain(rng, size, 0.002, 0.2));
     let big = 40;
     let cx: Vec<f64> = rng.uniform(big).iter().map(|u| u * psize as f64).collect();
     let cy: Vec<f64> = rng.uniform(big).iter().map(|u| u * psize as f64).collect();
-    let (hp, brightp) = craters(rng, psize, PEBBLES, big, &spec((0.3, 2.0)), Some((&cx, &cy)));
+    let (hp, brightp) = craters(rng, psize, PEBBLES, big, &CraterSpec { exponent: 2.0, ..spec((0.3, 2.0), 0.04, 0.6, 0.1) }, Some((&cx, &cy)));
     let rocks = 420;
     let near = (rocks as f64 * 0.6) as usize;
     let owner = rng.below(near, big);
     let ring: Vec<f64> = rng.uniform(near).iter().map(|u| 1.2 + 4.0 * u.powi(2)).collect();
     let theta: Vec<f64> = rng.uniform(near).iter().map(|u| u * 2.0 * PI).collect();
     let typical = psize as f64 / PEBBLES;
-    let (gx, gy) = grid_places(rng, psize, rocks - near);
+    let (gx, gy) = grid_places(rng, psize, 3 * (rocks - near));
+    let (gx, gy) = clustered(rng, psize, &gx, &gy, 0.33, 1.0, 4.0);
     let m = psize as f64;
     let qx: Vec<f64> = (0..near).map(|i| (cx[owner[i]] + ring[i] * typical * theta[i].cos()).rem_euclid(m)).chain(gx.iter().map(|v| v.rem_euclid(m))).collect();
     let qy: Vec<f64> = (0..near).map(|i| (cy[owner[i]] + ring[i] * typical * theta[i].sin()).rem_euclid(m)).chain(gy.iter().map(|v| v.rem_euclid(m))).collect();
     let radius = power_radii(rng, qx.len(), 0.02, 0.22, 3.0);
     let tone = tones(rng, qx.len(), 0.2, 0.6);
-    let (shade, rock_h) = stones(rng, psize, PEBBLES, &qx, &qy, &radius, &tone, None, &Shape { ridge: 0.6, ..FACETED });
+    let (shade, rock_h) = stones(rng, psize, PEBBLES, &qx, &qy, &radius, &tone, None, &Shape { ridge: 0.5, crown: 2.2, faces: (6, 8), top: Some((0.45, 0.95)), rough: 0.12, solid: true });
     let shade: Grid = shade.iter().zip(&brightp).map(|(s, b)| clip(s - 0.5 * b, -0.6, 1.0)).collect();
     let patches = centred(&patches(rng, size), 0.7);
     let speckle = speckle(rng, size);
@@ -1141,40 +1205,51 @@ fn frost(rng: &mut Rng, size: usize, psize: usize) -> Look {
     Look { colour: [patches, g, b, speckle], relief2: h2, relief8: h8, shade: flat.clone(), height: flat }
 }
 
-/// Dusty ice (comet 67P): a dark lag over bright ice, soft knobs, pits, boulders of all sizes,
-/// some buried in dust.
+/// Dusty ice (comet 67P): a dark lag over bright ice, soft swells, pits with bright walls,
+/// stones in fields with bare dust between.
 fn rocky_ice(rng: &mut Rng, size: usize, psize: usize) -> Look {
     let (qx, qy) = random_places(rng, size, 200);
     let radius = radii(rng, 200, 0.1, 0.4, 2.0);
     let tone = tones(rng, 200, 0.6, 0.9);
     let bury: Vec<f64> = rng.uniform(200).iter().map(|u| 0.15 + 0.25 * u).collect();
-    let (knobs, knob_h) = stones(rng, size, LARGE, &qx, &qy, &radius, &tone, Some(&bury), &Shape { ridge: 0.4, crown: 2.5, faces: (7, 8) });
-    let spec = CraterSpec { exponent: 1.5, depth: 0.1, rim: 0.01, ejecta: false, bowl: 1.5, ..CraterSpec::new((0.3, 1.2)) };
-    let (pits, _) = craters(rng, size, LARGE, 40, &spec, None);
-    let h8 = add(&knob_h, &pits);
-    let (sx, sy) = random_places(rng, size, 700);
-    let radius = radii(rng, 700, 0.008, 0.03, 2.5);
-    let tone = tones(rng, 700, 0.7, 0.9);
-    let bury: Vec<f64> = rng.uniform(700).iter().map(|u| 0.4 + 0.4 * u).collect();
-    let (lumps, h2) = stones(rng, size, SMALL, &sx, &sy, &radius, &tone, Some(&bury), &Shape { ridge: 0.45, crown: 2.5, faces: (7, 8) });
-    let (gx, gy) = grid_places(rng, psize, 320);
+    let (knobs, knob_h) = stones(rng, size, LARGE, &qx, &qy, &radius, &tone, Some(&bury), &Shape { ridge: 0.4, crown: 2.5, faces: (7, 8), ..FACETED });
+    // The swells are rounded off.
+    let sigma = 0.10 * size as f64 / LARGE;
+    let (knobs, knob_h) = (blur(&knobs, size, sigma), blur(&knob_h, size, sigma));
+    let spec = CraterSpec { exponent: 1.5, depth: 0.16, rim: 0.02, ejecta: false, bowl: 3.0, halo_from: Some(0.0), wobble: 0.14, ..CraterSpec::new((0.2, 1.4)) };
+    let (pits, pit_ice) = craters(rng, size, LARGE, 60, &spec, None);
+    let h8 = add(&add(&knob_h, &pits), &grain(rng, size, 0.0025, 0.2));
+    let (sx, sy) = random_places(rng, size, 900);
+    let (sx, sy) = clustered(rng, size, &sx, &sy, 0.75, 1.0, 3.0);
+    let n2 = sx.len();
+    let radius = radii(rng, n2, 0.008, 0.03, 2.5);
+    let tone = tones(rng, n2, 0.7, 0.9);
+    let bury: Vec<f64> = rng.uniform(n2).iter().map(|u| 0.4 + 0.4 * u).collect();
+    let (lumps, lump_h) = stones(rng, size, SMALL, &sx, &sy, &radius, &tone, Some(&bury), &Shape { ridge: 0.45, crown: 2.5, faces: (7, 8), top: None, rough: 0.1, solid: true });
+    let h2 = add(&lump_h, &grain(rng, size, 0.0008, 0.35));
+    let (gx, gy) = grid_places(rng, psize, 900);
+    let (gx, gy) = clustered(rng, psize, &gx, &gy, 0.35, 0.5, 2.5);
     let n = gx.len();
-    let radius = power_radii(rng, n, 0.012, 0.25, 2.5);
-    let tone = tones(rng, n, 0.75, 0.95);
+    // The script draws the burial before the tones here.
+    let radius = power_radii(rng, n, 0.012, 0.25, 2.6);
     let bury: Vec<f64> = rng.uniform(n).iter().map(|u| 0.3 + 0.7 * u).collect();
-    let (shade, height) = stones(rng, psize, PEBBLES, &gx, &gy, &radius, &tone, Some(&bury), &Shape { ridge: 0.4, crown: 2.2, faces: (6, 8) });
+    let tone = tones(rng, n, 0.75, 0.95);
+    let (shade, height) = stones(rng, psize, PEBBLES, &gx, &gy, &radius, &tone, Some(&bury), &Shape { ridge: 0.4, crown: 1.8, faces: (6, 8), top: Some((0.65, 1.0)), rough: 0.06, solid: true });
     let patches = centred(&patches(rng, size), 1.0);
     let speckle = speckle(rng, size);
     let g = centred(&lin(&lumps, -0.3, &cavity(&h2, size, SMALL, 0.05), -0.2), 0.5);
-    let b = centred(&lin(&knobs, -0.3, &cavity(&h8, size, LARGE, 0.3), -0.2), 0.5);
+    let hollow = cavity(&h8, size, LARGE, 0.3);
+    let b: Grid = (0..size * size).map(|i| -0.3 * knobs[i] - 0.2 * hollow[i] + 1.6 * pit_ice[i]).collect();
+    let b = centred(&b, 0.5);
     Look { colour: [patches, g, b, speckle], relief2: h2, relief8: h8, shade, height }
 }
 
-/// A field of tilted slabs on `n` x n cells, `metres` wide on a grid of `grid` pixels, with
-/// cracks between them: the heights and each slab's tone (-0.5..0.5) as a picture.
+/// A field of tilted slabs on `n` x n cells, `metres` wide on a grid of `grid` pixels, their
+/// edges bent by `warp`, with cracks `width` metres wide along `share` of the edges: the heights
+/// and each slab's tone (-0.5..0.5) as a picture.
 #[allow(clippy::too_many_arguments)]
-fn slabs(rng: &mut Rng, n: usize, tilt: f64, lift: f64, metres: f64, grid: usize, depth: f64, salt: u64) -> (Grid, Grid) {
-    let (cells, mut own) = Cells::scattered(rng, grid, n, None);
+fn slabs(rng: &mut Rng, n: usize, tilt: f64, lift: f64, metres: f64, grid: usize, depth: f64, salt: u64, warp: (f64, f64, f64), share: f64, width: f64) -> (Grid, Grid) {
+    let (cells, mut own) = Cells::scattered(rng, grid, n, Some(warp));
     let per = cells.n;
     let tx: Vec<f64> = own.uniform(per).iter().map(|u| tilt * (u - 0.5)).collect();
     let ty: Vec<f64> = own.uniform(per).iter().map(|u| tilt * (u - 0.5)).collect();
@@ -1182,35 +1257,43 @@ fn slabs(rng: &mut Rng, n: usize, tilt: f64, lift: f64, metres: f64, grid: usize
     let tone: Vec<f64> = own.uniform(per).iter().map(|u| u - 0.5).collect();
     rng.n += 4 * (n * n) as u64;
     let px = metres / grid as f64;
-    let cracked = cracks(&cells, metres, 0.85, 0.045, depth, depth / 2.0, salt, CRACK_SPREAD);
+    // Broken ground and nearly whole ground by area; each slab comes down to the joint's level over 5 pixels (where
+    // two slabs met without a crack their planes stepped within one pixel: a beaded line).
+    let field = band_noise(rng, grid, 1.0, 3.0, 1.0);
+    let cracked = cracks(&cells, metres, share, width, depth, depth / 5.0, salt, (0.7, 1.0, 2.0));
     let height = (0..grid * grid)
         .map(|at| {
             let c = cells.i1[at];
-            f32r(tx[c] * cells.dx[at] * px + ty[c] * cells.dy[at] * px + dz[c] + cracked[at])
+            let plane = (tx[c] * cells.dx[at] * px + ty[c] * cells.dy[at] * px + dz[c]) * smooth01(cells.edge(at) / 5.0);
+            let broken = 0.45 + 0.55 * smooth01(0.5 + 0.8 * field[at]);
+            f32r(plane * broken + broken * cracked[at])
         })
         .collect();
     (height, (0..grid * grid).map(|at| tone[cells.i1[at]]).collect())
 }
 
-/// Fresh basalt: crust broken into tilted slabs with cooling cracks, ropy folds, vesicles,
-/// dark blocks.
+/// Fresh basalt: crust broken into tilted slabs with cooling cracks, vesicles in swarms, broken blocks in rubble
+/// fields.
 fn lava(rng: &mut Rng, size: usize, psize: usize) -> Look {
-    let (h8, tone8) = slabs(rng, 14, 0.12, 0.012, LARGE, size, 0.01, 31);
-    let folds = ropes(rng, size, SMALL, 6, (0.04, 0.07), 0.007);
-    let spec = CraterSpec { exponent: 1.5, depth: 0.5, rim: 0.0, ejecta: false, age: (0.7, 1.0), bowl: 1.5, ..CraterSpec::new((0.006, 0.03)) };
-    let (vesicles, _) = craters(rng, size, SMALL, 520, &spec, None);
-    let h2 = add(&folds, &vesicles);
-    let (gx, gy) = grid_places(rng, psize, 260);
+    // One slab net leads: slabs of about 1.1 m in the 8 m layer, their edges bent; the stones' texture holds blocks
+    // only. No ropes: the 2 m layer is laid again at 0.5 m, where folds read as fingerprints.
+    let (h8, tone8) = slabs(rng, 7, 0.24, 0.05, LARGE, size, 0.028, 31, (0.10, 2.0, 9.0), 0.8, 0.034);
+    let h8 = add(&h8, &grain(rng, size, 0.0012, 0.25));
+    let (vx, vy) = random_places(rng, size, 1000);
+    let (vx, vy) = clustered(rng, size, &vx, &vy, 0.3, 1.0, 4.0);
+    let spec = CraterSpec { exponent: 1.5, depth: 0.5, rim: 0.0, ejecta: false, age: (0.7, 1.0), bowl: 1.5, wobble: 0.3, ..CraterSpec::new((0.006, 0.03)) };
+    let (vesicles, _) = craters(rng, size, SMALL, vx.len(), &spec, Some((&vx, &vy)));
+    let h2 = add(&vesicles, &grain(rng, size, 0.0009, 0.35));
+    let (gx, gy) = grid_places(rng, psize, 600);
+    let (gx, gy) = clustered(rng, psize, &gx, &gy, 0.35, 1.0, 4.0);
     let radius = power_radii(rng, gx.len(), 0.03, 0.25, 2.5);
     let tone = tones(rng, gx.len(), 0.92, 0.98);
-    let (shade, height) = stones(rng, psize, PEBBLES, &gx, &gy, &radius, &tone, None, &Shape { ridge: 0.35, crown: 2.0, ..FACETED });
-    let (big, big_tone) = slabs(rng, 6, 0.2, 0.03, PEBBLES, psize, 0.014, 37);
-    let height = add(&height, &big);
-    let shade = lin(&shade, 1.0, &big_tone, 0.5);
+    let (shade, height) = stones(rng, psize, PEBBLES, &gx, &gy, &radius, &tone, None, &Shape { ridge: 0.4, crown: 2.0, faces: (5, 7), top: Some((0.3, 0.6)), rough: 0.15, solid: true });
     let patches = centred(&patches(rng, size), 0.9);
     let speckle = speckle(rng, size);
     let g = centred(&scaled(&cavity(&h2, size, SMALL, 0.03), -0.5), 0.3);
-    let b = centred(&lin(&tone8, 0.8, &cavity(&h8, size, LARGE, 0.1), -0.6), 0.35);
+    // The slabs' tones meet in a soft seam.
+    let b = centred(&lin(&blur(&tone8, size, 4.0), 0.5, &cavity(&h8, size, LARGE, 0.1), -0.6), 0.35);
     Look { colour: [patches, g, b, speckle], relief2: h2, relief8: h8, shade, height }
 }
 

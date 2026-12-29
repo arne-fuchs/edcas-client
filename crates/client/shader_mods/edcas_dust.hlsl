@@ -34,16 +34,34 @@ Texture2D<float> TerrainDist : register(t118);  // the sun pass reads it too, fo
 // t119: the lit picture before the clouds go on (edcas.ini CommandListEdcasSky), for the light
 // on the ground under the dust.
 Texture2D<float4> Scene : register(t119);
+// t112: how the camera moves over the planet (edcas_air_way.hlsl), for the grains past a ship.
+Texture2D<float4> AirWay : register(t112);
 
 #define DUST_STEPS 16
 // How much brighter the dust is than the ground it is lifted from, both in the same light (x518):
 // the fine fraction the wind lifts reflects more than the sand it lies on (Mars's bright dust has
 // about twice the albedo of its dark sand). At 1, as bright as the ground, it could not be seen,
 // nor at 1.4 while the picture was read wrongly; read rightly, 1.2 tuned in game (2026-10-29).
-#define DUST_BRIGHTER 1.2
+// 2, the measured ratio, since client 0.43.532: the factor is multiplied by 0.5 + 0.5 x the phase, 0.78
+// looking away from the sun and 0.95 across it, so 1.2 came to 0.94 to 1.14 times the ground behind the
+// dust, and the owner walked six places of a body with dust over 0.61 of its ground and saw none
+// (2026-12-27; `ed_frame64624.rdc` with that body's values: the dust drawn over 77 % of the pixels,
+// none of them more than 4 of 255 off the picture without dust).
+#define DUST_BRIGHTER 2.0
+// The sheet's steady part where a front lies, of what a gust has (SHEET_STEADY): inside a front the sand
+// moves all the time and the gusts strengthen it. Until client 0.43.532 it was 0.15 of the fronts' share
+// alone (0.09 on that body), and the gusts lie over about a fifth of a front: of the 0.61 of the ground the
+// weather gives dust, about 0.12 showed any. The owner's choice of 0, 0.35 and 0.7 on that frame (2026-12-27:
+// 0.9, 5.2 and 11.6 % of the pixels more than 4 of 255 off the picture without dust). A look, not a
+// measurement: on Mars the sand of a calm day is seldom seen at all. That choice was made on replays the
+// anti-aliasing's frozen kept picture had blended down (TAA-FIXES.md: a replay of another shader's change):
+// with the filter's kept share at 0 the frame is 58.6 % of the pixels more than 4 of 255 off, 14.1 % more
+// than 16 (`ed-captures/testgame/ground/dust-final.jpg`); x518 and the dust's strength turn it down.
+#define SHEET_STEADY 0.7
 // How far the dust's colour goes towards a white of the same brightness (y518): none, tuned in
 // game; at 0.3 it looked white (2026-10-29).
 #define DUST_PALE 0.0
+#define DUST_GLOW 0.2
 // How many times as thick (z518): 4 tuned in game, so it shows close by too (2026-10-29).
 #define DUST_THICK 4.0
 // The wind-blown dust is full up to DUST_NEAR_M from the camera and gone by DUST_FAR_M (metres):
@@ -87,8 +105,10 @@ Texture2D<float4> Scene : register(t119);
 // 0.969): a veil. A shadow narrower than that gets some of the light beside it; the shadowed
 // hollow of that frame shows no change at its edge.
 #define DUST_LIGHT_PX 64.0
+// The calm strip between two belts that blow against each other, to either side, in belt widths.
+#define DUST_CALM 0.05
 struct Dust {
-	float strength, wind, flow, time, mPerUnit, rPlanet, sheetM, activity, night;
+	float strength, wind, flow, time, mPerUnit, rPlanet, sheetM, activity, night, layerM, steady, grains, overLand;
 	float3 colour, up, along, east;
 };
 
@@ -129,6 +149,17 @@ bool loadDust(out Dust d)
 	// The gusts, the fronts and the far drift, metres above the sheet, keep 0.8 of y515.
 	d.flow = 2.5 * max(1.2, 0.08 * d.wind) * log(max(d.sheetM, 0.05) / 0.01);
 	d.night = p19.w > 0 ? p19.w : 1;
+	// The dust layer (row 628, client 0.43.536): the lifted dust's scale height in metres (x628, 0 = BILLOW_M) and its steady
+	// part (y628, 0 = none), the dust that hangs in the air wherever a front lies, of what the thickest puff of a gust has.
+	// Until then the lifted dust was the gusts' puffs alone, 6 m deep, and between them the sand's sheet on the ground was
+	// all there was (the owner, 2026-12-28: "only a greasy layer on the ground. It has no real depth to it").
+	float4 p28 = IniParams.Load(int2(628, 0));
+	d.layerM = p28.x > 0 ? p28.x : BILLOW_M;
+	// The layer lies over the land wherever EDCAS writes its height (the review of 2026-12-28: by the steady part, the
+	// Dust Between Gusts dial at 0 % also took the gusts' puffs off every rise).
+	d.overLand = p28.x > 0 ? 1 : 0;
+	d.steady = max(p28.y, 0);
+	d.grains = max(p28.z, 0);
 	// The wind blows east, round the planet's spin axis. That axis is the frame's y: the camera's place
 	// gives the journal's latitude as asin(y) and its longitude as atan2(z, x) (29.99 and -128.21
 	// degrees on Plooe Thoi EP-R d4-9 C 4, `ed_frame29156.rdc`, 2026-11-17), so east, towards rising
@@ -149,6 +180,40 @@ bool loadDust(out Dust d)
 	// Up to 45 degrees off the streamers' wind; the patches are soft and tens of metres wide, and show
 	// how much sand there is more than where it goes.
 	d.along = abs(d.up.z) >= abs(d.up.x) ? float3(d.up.z > 0 ? -1 : 1, 0, 0) : float3(0, 0, d.up.x > 0 ? 1 : -1);
+	// The wind's belts (client 0.43.515; rows 618 and 619, edcas_clouds.hlsl `beltPlace`, the same place
+	// between the poles to the digit: change both): in a belt whose clouds go west the dust blows west.
+	// Between two belts that blow against each other the air stands still, as in Earth's horse latitudes:
+	// the dust goes out over DUST_CALM of a belt's width to either side of the edge, and that the patterns
+	// are others beyond it (the drift is the other way) is not seen. Nothing written: one belt, east.
+	float4 b18 = IniParams.Load(int2(618, 0)), b19 = IniParams.Load(int2(619, 0));
+	float belts = clamp(round(b19.w), 1, 7);
+	if (belts > 1.5) {
+		float rate[7] = { b18.x, b18.y, b18.z, b18.w, b19.x, b19.y, b19.z };
+		float x = (asin(clamp(d.up.y, -1, 1)) / 3.14159265 + 0.5) * belts
+			+ 0.3 * (0.6 * d.up.x * (d.up.x * d.up.x - 3 * d.up.z * d.up.z) + 0.8 * d.up.x * d.up.z);
+		float e = clamp(round(x), 1, belts - 1);
+		float here = rate[(int)clamp(floor(x), 0, belts - 1)];
+		if (rate[(int)e - 1] * rate[(int)e] < 0)
+			d.strength *= smoothstep(0, DUST_CALM, abs(x - e));
+		if (here < 0) {
+			d.east = -d.east;
+			d.along = -d.along;
+		}
+	}
+	// A dust storm's patch (rows 625 and 626, edcas_clouds.hlsl stormAt): where the camera stands inside it
+	// the dust is x626 times as thick and its fronts lie over z626 of the ground.
+	float storm = stormAt(d.up);
+	if (storm > 0) {
+		float4 inside = IniParams.Load(int2(626, 0));
+		d.strength *= lerp(1, inside.x, storm);
+		d.activity = lerp(d.activity, inside.z, storm);
+		// And its lifted dust stands as high as x629 and hangs as steady as y629 (client 0.43.543; x629 0 = as outside).
+		float4 layer = IniParams.Load(int2(629, 0));
+		if (layer.x > 0) {
+			d.layerM = lerp(d.layerM, layer.x, storm);
+			d.steady = lerp(d.steady, max(layer.y, 0), storm);
+		}
+	}
 	return d.strength > 0 && p15.w > 0;
 }
 
@@ -318,14 +383,24 @@ void camPlace(Dust d, float3 cam, out float3 anchorM, out float3 fineM)
 // sixth of a metre wide could not be drawn at all). The ray's own part is exact to millimetres, so
 // it goes onto the place in the cell with the drift, where a float holds it finely. `camM` must
 // not be the camera's rounded place: see camPlace.
-float fbmMovingAt(float3 camM, float3 relM, float3 shiftM, float3 cellInv, float3 extra, const int n, float foot)
+//
+// fbmMovingAnchored adds camPlace's anchor, as `anchorN` whole steps of 8192 m: without it a pattern is laid out from
+// the anchor and becomes another one when the anchor changes (every 8 km of travel, or when the ground's pair gives
+// way to the rounded place). The anchor's cells are split as the camera's: 8192 m in cells is a whole number and a
+// rest, and `anchorN` times each is taken apart, so no large number meets a small one (8192 is a power of two: the
+// split is exact, the sum off by under a thousandth of a cell for cells of 7 m). What still steps is camPlace's own
+// change from the ground's pair to the rounded place, which may differ by up to 2 m (typically 0.4 m: 0.06 of a 7 m
+// cell, a quarter of a cell in the third octave).
+float fbmMovingAnchored(float3 anchorN, float3 camM, float3 relM, float3 shiftM, float3 cellInv, float3 extra, const int n, float foot)
 {
 	float sum = 0, amp = 0.5, total = 0;
 	[unroll] for (int k = 0; k < n; k++) {
 		float3 big = camM * cellInv;
 		float3 i = floor(big);
-		float3 f = (big - i) + (relM + shiftM) * cellInv + extra + 17.1 * k;
-		i += floor(f);
+		float3 step = 8192 * cellInv, stepWhole = floor(step);
+		float3 rest = anchorN * (step - stepWhole);
+		float3 f = (big - i) + (rest - floor(rest)) + (relM + shiftM) * cellInv + extra + 17.1 * k;
+		i += anchorN * stepWhole + floor(rest) + floor(f);
 		float w = 1 - smoothstep(0.25, 0.5, foot);
 		float octave = 0.5;
 		[branch] if (w > 0)
@@ -338,6 +413,10 @@ float fbmMovingAt(float3 camM, float3 relM, float3 shiftM, float3 cellInv, float
 		amp *= 0.5;
 	}
 	return sum / total;
+}
+float fbmMovingAt(float3 camM, float3 relM, float3 shiftM, float3 cellInv, float3 extra, const int n, float foot)
+{
+	return fbmMovingAnchored(0, camM, relM, shiftM, cellInv, extra, n, foot);
 }
 
 // How far the wind has carried the dust's pattern, metres, at `speed`: downwind along the planet's
@@ -354,6 +433,23 @@ float3 driftM(Dust d, float speed)
 float gustAt(Dust d, float3 pM, float3 shiftM, float footM)
 {
 	return smoothstep(0.5, 0.78, fbmMoving(pM, shiftM, 1 / GUST_M, normalize(pM) * (d.time * 0.04), 3, footM / GUST_M));
+}
+
+// The same for what hangs in the air (the lifted dust's puffs, the grains round the camera): patches GUST_SLOW times as wide
+// that change as much more slowly. The sand on the ground answers a gust at once; dust and grains that are in the air stay
+// there for a while and thin out. With the sheet's own gusts (90 m, past the camera in some 3 s at 8 m/s, and the grains all
+// by the one value at the camera) the air filled and emptied within two or three seconds, over the whole picture at once
+// ("the wind/storm disappears way too sudden and appears too sudden sometimes", the owner, 2026-12-28).
+#define GUST_SLOW 5.0
+// The thresholds are wider than gustAt's about a lower middle: a softer start, and the mean of the gust's square, which
+// is what the puffs take, as gustAt's (0.076 for both; with 0.42 to 0.78 in 0.43.550 it was 0.13: two thirds more dust
+// in the air, which nobody had asked for; the review of 2026-12-29). That holds for a march step much under the gust's
+// cell. Far along a ray the steps are 20 to 50 m: gustAt's 90 m cells were averaged away there (0.03 at 30 m, none at
+// 50 m), the slow gusts' 450 m cells are not, so a long ray through the layer in a gust has about twice the lifted
+// dust of client 0.43.549 and before. Kept: it is the gust that was missing far off, not dust added.
+float gustSlowAt(Dust d, float3 pM, float3 shiftM, float footM)
+{
+	return smoothstep(0.46, 0.82, fbmMoving(pM, shiftM, 1 / (GUST_SLOW * GUST_M), normalize(pM) * (d.time * 0.04 / GUST_SLOW), 3, footM / (GUST_SLOW * GUST_M)));
 }
 
 // The cells a dust front is as large as, metres: at Jezero the daytime convection's cells are 2.4 to
@@ -670,22 +766,44 @@ float sheetDepth(Dust d, float3 cam, float3 dir, float ground, float pixelAngle,
 	float shortM = ground * d.mPerUnit * pixelAngle;
 	float footAcrossM = sqrt(lerp(shortM * shortM, footM * footM, crossing * crossing));
 	float smearM = d.sheetM * sqrt(max(1 - slope * slope, 0)) / slope * crossing;
-	return 0.12 * (SHEET_M / d.sheetM) * near * path * (0.15 * d.activity + gust) * streamers(d, float3(dot(d.east, placeM), dot(north, placeM), 0), footM, footAcrossM, smearM);
+	return 0.12 * (SHEET_M / d.sheetM) * near * path * (0.15 * d.activity + SHEET_STEADY * front + gust) * streamers(d, float3(dot(d.east, placeM), dot(north, placeM), 0), footM, footAcrossM, smearM);
 }
 
 // The billows' density at a point (1 / m), lifted in the gusts. `stepM`: the march's step there
 // (metres): puffs and gusts finer than the steps can resolve are averaged out, or each pixel's
 // jittered steps would land on different ones and the air would sparkle (2026-10-29).
-float billowAt(Dust d, float3 p, float h, float stepM, float front)
+float billowAt(Dust d, float3 p, float3 anchorM, float3 fineM, float3 relM, float h, float stepM, float front)
 {
-	if (h > 4 * BILLOW_M)
+	if (h > 4 * d.layerM)
 		return 0;
 	float3 pM = p * d.mPerUnit, shiftM = driftM(d, 0.8 * d.wind);
-	float gust = gustAt(d, pM, shiftM, stepM) * front;
-	if (gust <= 0)
+	float gust = gustSlowAt(d, pM, shiftM, stepM) * front;
+	float steady = d.steady * front;
+	if (gust <= 0 && steady <= 0)
 		return 0;
-	float puff = fbmMoving(pM, shiftM, 1.0 / 7, normalize(pM) * (d.time * 0.15), 3, stepM / 7);
-	return 0.06 * gust * gust * exp(-h / BILLOW_M) * smoothstep(0.35, 0.7, puff);
+	// The puffs are about as wide as the layer is deep, in fixed sizes: 7 m in a layer to 6 m, then 14, 28, 56 m, two
+	// sizes faded into each other between. A size that followed the height itself slid the whole pattern, which is
+	// laid out from the planet's centre, by thousands of puffs for every metre the layer rose (the review of 2026-12-28:
+	// boiling while the weather turns, at a storm's rim, under the Dust Height dial).
+	float level = log2(max(d.layerM / BILLOW_M, 1));
+	float size = floor(level), mix = smoothstep(0.45, 0.75, level - size);
+	if (mix >= 1) {
+		size += 1;
+		mix = 0;
+	}
+	float cellM = 7 * exp2(size);
+	float3 churn = normalize(pM) * (d.time * 0.15);
+	// Placed from the camera's exact place and the ray (camPlace, fbmMovingAt), as the streamers are. Until client
+	// 0.43.550 from `pM`, the camera's rounded place plus the ray: on a planet of 3,253 km that is a point to 0.2 to 0.4 m,
+	// so while the camera moves the puffs (cells from 7 m) are carried along and thrown back a step every few frames.
+	// Not seen in a capture (the owner's frames with the jerky dust, `ed_frame128664.rdc` to `128666`, were taken standing:
+	// there it was the grains' streaks, GRAIN_SHUTTER). The gusts keep `pM`: their cells are 90 m and more.
+	float3 anchorN = round(anchorM / 8192);
+	float puff = fbmMovingAnchored(anchorN, fineM, relM, shiftM, 1 / cellM, churn, 3, stepM / cellM);
+	[branch] if (mix > 0)
+		puff = lerp(puff, fbmMovingAnchored(anchorN, fineM, relM, shiftM, 0.5 / cellM, churn, 3, 0.5 * stepM / cellM), mix);
+	// The steady part is never even: 0.4 to 1 of itself by the same puffs, so the air has a shape that drifts.
+	return 0.06 * exp(-h / d.layerM) * (gust * gust * smoothstep(0.35, 0.7, puff) + steady * (0.4 + 0.6 * smoothstep(0.2, 0.8, puff)));
 }
 
 // The Henyey-Greenstein phase function with asymmetry g, 1 on average over the sphere.
@@ -940,7 +1058,7 @@ float discTrust(float taps)
 }
 
 // The dust along a pixel's view ray, premultiplied: in front of the fog and the clouds.
-float4 groundDust(float3 v0, float3 v1, Ray ray)
+float4 groundDustAir(float3 v0, float3 v1, Ray ray)
 {
 	Dust d;
 	if (!loadDust(d))
@@ -1067,13 +1185,16 @@ float4 groundDust(float3 v0, float3 v1, Ray ray)
 	// no dust on the ground"; `ed_frame169294.rdc`). So from over them the stretch, which then starts where
 	// the ray comes within their depth of the ground it ends on, is measured from that ground alone, and
 	// its steps are even: closer together near the start they lay in the clear air over the layer.
-	float above = smoothstep(4 * BILLOW_M, 4 * BILLOW_M + HOLLOW_M, (length(cam) - rNear) * d.mPerUnit);
+	float above = smoothstep(4 * d.layerM, 4 * d.layerM + HOLLOW_M, (length(cam) - rNear) * d.mPerUnit);
 	// How far from the terrain's plane at the ray's end counts as ground level (dustHeight): nothing
 	// from over the billows.
 	float hollow = HOLLOW_M * (1 - above);
-	float layer = 4 * BILLOW_M / d.mPerUnit;
+	float layer = 4 * d.layerM / d.mPerUnit;
 	float start = 0;
-	float rTop = rFloor + layer;
+	// The layer with a steady part lies over the land itself (`overLand`, in the march), so its top is taken over the
+	// ground the camera is over, not over the lowest in view.
+	bool overLand = d.overLand > 0;
+	float rTop = (overLand ? rNear : rFloor) + layer;
 	float along = dot(cam, dir), over = dot(cam, cam) - rTop * rTop;
 	if (over > 0) {
 		// Above the layer over the lowest ground: where the ray comes down into it (5 m early: the
@@ -1082,7 +1203,7 @@ float4 groundDust(float3 v0, float3 v1, Ray ray)
 		start = disc > 0 && along < 0 ? max(-along - sqrt(disc) - 5 / d.mPerUnit, 0) : 1e30;
 	}
 	if (onGround)
-		start = min(start, max(tEnd - (4 * BILLOW_M + hollow) / max(facing, 0.05) / d.mPerUnit, 0));
+		start = min(start, max(tEnd - (4 * d.layerM + hollow) / max(facing, 0.05) / d.mPerUnit, 0));
 	float reach = min(tEnd, start + DUST_FAR_M / d.mPerUnit);
 	// Whether a front lies over the near and over the far end of the billows' stretch (frontAt):
 	// its cells are kilometres wide, so between those two it is a straight line, one octave each
@@ -1100,6 +1221,8 @@ float4 groundDust(float3 v0, float3 v1, Ray ray)
 	// where the stretch starts beyond DUST_SEEN_FAR_M, where the billows are faded out: from 200 m up that
 	// is most of the land in view, and marched through the layer (`above`) it cost 0.33 ms for nothing
 	// (`ed_frame169294.rdc`, 2026-11-12).
+	float3 puffAnchorM, puffFineM;
+	camPlace(d, cam, puffAnchorM, puffFineM);
 	[branch] if ((frontNear > 0 || frontFar > 0) && reach > start && start * d.mPerUnit < DUST_SEEN_FAR_M)
 	[loop] for (int i = 1; i <= DUST_STEPS; i++) {
 		float u = (i - 1 + jitter) / DUST_STEPS;
@@ -1109,8 +1232,15 @@ float4 groundDust(float3 v0, float3 v1, Ray ray)
 		// Over the lowest ground in view, and over the ground where the ray ends along its last
 		// fifth (dustHeight); from over the billows over that ground all the way (`above`).
 		float h = dustHeight(length(p), rFloor, onGround, rGround, (tEnd - next) * d.mPerUnit, facing, hollow, max(smoothstep(0.8, 1, next / tEnd), above), d.mPerUnit);
+		// The layer's steady part hangs over the land, whatever its relief: the ground under a point of the ray is taken
+		// on a straight line from the ground the camera is over (rNear) to the ground the ray ends on, and for a ray into
+		// the sky as the camera's own level. Measured from the lowest ground in view (dustHeight), as the puffs were before row 628,
+		// a layer of 2 or 6 m was no dust at all from a camera on a rise (`ed_frame64624.rdc`, 2026-12-28: steady parts of
+		// 0.1 and 0.3 changed no pixel, and one of 25 m only the sky), and only a ray's last fifth had any.
+		if (overLand)
+			h = max((length(p) - lerp(rNear, rGround, onGround ? saturate(next / tEnd) : 0)) * d.mPerUnit, 0);
 		float dt = (next - t) * d.mPerUnit;
-		tau += billowAt(d, p, h, dt, lerp(frontNear, frontFar, share)) * dt * (1 - smoothstep(DUST_NEAR_M, DUST_FAR_M, (next - start) * d.mPerUnit))
+		tau += billowAt(d, p, puffAnchorM, puffFineM, dir * (next * d.mPerUnit), h, dt, lerp(frontNear, frontFar, share)) * dt * (1 - smoothstep(DUST_NEAR_M, DUST_FAR_M, (next - start) * d.mPerUnit))
 			* (1 - smoothstep(DUST_SEEN_NEAR_M, DUST_SEEN_FAR_M, next * d.mPerUnit));
 		t = next;
 	}
@@ -1178,6 +1308,14 @@ float4 groundDust(float3 v0, float3 v1, Ray ray)
 	float light = sunlight(dot(cam / r, sun), d.rPlanet / r, sky);
 	float cosine = dot(dir, sun);
 	float phase = (sheet * henyeyGreenstein(0.2, cosine) + fine * henyeyGreenstein(0.6, cosine)) / (sheet + fine);
+	// A deep dust has no lobe: light that was scattered many times comes from all sides. The lobes above are a thin
+	// layer's (one scattering), up to 10 times towards the sun for the fine dust: through a layer with a steady part
+	// or a storm's, an optical depth of 2 and more along a level ray, the whole view within 40 degrees of the star
+	// stood white, ground and all, and went back to normal as the head turned away ("when staring in the star the whole
+	// storm shines bright", the owner, 2026-12-28, `ed_frame140147.rdc` against `ed_frame146780.rdc`). So the lobe
+	// flattens by the dust's own depth on this ray, as the haze's does (edcas_clouds.hlsl columnHaze): DUST_GLOW of
+	// it stays, a broad glow on the star's side.
+	phase = lerp(1, phase, lerp(DUST_GLOW, 1, exp(-(sheet + fine))));
 	float3 radiance = d.colour * sunColour * (light * 0.25 * phase + 0.1 * sky);
 	if (ground >= 0) {
 		float3 weights = float3(0.2126, 0.7152, 0.0722);
@@ -1257,4 +1395,139 @@ float4 groundDust(float3 v0, float3 v1, Ray ray)
 		}
 	}
 	return float4(radiance * alpha, alpha);
+}
+
+// The grains (z628, client 0.43.539; 0 = none): sand in the air round the camera, seen as streaks that go by with the wind.
+// The sheet is a pattern on the ground and the layer a haze: neither is anything between the eye and the land (the owner,
+// 2026-12-28: "No real particles ... It does not feel like real wind with dust hitting someone in the face").
+// A grain's flight is a line along the wind, so the air is cut by GRAIN_SHELLS cylinders round the wind's line through the
+// camera, GRAIN_NEAR_M to 5.7 m in radius, each GRAIN_STEP times the one before: a line along the wind at that distance lies
+// in the cylinder all its length (cut by spheres round the camera, the first try, a line meets the surface in a point, and
+// the grains were dots: `ed-captures/testgame/ground/dustm-q3-cut.jpg`). A ray meets a cylinder its radius over the sine of
+// its angle to the wind away, to GRAIN_FAR_M: looking along the wind the streaks run to one point, as rain does. Round each
+// cylinder lie lanes GRAIN_CELL radians wide, and along each lane cells GRAIN_GAP streaks long, which the grains cross at the
+// sheet's own speed (`flow`): each with one streak or none (GRAIN_FILL), GRAIN_SHUTTER seconds of its flight long, GRAIN_WIDE
+// of the cylinder's radius thick or a pixel. They thin out with the height over the camera's ground, over GRAIN_HIGH of the
+// sheet's scale height or half the layer's, whichever is more, and stand before whatever the ray ends on.
+#define GRAIN_SHELLS 6
+#define GRAIN_NEAR_M 0.3
+#define GRAIN_FAR_M 40.0
+#define GRAIN_STEP 1.8
+// A whole number of lanes round the circle (180), so the lanes meet where the angle wraps.
+#define GRAIN_LANES 180.0
+#define GRAIN_CELL (6.2831853 / GRAIN_LANES)
+#define GRAIN_GAP 3.0
+#define GRAIN_FILL 0.5
+// 0.02 s since client 0.43.550 (0.008 before): a streak has to be at least as long as the way its grain goes in a frame, or
+// the next frame draws it beyond its own end and the eye sees dashes that jump, not sand that flies ("really low fps
+// sometimes even if the game itself has enough fps", the owner, 2026-12-28: at 60 frames a second a grain went two streak
+// lengths a frame, `ed_frame128665.rdc` and `128666`, 8 ms apart, share no streak). 0.02 s is also about what the eye
+// itself smears a fast grain over.
+#define GRAIN_SHUTTER 0.02
+#define GRAIN_WIDE 0.002
+#define GRAIN_HIGH 3.0
+#define GRAIN_ALPHA 0.35
+// Past a ship or a vehicle (w628, client 0.43.561: from how many metres off the camera on; 0 = on foot): the same streaks
+// further out, so that none is inside a cockpit. The cylinders are GRAIN_SHIP_NEAR_M to 38 m in radius and the air to
+// GRAIN_SHIP_FAR_M is looked through. What flies there goes by the wind less the ship's own way (AirWay): head on when it
+// flies ahead, as rain on a windscreen. The streaks' length and the gaps between them go with that speed, so the pattern
+// moves by the same number of cells a second at any speed: with a gap that stays, a speed that changes would throw it about.
+// The sand is lifted higher here than its sheet and the layer say (GRAIN_SHIP_HIGH_M: a cockpit is 5 to 30 m up and would
+// see none; a look, not a measurement), and is gone where the camera is GRAIN_SHIP_TOP_M up or faster than GRAIN_SHIP_FAST.
+#define GRAIN_SHIP_START_M 6.0
+#define GRAIN_SHIP_NEAR_M 2.0
+#define GRAIN_SHIP_FAR_M 90.0
+#define GRAIN_SHIP_HIGH_M 25.0
+#define GRAIN_SHIP_TOP_M 60.0
+#define GRAIN_SHIP_FAST 120.0
+float grainsAt(Dust d, float3 fineM, float3 dir, float pixelAngle, float endM, float hCamM)
+{
+	float startM = IniParams.Load(int2(628, 0)).w;
+	bool ship = startM > 0.05;
+	// 3DMigoto fades the row in over 4 s after boarding: never nearer than a cockpit is deep meanwhile.
+	startM = max(startM, GRAIN_SHIP_START_M);
+	// The way the grains go past the camera, and how fast.
+	float3 way = d.east * d.flow;
+	if (ship)
+		way -= AirWay.Load(int3(2, 0, 0)).xyz;
+	float speed = max(length(way), 0.5);
+	float3 wind = ship ? way / speed : d.east;
+	float some = ship ? smoothstep(0.5, 3, speed) * (1 - smoothstep(0.5 * GRAIN_SHIP_FAST, GRAIN_SHIP_FAST, speed)) * (1 - smoothstep(0.5 * GRAIN_SHIP_TOP_M, GRAIN_SHIP_TOP_M, hCamM)) : 1;
+	[branch] if (some <= 0)
+		return 0;
+	float farM = ship ? GRAIN_SHIP_FAR_M : GRAIN_FAR_M;
+	float highM = max(GRAIN_HIGH * d.sheetM, 0.5 * d.layerM);
+	if (ship)
+		highM = max(highM, GRAIN_SHIP_HIGH_M);
+	// Two axes across the wind; straight up or down there is no sideways, so a little of east is in it.
+	float3 north = ship ? normalize(cross(d.up + 0.01 * d.east, wind) + 1e-5 * d.up) : cross(d.up, d.east);
+	float3 rise = ship ? cross(wind, north) : d.up;
+	float lengthM = max(speed * GRAIN_SHUTTER, ship ? 0.01 : 0.05), gapM = lengthM * GRAIN_GAP;
+	// The ray's way across the wind: on a cylinder q round the wind's line through the camera it is q / sine along the ray.
+	float alongWind = dot(dir, wind);
+	float sine = sqrt(max(1 - alongWind * alongWind, 1e-4));
+	float2 across = float2(dot(north, dir), dot(rise, dir));
+	float turn = atan2(across.x, abs(across.x) + abs(across.y) > 1e-6 ? across.y : 1) / GRAIN_CELL;
+	// The clock's part in whole cells and the rest, apart: after hours it is millions of cells, and the ray's part
+	// added to that had a third of a streak as its finest step (the review of 2026-12-28).
+	float clock = ship ? -d.time / (GRAIN_SHUTTER * GRAIN_GAP) : -d.flow * d.time / gapM, clockCell = floor(clock);
+	// On foot the camera's place counts apart (a step is no wind); a ship's way is in the speed already.
+	float place = (ship ? 0 : dot(d.east, fineM) / gapM) + (clock - clockCell);
+	float clear = 1, q = ship ? GRAIN_SHIP_NEAR_M : GRAIN_NEAR_M;
+	[unroll] for (int k = 0; k < GRAIN_SHELLS; k++, q *= GRAIN_STEP) {
+		float t = q / sine;
+		float lane = floor(turn + 31.7 * k), laneId = lane - GRAIN_LANES * floor(lane / GRAIN_LANES);
+		// Each lane's streaks start at its own place along the wind.
+		float along = place + alongWind * t / gapM + 97 * hashU(float3(laneId, k, 1));
+		float3 cell = float3(floor(along) + clockCell, laneId, k);
+		// One streak or none, and no two as bright.
+		float there = hashU(cell) < GRAIN_FILL ? 0.3 + 0.7 * hashU(cell.yzx + 11) : 0;
+		float centre = 0.5 + 0.6 * (hashU(cell.zxy + 3) - 0.5);
+		float off = abs(turn + 31.7 * k - lane - centre) * GRAIN_CELL * q;
+		float wide = max(GRAIN_WIDE * q, 0.75 * pixelAngle * t);
+		float f = (along - floor(along)) * GRAIN_GAP;
+		float streak = saturate(1 - off / wide) * smoothstep(0, 0.2, f) * (1 - smoothstep(0.8, 1, f));
+		float h = hCamM + t * dot(dir, d.up);
+		float weight = exp(-max(h, 0) / highM) * saturate((endM - t) / (0.1 * t)) * saturate((farM - t) / (0.25 * farM));
+		if (ship)
+			weight *= smoothstep(startM, 1.5 * startM, t);
+		clear *= 1 - saturate(some * GRAIN_ALPHA * there * streak * weight);
+	}
+	return 1 - clear;
+}
+
+float4 groundDust(float3 v0, float3 v1, Ray ray)
+{
+	float pixelAngle = max(length(ddx(ray.dir)), length(ddy(ray.dir)));
+	float4 air = groundDustAir(v0, v1, ray);
+	Dust d;
+	if (!loadDust(d) || d.grains <= 0)
+		return air;
+	float3 cam = cb1[3].xyz;
+	float4 near = GroundRef.Load(int3(1, 0, 0));
+	float hCamM = near.y > 0 ? (length(cam) - (d.rPlanet + near.x / near.y * (1 - d.rPlanet))) * d.mPerUnit : 0;
+	[branch] if (hCamM > 60)
+		return air;
+	// As much sand as the lifted dust has at the camera: its floor, a front's steady part, a slow gust; by night as the dust.
+	float3 pM = cam * d.mPerUnit;
+	float front = frontAt(d, pM);
+	float gust = gustSlowAt(d, pM, driftM(d, 0.8 * d.wind), 1) * front;
+	float3 toSun = -cb1[4].xyz;
+	float sunHeight = dot(cam, toSun) / max(length(cam) * length(toSun), 1e-6);
+	float amount = saturate(d.grains * d.strength * lerp(d.night, 1, smoothstep(-0.05, 0.35, sunHeight)) * (0.15 * d.activity + SHEET_STEADY * front + gust));
+	[branch] if (amount <= 0)
+		return air;
+	float3 anchorM, fineM;
+	camPlace(d, cam, anchorM, fineM);
+	float seen = amount * grainsAt(d, fineM, ray.dir, pixelAngle, ray.ground >= 0 ? ray.ground * d.mPerUnit : 1e30, hCamM);
+	if (seen <= 0.001)
+		return air;
+	// Lit by the sun and the sky, and no darker than the dust behind them is drawn.
+	float3 sunColour = starLightTint() * cb1[8].xyz / max(max(cb1[8].x, cb1[8].y), max(cb1[8].z, 1e-30));
+	float r = length(cam), sky;
+	float light = sunlight(dot(cam / r, toSun), d.rPlanet / r, sky);
+	float3 lit = d.colour * sunColour * (light * 0.5 * henyeyGreenstein(0.2, dot(ray.dir, toSun)) + 0.2 * sky);
+	if (air.a > 0.02)
+		lit = max(lit, 1.5 * air.rgb / air.a);
+	return float4(air.rgb * (1 - seen) + lit * seen, air.a + seen * (1 - air.a));
 }

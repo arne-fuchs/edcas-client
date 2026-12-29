@@ -73,6 +73,8 @@ pub enum Topic {
     Mapped,
     Sampled,
     Codex,
+    /// A planet with several kinds of life, left behind: all that was done there.
+    Visit,
     Trip,
     // Commentary.
     StarExit,
@@ -140,7 +142,7 @@ impl Topic {
 
     /// What an explorer does: a find, finished work, the leg so far.
     pub fn is_exploration(self) -> bool {
-        matches!(self, Topic::NewWorld | Topic::Life | Topic::SystemAllNew | Topic::SystemDone | Topic::Mapped | Topic::Sampled | Topic::Codex | Topic::Trip)
+        matches!(self, Topic::NewWorld | Topic::Life | Topic::SystemAllNew | Topic::SystemDone | Topic::Mapped | Topic::Sampled | Topic::Codex | Topic::Visit | Topic::Trip)
     }
 
     /// A find or finished work of a trade that isn't the explorer's.
@@ -168,7 +170,7 @@ impl Topic {
 
     /// Its lines name a planet (`{body}`).
     pub fn names_body(self) -> bool {
-        matches!(self, Topic::Special(_) | Topic::NewWorld | Topic::Life | Topic::Mapped)
+        matches!(self, Topic::Special(_) | Topic::NewWorld | Topic::Life | Topic::Mapped | Topic::Visit)
     }
 }
 
@@ -727,6 +729,21 @@ pub const LINES: &[(Topic, &[Variant])] = &[
         v("codex-14", "Something new for the codex: {}."),
         v("codex-15", "{}, written down for good."),
         v("codex-16", "Your codex just grew by one. {}."),
+    ]),
+    // {}: what was done there, "a first map, 4 of 5 kinds of life sampled, 2 new codex entries".
+    (Topic::Visit, &[
+        v("visit-1", "Done on {body}: {}."),
+        v("visit-2", "Leaving {body} with this: {}."),
+        v("visit-3", "That was {body}. {}."),
+        v("visit-4", "{body}, all told: {}."),
+        v("visit-5", "So much for {body}: {}."),
+        v("visit-6", "What we did on {body}: {}."),
+        v("visit-7", "{body} is behind us. {}."),
+        v("visit-8", "{}. Not bad for one stop on {body}."),
+        v("visit-9", "Back to the stars. The count for {body}: {}."),
+        v("visit-10", "We were on {body} for this: {}."),
+        v("visit-11", "Up and away from {body}. {}."),
+        v("visit-12", "The dust of {body} is still on the floor. {}."),
     ]),
     // {}: the leg so far, "31 jumps, 280 bodies scanned, 190 of them new, 4 planets mapped".
     (Topic::Trip, &[
@@ -1431,7 +1448,7 @@ pub(super) mod tests {
             Topic::NewWorld | Topic::Mapped => 20..=28,
             Topic::Life | Topic::Sampled | Topic::Codex | Topic::Remark => 16..=24,
             Topic::SystemAllNew | Topic::SystemDone => 12..=16,
-            Topic::Trip => 8..=12,
+            Topic::Trip | Topic::Visit => 8..=12,
             Topic::Hull | Topic::Fuel | Topic::Credits | Topic::FarFromSol | Topic::Star | Topic::Planet | Topic::JumpRecord | Topic::StarExit | Topic::ShipBought | Topic::MaterialsReady => 3..=8,
             Topic::JumpsTogether | Topic::LandingsTogether | Topic::ScansTogether | Topic::HoursTogether | Topic::TimeTogether => 3..=8,
             // At every station of a trader or a fighter; in every long silence of an evening's work.

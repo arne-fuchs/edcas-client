@@ -52,8 +52,8 @@ pub struct Said {
 }
 
 /// The events [`Ship`] reads that hold for longer than a moment.
-const SHIP_EVENTS: [&str; 18] = [
-    "LoadGame", "Location", "Loadout", "StartJump", "FSDJump", "CarrierJump", "SupercruiseEntry", "SupercruiseExit", "Docked", "Undocked", "Shutdown", "Embark", "Disembark", "Touchdown", "Liftoff", "LaunchSRV",
+const SHIP_EVENTS: [&str; 19] = [
+    "LoadGame", "Location", "Loadout", "StartJump", "FSDJump", "CarrierJump", "SupercruiseEntry", "SupercruiseExit", "Docked", "Undocked", "Shutdown", "Embark", "Disembark", "Touchdown", "Liftoff", "LaunchSRV", "LaunchVessel",
     "DockSRV", "SRVDestroyed",
 ];
 
@@ -66,6 +66,8 @@ struct Ship {
     landed: bool,
     on_foot: bool,
     in_srv: bool,
+    /// The vessel that is out is the Nomad: it has a HUD with Cuppy in it, unlike an SRV.
+    lander: bool,
     in_taxi: bool,
     /// Until when a short state holds: the heat, an interdiction.
     hot_until: Option<DateTime<Utc>>,
@@ -115,8 +117,9 @@ impl Ship {
             "Liftoff" => self.landed = false,
             "Disembark" => (self.on_foot, self.in_srv, self.in_taxi) = (true, false, false),
             "Embark" => (self.on_foot, self.in_srv, self.in_taxi) = (false, yes("SRV"), yes("Taxi")),
-            "LaunchSRV" => self.in_srv = true,
-            "DockSRV" | "SRVDestroyed" => self.in_srv = false,
+            "LaunchSRV" => (self.in_srv, self.lander) = (true, false),
+            "LaunchVessel" => (self.in_srv, self.lander) = (true, true),
+            "DockSRV" | "SRVDestroyed" => (self.in_srv, self.lander) = (false, false),
             "HeatWarning" => self.hot_until = Some(at + chrono::Duration::seconds(4)),
             "Interdicted" | "EscapeInterdiction" => self.pulled_until = Some(at + chrono::Duration::seconds(8)),
             _ => {}
@@ -133,7 +136,8 @@ impl Ship {
         (f.busy, f.screen) = (busy, screen);
         f.overheating = self.hot_until.is_some_and(|t| t > now);
         f.interdicted = self.pulled_until.is_some_and(|t| t > now);
-        f.away = self.on_foot || self.in_srv || self.in_taxi;
+        (f.landed, f.on_foot) = (self.landed && !self.on_foot, self.on_foot);
+        f.away = self.on_foot || (self.in_srv && !self.lander) || self.in_taxi;
         f.danger = self.attacked_until.is_some_and(|t| t > now);
         f.fuel = (!self.on_foot && self.capacity > 0.0).then(|| (self.fuel / self.capacity).clamp(0.0, 1.0));
         f.clone()

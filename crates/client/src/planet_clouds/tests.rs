@@ -390,10 +390,10 @@ fn a_trace_gas_covers_less_of_the_sky_down_to_the_fog() {
 fn no_clouds_write_their_switches_and_the_bodys_rows() {
     // x507 too, so the fog of the last planet doesn't stay on an airless one; and the body's
     // radius and air (0 where unknown), so the last planet's don't stay either.
-    let none = vec![("x503", "0.000".to_string()), ("x507", "0.000".to_string()), ("x521", "0.000".to_string()), ("y502", "0".to_string()), ("x550", "0.0000".to_string()), ("y550", "0.0000".to_string()), ("z550", "0.0000".to_string()), ("w550", "0.0000".to_string()), ("w507", "0".to_string()), ("x522", "0.000".to_string())];
+    let none = vec![("x503", "0.000".to_string()), ("x507", "0.000".to_string()), ("x521", "0.000".to_string()), ("y502", "0".to_string()), ("x550", "0.0000".to_string()), ("y550", "0.0000".to_string()), ("z550", "0.0000".to_string()), ("w550", "0.0000".to_string()), ("w507", "0".to_string()), ("z502", "0".to_string()), ("x618", "1.000".to_string()), ("y618", "0.000".to_string()), ("z618", "0.000".to_string()), ("w618", "0.000".to_string()), ("x619", "0.000".to_string()), ("y619", "0.000".to_string()), ("z619", "0.000".to_string()), ("w619", "1".to_string()), ("x522", "0.000".to_string())];
     assert_eq!(Clouds::NONE.assignments(), none);
     let names: Vec<_> = sky(&[("Nitrogen", 100.0)], 3000.0, 70.0, 1.0).clouds.assignments().iter().map(|(n, _)| *n).collect();
-    assert_eq!(names, ["x503", "y503", "z503", "w503", "x504", "y504", "w504", "z505", "x501", "y501", "z501", "w501", "x502", "y502", "z502", "x550", "y550", "z550", "w550", "x507", "w507", "y507", "x508", "x509", "w509", "x521", "y521", "z521", "w521", "x529", "y529", "z529", "w529", "x530", "y530", "z530", "w530", "x522"]);
+    assert_eq!(names, ["x503", "y503", "z503", "w503", "x504", "y504", "w504", "z505", "x501", "y501", "z501", "w501", "x502", "y502", "z502", "x550", "y550", "z550", "w550", "x507", "w507", "y507", "x508", "z508", "x509", "w509", "x521", "y521", "z521", "w521", "x529", "y529", "z529", "w529", "x530", "y530", "z530", "w530", "x618", "y618", "z618", "w618", "x619", "y619", "z619", "w619", "x522"]);
 }
 
 #[test]
@@ -575,13 +575,15 @@ fn a_scan_gives_its_gravity_and_tidal_lock() {
 #[test]
 fn the_layers_sit_in_scale_heights_over_the_ground() {
     // 6 e: H = 8.314 * 156.03 / (0.044 * 0.643) = 45.84 km. Its deck: base (0.05 + 0.016 * 7.93) H
-    // = 8.11 km, 11.2 km thick (0.1 of Elite's 112 km shell): where it was, 8.2 to 19.3 km up.
+    // = 8.11 km; 11.2 km thick (0.244 H), of which the share beyond Mars's 11.1 km scale height is a deep haze:
+    // 1 - 11.1 / 45.84 = 0.758.
     let (p, t, g) = SIX_E;
     let c = forecast(&Air::new(&[("CarbonDioxide", 100.0)], p, t).with_gravity(g), 0.72).clouds;
-    assert!(near(c.base_m.into(), 8110.0, 30.0) && near(c.thickness_m.into(), 11_200.0, 30.0), "{c:?}");
+    assert!(near(c.base_m.into(), 8110.0, 30.0) && near(c.thickness_m.into(), 11198.0, 20.0) && near(c.deep.into(), 0.758, 0.002), "{c:?}");
     let get = |c: &Clouds, name: &str| c.assignments().into_iter().find(|(n, _)| *n == name).unwrap().1;
     assert_eq!((get(&c, "x501").as_str(), get(&c, "y501").as_str()), ("8089", "11198"), "{c:?}");
-    // Twice the gravity, half the scale height: everything comes down by half.
+    assert_eq!(get(&c, "z508"), "0.758");
+    // Twice the gravity, half the scale height: the base and the thickness come down by half.
     let heavy = forecast(&Air::new(&[("CarbonDioxide", 100.0)], p, t).with_gravity(2.0 * g), 0.72).clouds;
     assert!(near(heavy.base_m.into(), f64::from(c.base_m) / 2.0, 1.0) && near(heavy.thickness_m.into(), f64::from(c.thickness_m) / 2.0, 1.0));
     // A gas freezing at the ground: 0.05 H, the fog-type deck twice as thick.
@@ -776,7 +778,7 @@ fn methane_ammonia_and_sulphur_with_water_make_a_haze_even_under_a_clear_sky() {
     let mut c = f.clouds;
     c.haze.radius_m = 1_000_000.0;
     let names: Vec<_> = c.assignments().into_iter().map(|(n, _)| n).collect();
-    assert_eq!(names, ["x503", "x507", "x521", "y502", "x550", "y550", "z550", "w550", "w507", "x522", "y522", "z522", "w522", "x528", "y528", "z528"]);
+    assert_eq!(names, ["x503", "x507", "x521", "y502", "x550", "y550", "z550", "w550", "w507", "z502", "x618", "y618", "z618", "w618", "x619", "y619", "z619", "w619", "x522", "y522", "z522", "w522", "x528", "y528", "z528"]);
     // The air's column and scale height are the body's, clouds or not.
     assert!(c.air_depth[2] > 0.0 && c.scale_height_m > 0.0, "{c:?}");
     // Example 9, pure methane: hydrocarbons, half the tholins' depth: (0.01 + 0.09 * 0.82) * 0.5.
@@ -791,4 +793,39 @@ fn methane_ammonia_and_sulphur_with_water_make_a_haze_even_under_a_clear_sky() {
     assert_eq!(sky_g(&[("CarbonDioxide", 100.0)], 608.0, 210.0, 0.38, 0.7).clouds.haze, Haze::NONE);
     assert_eq!(sky(&[("Methane", 100.0)], 1000.0, 90.0, 0.7).clouds.haze, Haze::NONE);
     assert_eq!(sky_g(&[("Methane", 100.0)], 1000.0, 90.0, 0.15, 0.0).clouds.haze, Haze::NONE);
+}
+
+#[test]
+fn the_wind_falls_into_belts_by_the_spin() {
+    // Earth: three cells a hemisphere. Mars: two. A slow turner (Titan, 15.9 days): one wind round the planet.
+    assert_eq!(belts(86_164.0, 6.371e6, 30.0).n, 6);
+    assert_eq!(belts(88_643.0, 3.39e6, 30.0).n, 4);
+    assert_eq!(belts(1_377_648.0, 2.575e6, 30.0), Belts::ONE);
+    // The spin's sign, a body with no period or no wind: nothing changes.
+    assert_eq!(belts(-86_164.0, 6.371e6, 30.0), belts(86_164.0, 6.371e6, 30.0));
+    assert_eq!(belts(0.0, 6.371e6, 30.0), Belts::ONE);
+    assert_eq!(belts(86_164.0, 6.371e6, 0.0), Belts::ONE);
+    // A fast giant keeps to what the shader takes.
+    assert_eq!(usize::from(belts(35_730.0, 7.0e7, 50.0).n), MAX_BELTS);
+}
+
+#[test]
+fn the_belts_blow_west_at_the_equator_then_east_and_mirror_each_other() {
+    let earth = belts(86_164.0, 6.371e6, 30.0);
+    let speeds: Vec<f64> = (0..6).map(|b| earth.speed(b)).collect();
+    // Trades at half the wind to the west, westerlies at nearly the full wind to the east, weak polar easterlies.
+    assert!((speeds[2] + 0.5).abs() < 1e-6 && (speeds[3] + 0.5).abs() < 1e-6, "{speeds:?}");
+    assert!(speeds[1] > 0.8 && speeds[1] <= 1.0 && speeds[4] > 0.8, "{speeds:?}");
+    assert!(speeds[0] < -0.4 && speeds[0] > -0.6 && speeds[5] < 0.0, "{speeds:?}");
+    for b in 0..3 {
+        assert!((speeds[b] - speeds[5 - b]).abs() < 1e-6, "{speeds:?}");
+    }
+    // An odd count lays one belt across the equator.
+    let five = belts(86_164.0, 4.4e6, 30.0);
+    assert_eq!(five.n, 5);
+    assert!((five.speed(2) + 0.5).abs() < 1e-6 && five.speed(1) > 0.0 && five.speed(0) < 0.0);
+    // Unused places stay 0 and the rows carry the count.
+    assert!(five.turn[5..].iter().all(|t| *t == 0.0));
+    let rows = five.assignments();
+    assert!(rows.contains(&("w619", "5".to_string())) && rows.contains(&("x618", format!("{:.3}", five.turn[0]))));
 }

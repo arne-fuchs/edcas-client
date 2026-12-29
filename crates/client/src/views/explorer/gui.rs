@@ -506,8 +506,12 @@ impl ExplorerView {
     /// What an organic species found on `body_id` pays at Vista Genomics, first-footfall
     /// bonus included.
     fn organic_value(&self, body_id: i32, find: &Find) -> Option<i64> {
-        let bonus = self.first_footfall(body_id);
-        find.value.map(|v| if bonus { v * FIRST_FOOTFALL } else { v })
+        find.value.map(|v| v * self.footfall_factor(body_id))
+    }
+
+    /// What organic data from this body pays times: [`FIRST_FOOTFALL`] or 1.
+    fn footfall_factor(&self, body_id: i32) -> i64 {
+        if self.first_footfall(body_id) { FIRST_FOOTFALL } else { 1 }
     }
 
     /// What the shown system's scans sell for, what mapping the rest would add, and what
@@ -815,6 +819,9 @@ impl ExplorerView {
             possible = facts.as_ref().map(closest_species).unwrap_or_default();
         }
         let guessed = possible.iter().any(|p| p.outside_known_range);
+        // What a species not found yet would pay here, first-footfall bonus included.
+        let factor = self.footfall_factor(body_id);
+        let pays = |species: &Species| value(species) * factor;
 
         // Genera: found ones first, then the scan's, else the possible ones.
         let mut rows: Vec<(String, String)> = Vec::new();
@@ -854,6 +861,9 @@ impl ExplorerView {
                 None => "Genera that atmosphere, temperature, gravity and stars allow, likeliest first. Scan the system to know whether anything grows.".to_string(),
             });
         }
+        if factor > 1 {
+            widgets::hint(ui, &format!("First footfall: the values include the ×{factor} bonus."));
+        }
         let mut somewhere = false;
         for (genus, name) in &rows {
             let found: Vec<&&Find> = finds.iter().filter(|f| f.genus() == Some(genus.as_str())).collect();
@@ -867,8 +877,8 @@ impl ExplorerView {
             let mut right = r.right();
             let mut likely = None;
             if found.is_empty() && !species.is_empty() {
-                let top = species.iter().map(|s| value(s.species)).max().unwrap_or(0);
-                let low = species.iter().map(|s| value(s.species)).min().unwrap_or(0);
+                let top = species.iter().map(|s| pays(s.species)).max().unwrap_or(0);
+                let low = species.iter().map(|s| pays(s.species)).min().unwrap_or(0);
                 let worth = if low == top { format_credits(top) } else { format!("{} – {}", format_credits(low), format_credits(top)) };
                 right = txt(p, pos2(r.right(), cy), Align2::RIGHT_CENTER, &worth, theme::body_semi(14.5), accent_hi(), 0.0).left() - 8.0;
                 if let Some(pct) = species.iter().filter_map(|s| s.percent()).max() {
@@ -896,7 +906,7 @@ impl ExplorerView {
                     let short = s.species.name.strip_prefix(name.as_str()).map(str::trim).filter(|n| !n.is_empty()).unwrap_or(&s.species.name);
                     let col = if s.depends_on_location || s.outside_known_range { TEXT_DIM } else { TEXT };
                     job.append(short, 0.0, fmt(theme::body_semi(14.0), col));
-                    job.append(&format!(" {}", format_credits(value(s.species))), 0.0, fmt(theme::body(13.0), TEXT_DIM));
+                    job.append(&format!(" {}", format_credits(pays(s.species))), 0.0, fmt(theme::body(13.0), TEXT_DIM));
                     if s.depends_on_location {
                         job.append("*", 0.0, fmt(theme::body(13.0), YELLOW));
                     }
@@ -1069,7 +1079,7 @@ fn body_clouds(ui: &mut Ui, outlook: &CloudOutlook) {
         CloudOutlook::Clear(why) => kv_row(ui, 100.0, "Clouds", &format!("None: {why}"), "", TEXT_DIM),
         CloudOutlook::Off(forecast) => {
             kv_row(ui, 100.0, "Forecast", forecast, "", TEXT_DIM);
-            widgets::hint(ui, "Planet Clouds is switched off in Settings → Game Graphics.");
+            widgets::hint(ui, "Planet Clouds is switched off in Settings → Shader Mods, Clouds & Fog.");
         }
         CloudOutlook::NoData { server } => {
             kv_row(ui, 100.0, "Clouds", "Unknown: no scan data", "", YELLOW);
@@ -1866,5 +1876,54 @@ mod discovery_tests {
         assert_eq!(scan(false, true).standing(false), Standing::PreCharted);
         // Someone else's report means someone has been there.
         assert_eq!(Discovery { reported: true, ..scan(false, false) }.standing(false), Standing::Known);
+    }
+}
+
+#[cfg(test)]
+mod life_tests {
+    use super::*;
+
+    /// Every text the Life section draws for the journal's body `id`.
+    fn life_texts(journal: &JournalData, id: i32) -> String {
+        fn collect(shape: &egui::Shape, out: &mut String) {
+            match shape {
+                egui::Shape::Text(t) => {
+                    out.push_str(t.galley.text());
+                    out.push('\n');
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect(s, out)),
+                _ => {}
+            }
+        }
+        let mut view = ExplorerView::new();
+        view.update(journal);
+        let body = journal.bodies.iter().find(|b| b.body_id == id).unwrap();
+        let ctx = egui::Context::default();
+        theme::install_fonts(&ctx);
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| view.body_life(ui, body, &Settings::default()));
+        output.textures_delta.clear();
+        let mut out = String::new();
+        output.shapes.iter().for_each(|s| collect(&s.shape, &mut out));
+        out
+    }
+
+    // Iowhail EK-M b35-46 1 a: the star was discovered, the planet untrodden, and
+    // the plants its surface map named were listed without the bonus.
+    #[test]
+    fn plants_not_found_yet_pay_the_footfall_bonus_though_the_star_is_discovered() {
+        let texts = |footfalled: bool| {
+            let mut journal = JournalData::new();
+            journal.process_line(r#"{ "timestamp":"2026-01-01T00:00:00Z", "event":"FSDJump", "StarSystem":"Iowhail EK-M b35-46", "SystemAddress":101803744509745, "StarPos":[0.0,0.0,0.0], "Population":0 }"#);
+            journal.process_line(r#"{ "timestamp":"2026-01-01T00:00:05Z", "event":"Scan", "ScanType":"AutoScan", "BodyName":"Iowhail EK-M b35-46", "BodyID":0, "StarSystem":"Iowhail EK-M b35-46", "SystemAddress":101803744509745, "DistanceFromArrivalLS":0.0, "StarType":"M", "StellarMass":0.4, "WasDiscovered":true, "WasMapped":false, "WasFootfalled":false }"#);
+            journal.process_line(&format!(r#"{{ "timestamp":"2026-01-01T00:00:38Z", "event":"Scan", "ScanType":"Detailed", "BodyName":"Iowhail EK-M b35-46 1 a", "BodyID":2, "Parents":[ {{"Star":0}} ], "StarSystem":"Iowhail EK-M b35-46", "SystemAddress":101803744509745, "DistanceFromArrivalLS":579.837498, "PlanetClass":"Icy body", "Atmosphere":"thin argon atmosphere", "AtmosphereType":"Argon", "AtmosphereComposition":[ {{ "Name":"Argon", "Percent":100.0 }} ], "Volcanism":"", "MassEM":0.040952, "Radius":2901241.5, "SurfaceGravity":1.939154, "SurfaceTemperature":72.717667, "SurfacePressure":170.120682, "Landable":true, "WasDiscovered":false, "WasMapped":false, "WasFootfalled":{footfalled} }}"#));
+            journal.process_line(r#"{ "timestamp":"2026-01-01T00:02:21Z", "event":"SAASignalsFound", "BodyName":"Iowhail EK-M b35-46 1 a", "SystemAddress":101803744509745, "BodyID":2, "Signals":[ { "Type":"$SAA_SignalType_Biological;", "Type_Localised":"Biologisch", "Count":3 } ], "Genuses":[ { "Genus":"$Codex_Ent_Bacterial_Genus_Name;", "Genus_Localised":"Bacterium" }, { "Genus":"$Codex_Ent_Electricae_Genus_Name;", "Genus_Localised":"Electricae" }, { "Genus":"$Codex_Ent_Fonticulus_Genus_Name;", "Genus_Localised":"Fonticulua" } ] }"#);
+            life_texts(&journal, 2)
+        };
+        let (first, trodden) = (texts(false), texts(true));
+        assert!(first.contains("the ×5 bonus") && !trodden.contains("bonus"), "{first}\n{trodden}");
+        for (genus, once, five_times) in [("Vesicula", "1M CR", "5M CR"), ("Radialem", "6.28M CR", "31.42M CR"), ("Campestris", "1M CR", "5M CR")] {
+            assert!(trodden.contains(&format!("{genus} {once}")), "{trodden}");
+            assert!(first.contains(&format!("{genus} {five_times}")), "{first}");
+        }
     }
 }

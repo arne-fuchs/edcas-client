@@ -23,7 +23,7 @@ dcl_output o1.xyzw
 dcl_output o2.xyzw
 dcl_output o3.xyzw
 dcl_output o4.x
-dcl_temps 39
+dcl_temps 44
 sample_indexable(texture2d)(float,float,float,float) r0.xyzw, v0.xyxx, t0.xyzw, s0
 mul r1.xyz, r0.xyzx, l(0.500000, 0.500000, 0.500000, 0.000000)
 mov r1.w, l(1.000000)
@@ -394,6 +394,148 @@ mad r18.x, r15.x, r19.x, r18.x
 mad_sat r19.x, r18.y, l(-1.600000000), l(2.000000)
 mul r19.x, r19.x, l(2.800000)
 mad r18.x, r15.y, r19.x, r18.x
+mov r32.x, l(0.000000)
+lt r32.y, r18.y, l(3.850000)
+if_nz r32.y
+dp3 r19.x, r27.xyzx, l(0.012723127, -0.001293985, 0.018173465, 0.000000)
+dp3 r19.y, r27.xyzx, l(0.016033152, 0.011323470, -0.010418456, 0.000000)
+dp3 r19.z, r27.xyzx, l(-0.002995526, 0.006603576, 0.002567335, 0.000000)
+dp3 r20.x, r9.xyzx, l(0.012723127, -0.001293985, 0.018173465, 0.000000)
+dp3 r20.y, r9.xyzx, l(0.016033152, 0.011323470, -0.010418456, 0.000000)
+dp3 r20.z, r9.xyzx, l(-0.002995526, 0.006603576, 0.002567335, 0.000000)
+round_ni r21.xyz, r20.xyzx
+add r20.xyz, r20.xyzx, -r21.xyzx
+add r19.xyz, r19.xyzx, r20.xyzx
+round_ni r20.xyz, r19.xyzx
+add r19.xyz, r19.xyzx, -r20.xyzx
+add r20.xyz, r20.xyzx, r21.xyzx
+mad r21.xyz, r19.xyzx, l(-2.000000, -2.000000, -2.000000, 0.000000), l(3.000000, 3.000000, 3.000000, 0.000000)
+mul r22.xyz, r19.xyzx, r19.xyzx
+mul r21.xyz, r21.xyzx, r22.xyzx
+ftoi r20.xyz, r20.xyzx
+iadd r23.xyzw, r20.xxxx, l(0, 1, 0, 1)
+imul null, r23.xyzw, r23.xyzw, l(0x8da6b343, 0x8da6b343, 0x8da6b343, 0x8da6b343)
+iadd r24.xyzw, r20.yyyy, l(0, 0, 1, 1)
+imul null, r24.xyzw, r24.xyzw, l(0xd8163841, 0xd8163841, 0xd8163841, 0xd8163841)
+xor r23.xyzw, r23.xyzw, r24.xyzw
+iadd r24.xy, r20.zzzz, l(0, 1, 0, 0)
+imul null, r24.xy, r24.xyxx, l(0xcb1ab31f, 0xcb1ab31f, 0, 0)
+xor r26.xyzw, r23.xyzw, r24.xxxx
+xor r25.xyzw, r23.xyzw, r24.yyyy
+iadd r26.xyzw, r26.xyzw, l(0x4f1bbcdc, 0x4f1bbcdc, 0x4f1bbcdc, 0x4f1bbcdc)
+ushr r13.xyzw, r26.xyzw, l(16, 16, 16, 16)
+xor r26.xyzw, r26.xyzw, r13.xyzw
+imul null, r26.xyzw, r26.xyzw, l(0x7feb352d, 0x7feb352d, 0x7feb352d, 0x7feb352d)
+ushr r13.xyzw, r26.xyzw, l(15, 15, 15, 15)
+xor r26.xyzw, r26.xyzw, r13.xyzw
+imul null, r26.xyzw, r26.xyzw, l(0x846ca68b, 0x846ca68b, 0x846ca68b, 0x846ca68b)
+ushr r13.xyzw, r26.xyzw, l(16, 16, 16, 16)
+xor r26.xyzw, r26.xyzw, r13.xyzw
+utof r26.xyzw, r26.xyzw
+mul r26.xyzw, r26.xyzw, l(2.328306437E-10, 2.328306437E-10, 2.328306437E-10, 2.328306437E-10)
+iadd r25.xyzw, r25.xyzw, l(0x4f1bbcdc, 0x4f1bbcdc, 0x4f1bbcdc, 0x4f1bbcdc)
+ushr r13.xyzw, r25.xyzw, l(16, 16, 16, 16)
+xor r25.xyzw, r25.xyzw, r13.xyzw
+imul null, r25.xyzw, r25.xyzw, l(0x7feb352d, 0x7feb352d, 0x7feb352d, 0x7feb352d)
+ushr r13.xyzw, r25.xyzw, l(15, 15, 15, 15)
+xor r25.xyzw, r25.xyzw, r13.xyzw
+imul null, r25.xyzw, r25.xyzw, l(0x846ca68b, 0x846ca68b, 0x846ca68b, 0x846ca68b)
+ushr r13.xyzw, r25.xyzw, l(16, 16, 16, 16)
+xor r25.xyzw, r25.xyzw, r13.xyzw
+utof r25.xyzw, r25.xyzw
+mul r25.xyzw, r25.xyzw, l(2.328306437E-10, 2.328306437E-10, 2.328306437E-10, 2.328306437E-10)
+add r25.xyzw, r25.xyzw, -r26.xyzw
+mad r26.xyzw, r25.xyzw, r21.zzzz, r26.xyzw
+add r25.xy, r26.ywyy, -r26.xzxx
+mad r25.xy, r25.xyxx, r21.xxxx, r26.xzxx
+add r25.y, r25.y, -r25.x
+mad r15.z, r25.y, r21.y, r25.x
+dp3 r19.x, r27.xyzx, l(0.004771172, -0.000485244, 0.006815049, 0.000000)
+dp3 r19.y, r27.xyzx, l(0.006012432, 0.004246301, -0.003906921, 0.000000)
+dp3 r19.z, r27.xyzx, l(-0.002433865, 0.005365405, 0.002085960, 0.000000)
+dp3 r20.x, r9.xyzx, l(0.004771172, -0.000485244, 0.006815049, 0.000000)
+dp3 r20.y, r9.xyzx, l(0.006012432, 0.004246301, -0.003906921, 0.000000)
+dp3 r20.z, r9.xyzx, l(-0.002433865, 0.005365405, 0.002085960, 0.000000)
+round_ni r21.xyz, r20.xyzx
+add r20.xyz, r20.xyzx, -r21.xyzx
+add r19.xyz, r19.xyzx, r20.xyzx
+round_ni r20.xyz, r19.xyzx
+add r19.xyz, r19.xyzx, -r20.xyzx
+add r20.xyz, r20.xyzx, r21.xyzx
+mad r21.xyz, r19.xyzx, l(-2.000000, -2.000000, -2.000000, 0.000000), l(3.000000, 3.000000, 3.000000, 0.000000)
+mul r22.xyz, r19.xyzx, r19.xyzx
+mul r21.xyz, r21.xyzx, r22.xyzx
+ftoi r20.xyz, r20.xyzx
+iadd r23.xyzw, r20.xxxx, l(0, 1, 0, 1)
+imul null, r23.xyzw, r23.xyzw, l(0x8da6b343, 0x8da6b343, 0x8da6b343, 0x8da6b343)
+iadd r24.xyzw, r20.yyyy, l(0, 0, 1, 1)
+imul null, r24.xyzw, r24.xyzw, l(0xd8163841, 0xd8163841, 0xd8163841, 0xd8163841)
+xor r23.xyzw, r23.xyzw, r24.xyzw
+iadd r24.xy, r20.zzzz, l(0, 1, 0, 0)
+imul null, r24.xy, r24.xyxx, l(0xcb1ab31f, 0xcb1ab31f, 0, 0)
+xor r26.xyzw, r23.xyzw, r24.xxxx
+xor r25.xyzw, r23.xyzw, r24.yyyy
+iadd r26.xyzw, r26.xyzw, l(0x1b873593, 0x1b873593, 0x1b873593, 0x1b873593)
+ushr r13.xyzw, r26.xyzw, l(16, 16, 16, 16)
+xor r26.xyzw, r26.xyzw, r13.xyzw
+imul null, r26.xyzw, r26.xyzw, l(0x7feb352d, 0x7feb352d, 0x7feb352d, 0x7feb352d)
+ushr r13.xyzw, r26.xyzw, l(15, 15, 15, 15)
+xor r26.xyzw, r26.xyzw, r13.xyzw
+imul null, r26.xyzw, r26.xyzw, l(0x846ca68b, 0x846ca68b, 0x846ca68b, 0x846ca68b)
+ushr r13.xyzw, r26.xyzw, l(16, 16, 16, 16)
+xor r26.xyzw, r26.xyzw, r13.xyzw
+utof r26.xyzw, r26.xyzw
+mul r26.xyzw, r26.xyzw, l(2.328306437E-10, 2.328306437E-10, 2.328306437E-10, 2.328306437E-10)
+iadd r25.xyzw, r25.xyzw, l(0x1b873593, 0x1b873593, 0x1b873593, 0x1b873593)
+ushr r13.xyzw, r25.xyzw, l(16, 16, 16, 16)
+xor r25.xyzw, r25.xyzw, r13.xyzw
+imul null, r25.xyzw, r25.xyzw, l(0x7feb352d, 0x7feb352d, 0x7feb352d, 0x7feb352d)
+ushr r13.xyzw, r25.xyzw, l(15, 15, 15, 15)
+xor r25.xyzw, r25.xyzw, r13.xyzw
+imul null, r25.xyzw, r25.xyzw, l(0x846ca68b, 0x846ca68b, 0x846ca68b, 0x846ca68b)
+ushr r13.xyzw, r25.xyzw, l(16, 16, 16, 16)
+xor r25.xyzw, r25.xyzw, r13.xyzw
+utof r25.xyzw, r25.xyzw
+mul r25.xyzw, r25.xyzw, l(2.328306437E-10, 2.328306437E-10, 2.328306437E-10, 2.328306437E-10)
+add r25.xyzw, r25.xyzw, -r26.xyzw
+mad r26.xyzw, r25.xyzw, r21.zzzz, r26.xyzw
+add r25.xy, r26.ywyy, -r26.xzxx
+mad r25.xy, r25.xyxx, r21.xxxx, r26.xzxx
+add r25.y, r25.y, -r25.x
+mad r15.w, r25.y, r21.y, r25.x
+mul r32.yzw, r9.xxyz, l(0.000000, 0.0009765625, 0.0009765625, 0.0009765625)
+dp3 r32.y, r32.yzwy, l(0.874345779, 0.957637787, 0.534712791, 0.000000)
+frc r32.y, r32.y
+dp3 r32.z, r27.xyzx, l(-0.017700834, 0.039021129, 0.015170618, 0.000000)
+add r32.y, r32.y, r32.z
+mad r32.y, r15.z, l(2.000000), r32.y
+frc r32.y, r32.y
+mul r32.z, r32.y, l(1.538462)
+mul r32.z, r32.z, r32.z
+mad r32.w, r32.y, l(-2.857143), l(2.857143)
+min r32.z, r32.z, r32.w
+mad_sat r32.w, r15.w, l(2.857143), l(-0.285714)
+mul r32.z, r32.z, r32.w
+mad_sat r32.w, r18.y, l(-0.519480519), l(2.000000)
+mul r32.z, r32.z, r32.w
+mad r32.x, r32.z, l(6.000000), r32.x
+mul r32.yzw, r9.xxyz, l(0.000000, 0.0009765625, 0.0009765625, 0.0009765625)
+dp3 r32.y, r32.yzwy, l(0.692844391, 0.674224854, 0.973743439, 0.000000)
+frc r32.y, r32.y
+dp3 r32.z, r27.xyzx, l(-0.043268705, 0.095384983, 0.037083733, 0.000000)
+add r32.y, r32.y, r32.z
+mad r32.y, r15.w, l(3.000000), r32.y
+frc r32.y, r32.y
+mul r32.z, r32.y, l(1.538462)
+mul r32.z, r32.z, r32.z
+mad r32.w, r32.y, l(-2.857143), l(2.857143)
+min r32.z, r32.z, r32.w
+mad_sat r32.w, r15.z, l(2.857143), l(-0.285714)
+mul r32.z, r32.z, r32.w
+mad_sat r32.w, r18.y, l(-1.269841270), l(2.000000)
+mul r32.z, r32.z, r32.w
+mad r32.x, r32.z, l(2.200000), r32.x
+endif
 endif
 // EDCAS parallax occlusion mapping: z.xy the uv shift, z.z the shadow
 ld_indexable(texture1d)(float,float,float,float) r15.xyzw, l(514, 0, 0, 0), t120.xyzw
@@ -3175,6 +3317,45 @@ endif
 endif
 ld_indexable(texture1d)(float,float,float,float) r15.xyzw, l(514, 0, 0, 0), t120.xyzw
 mov r17.z, r15.x
+// EDCAS relief shadows: z627 (0 = on, under 0 = off, else a factor)
+deriv_rtx_fine r9.xyz, v3.xyzx
+deriv_rty_fine r10.xyz, v3.xyzx
+dp3 r11.w, r0.xyzx, r0.xyzx
+rsq r11.w, r11.w
+mul r11.xyz, r0.xyzx, r11.wwww
+mul r12.xyz, r10.yzxy, r11.zxyz
+mad r12.xyz, -r10.zxyz, r11.yzxy, r12.xyzx
+mul r13.xyz, r11.yzxy, r9.zxyz
+mad r13.xyz, -r11.zxyz, r9.yzxy, r13.xyzx
+dp3 r15.x, r9.xyzx, r12.xyzx
+dp3 r15.y, -cb11[42].xyzx, r12.xyzx
+dp3 r15.z, -cb11[42].xyzx, r13.xyzx
+div r30.xy, r15.yzyy, r15.xxxx
+dp3 r30.z, -cb11[42].xyzx, r11.xyzx
+dp3 r9.w, r9.xyzx, r9.xyzx
+dp3 r10.w, r10.xyzx, r10.xyzx
+max r9.w, r9.w, r10.w
+sqrt r9.w, r9.w
+mad_sat r30.w, r9.w, l(-25.000000), l(1.500000)
+ld_indexable(texture1d)(float,float,float,float) r12.xyzw, l(627, 0, 0, 0), t120.xyzw
+eq r13.x, r12.z, l(0.000000)
+movc r12.z, r13.x, l(1.000000), r12.z
+max r12.z, r12.z, l(0.000000)
+mul r30.w, r30.w, r12.z
+lt r13.x, r17.z, l(1.500000)
+lt r13.y, l(3.500000), r17.z
+or r13.x, r13.x, r13.y
+lt r13.y, l(0.030000), r30.z
+and r13.x, r13.x, r13.y
+lt r13.y, l(0.000000000001), |r15.x|
+and r13.x, r13.x, r13.y
+dp3 r13.z, cb11[42].xyzx, cb11[42].xyzx
+lt r13.y, l(0.500000), r13.z
+and r13.x, r13.x, r13.y
+and r30.w, r30.w, r13.x
+mad_sat r13.y, r30.z, l(50.000000), l(-1.500000)
+mul r30.w, r30.w, r13.y
+mov r31.xyzw, l(0.000000, 0.000000, 0.000000, 0.000000)
 mul r6.zw, v1.xxxy, r7.xxxx
 deriv_rtx_fine r9.xy, r6.zwzz
 deriv_rty_fine r9.zw, r6.zzzw
@@ -3366,6 +3547,82 @@ mad r14.x, r15.x, r9.x, r14.x
 mad r14.x, r15.y, r9.y, r14.x
 mad r14.y, r15.x, r9.z, r14.y
 mad r14.y, r15.y, r9.w, r14.y
+lt r12.z, l(0.000000), r30.w
+if_nz r12.z
+  ge r12.x, r25.x, r25.y
+  ge r12.y, r25.x, r25.z
+  and r12.x, r12.x, r12.y
+  ge r12.y, r25.y, r25.z
+  movc r13.x, r12.y, r19.y, r19.z
+  movc r13.x, r12.x, r19.x, r13.x
+  movc r13.y, r12.y, r20.y, r20.z
+  movc r13.y, r12.x, r20.x, r13.y
+  movc r13.z, r12.y, r21.y, r21.z
+  movc r13.z, r12.x, r21.x, r13.z
+  movc r13.w, r12.y, r22.y, r22.z
+  movc r13.w, r12.x, r22.x, r13.w
+  movc r15.x, r12.y, r23.y, r23.z
+  movc r15.x, r12.x, r23.x, r15.x
+  movc r15.y, r12.y, r24.y, r24.z
+  movc r15.y, r12.x, r24.x, r15.y
+  add r11.xy, r6.zwzz, -r13.xyxx
+  mul r27.x, r15.x, r11.x
+  mad r27.x, -r15.y, r11.y, r27.x
+  add r27.x, r27.x, r13.z
+  mul r27.y, r15.y, r11.x
+  mad r27.y, r15.x, r11.y, r27.y
+  add r27.y, r27.y, r13.w
+  mul r11.xy, r30.xxxx, r9.xyxx
+  mad r11.xy, r30.yyyy, r9.zwzz, r11.xyxx
+  mul r27.z, r15.x, r11.x
+  mad r27.z, -r15.y, r11.y, r27.z
+  mul r27.w, r15.y, r11.x
+  mad r27.w, r15.x, r11.y, r27.w
+  div r15.z, cb2[0].x, r7.y
+  mul r15.z, r15.z, r14.w
+  dp2 r15.w, r27.zwzz, r27.zwzz
+  sqrt r15.w, r15.w
+  mul r15.w, r15.w, l(1024.000000)
+  max r15.w, r15.w, l(0.000001)
+  log r15.w, r15.w
+  mov r11.z, l(0.000000)
+  mad r11.xy, r27.zwzz, l(0.010000, 0.010000, 0.000000, 0.000000), r27.xyxx
+  frc r17.xy, r11.xyxx
+  add r11.w, r15.w, l(-5.643856)
+  max r11.w, r11.w, l(0.000000)
+  sample_l_indexable(texture2darray)(float,float,float,float) r12.xy, r17.xyzx, t114.xyzw, s0, r11.w
+  mad r12.xy, r12.xyxx, l(2.007874, 2.007874, 0.000000, 0.000000), l(-1.007874, -1.007874, 0.000000, 0.000000)
+  dp2 r12.z, r12.xyxx, r27.zwzz
+  mad r11.z, r12.z, l(0.020000), r11.z
+  mad r31.x, r11.z, r15.z, r31.x
+  mad r11.xy, r27.zwzz, l(0.040000, 0.040000, 0.000000, 0.000000), r27.xyxx
+  frc r17.xy, r11.xyxx
+  add r11.w, r15.w, l(-4.643856)
+  max r11.w, r11.w, l(0.000000)
+  sample_l_indexable(texture2darray)(float,float,float,float) r12.xy, r17.xyzx, t114.xyzw, s0, r11.w
+  mad r12.xy, r12.xyxx, l(2.007874, 2.007874, 0.000000, 0.000000), l(-1.007874, -1.007874, 0.000000, 0.000000)
+  dp2 r12.z, r12.xyxx, r27.zwzz
+  mad r11.z, r12.z, l(0.040000), r11.z
+  mad r31.y, r11.z, r15.z, r31.y
+  mad r11.xy, r27.zwzz, l(0.120000, 0.120000, 0.000000, 0.000000), r27.xyxx
+  frc r17.xy, r11.xyxx
+  add r11.w, r15.w, l(-3.058894)
+  max r11.w, r11.w, l(0.000000)
+  sample_l_indexable(texture2darray)(float,float,float,float) r12.xy, r17.xyzx, t114.xyzw, s0, r11.w
+  mad r12.xy, r12.xyxx, l(2.007874, 2.007874, 0.000000, 0.000000), l(-1.007874, -1.007874, 0.000000, 0.000000)
+  dp2 r12.z, r12.xyxx, r27.zwzz
+  mad r11.z, r12.z, l(0.120000), r11.z
+  mad r31.z, r11.z, r15.z, r31.z
+  mad r11.xy, r27.zwzz, l(0.360000, 0.360000, 0.000000, 0.000000), r27.xyxx
+  frc r17.xy, r11.xyxx
+  add r11.w, r15.w, l(-1.473931)
+  max r11.w, r11.w, l(0.000000)
+  sample_l_indexable(texture2darray)(float,float,float,float) r12.xy, r17.xyzx, t114.xyzw, s0, r11.w
+  mad r12.xy, r12.xyxx, l(2.007874, 2.007874, 0.000000, 0.000000), l(-1.007874, -1.007874, 0.000000, 0.000000)
+  dp2 r12.z, r12.xyxx, r27.zwzz
+  mad r11.z, r12.z, l(0.360000), r11.z
+  mad r31.w, r11.z, r15.z, r31.w
+endif
 mul r6.zw, v1.xxxy, r7.zzzz
 deriv_rtx_fine r9.xy, r6.zwzz
 deriv_rty_fine r9.zw, r6.zzzw
@@ -3552,6 +3809,82 @@ mad r14.x, r15.x, r9.x, r14.x
 mad r14.x, r15.y, r9.y, r14.x
 mad r14.y, r15.x, r9.z, r14.y
 mad r14.y, r15.y, r9.w, r14.y
+lt r12.z, l(0.000000), r30.w
+if_nz r12.z
+  ge r12.x, r25.x, r25.y
+  ge r12.y, r25.x, r25.z
+  and r12.x, r12.x, r12.y
+  ge r12.y, r25.y, r25.z
+  movc r13.x, r12.y, r19.y, r19.z
+  movc r13.x, r12.x, r19.x, r13.x
+  movc r13.y, r12.y, r20.y, r20.z
+  movc r13.y, r12.x, r20.x, r13.y
+  movc r13.z, r12.y, r21.y, r21.z
+  movc r13.z, r12.x, r21.x, r13.z
+  movc r13.w, r12.y, r22.y, r22.z
+  movc r13.w, r12.x, r22.x, r13.w
+  movc r15.x, r12.y, r23.y, r23.z
+  movc r15.x, r12.x, r23.x, r15.x
+  movc r15.y, r12.y, r24.y, r24.z
+  movc r15.y, r12.x, r24.x, r15.y
+  add r11.xy, r6.zwzz, -r13.xyxx
+  mul r27.x, r15.x, r11.x
+  mad r27.x, -r15.y, r11.y, r27.x
+  add r27.x, r27.x, r13.z
+  mul r27.y, r15.y, r11.x
+  mad r27.y, r15.x, r11.y, r27.y
+  add r27.y, r27.y, r13.w
+  mul r11.xy, r30.xxxx, r9.xyxx
+  mad r11.xy, r30.yyyy, r9.zwzz, r11.xyxx
+  mul r27.z, r15.x, r11.x
+  mad r27.z, -r15.y, r11.y, r27.z
+  mul r27.w, r15.y, r11.x
+  mad r27.w, r15.x, r11.y, r27.w
+  div r15.z, cb2[0].x, r7.z
+  mul r15.z, r15.z, r14.z
+  dp2 r15.w, r27.zwzz, r27.zwzz
+  sqrt r15.w, r15.w
+  mul r15.w, r15.w, l(1024.000000)
+  max r15.w, r15.w, l(0.000001)
+  log r15.w, r15.w
+  mov r11.z, l(0.000000)
+  mad r11.xy, r27.zwzz, l(0.010000, 0.010000, 0.000000, 0.000000), r27.xyxx
+  frc r17.xy, r11.xyxx
+  add r11.w, r15.w, l(-5.643856)
+  max r11.w, r11.w, l(0.000000)
+  sample_l_indexable(texture2darray)(float,float,float,float) r12.xy, r17.xyzx, t111.xyzw, s0, r11.w
+  mad r12.xy, r12.xyxx, l(2.007874, 2.007874, 0.000000, 0.000000), l(-1.007874, -1.007874, 0.000000, 0.000000)
+  dp2 r12.z, r12.xyxx, r27.zwzz
+  mad r11.z, r12.z, l(0.020000), r11.z
+  mad r31.x, r11.z, r15.z, r31.x
+  mad r11.xy, r27.zwzz, l(0.040000, 0.040000, 0.000000, 0.000000), r27.xyxx
+  frc r17.xy, r11.xyxx
+  add r11.w, r15.w, l(-4.643856)
+  max r11.w, r11.w, l(0.000000)
+  sample_l_indexable(texture2darray)(float,float,float,float) r12.xy, r17.xyzx, t111.xyzw, s0, r11.w
+  mad r12.xy, r12.xyxx, l(2.007874, 2.007874, 0.000000, 0.000000), l(-1.007874, -1.007874, 0.000000, 0.000000)
+  dp2 r12.z, r12.xyxx, r27.zwzz
+  mad r11.z, r12.z, l(0.040000), r11.z
+  mad r31.y, r11.z, r15.z, r31.y
+  mad r11.xy, r27.zwzz, l(0.120000, 0.120000, 0.000000, 0.000000), r27.xyxx
+  frc r17.xy, r11.xyxx
+  add r11.w, r15.w, l(-3.058894)
+  max r11.w, r11.w, l(0.000000)
+  sample_l_indexable(texture2darray)(float,float,float,float) r12.xy, r17.xyzx, t111.xyzw, s0, r11.w
+  mad r12.xy, r12.xyxx, l(2.007874, 2.007874, 0.000000, 0.000000), l(-1.007874, -1.007874, 0.000000, 0.000000)
+  dp2 r12.z, r12.xyxx, r27.zwzz
+  mad r11.z, r12.z, l(0.120000), r11.z
+  mad r31.z, r11.z, r15.z, r31.z
+  mad r11.xy, r27.zwzz, l(0.360000, 0.360000, 0.000000, 0.000000), r27.xyxx
+  frc r17.xy, r11.xyxx
+  add r11.w, r15.w, l(-1.473931)
+  max r11.w, r11.w, l(0.000000)
+  sample_l_indexable(texture2darray)(float,float,float,float) r12.xy, r17.xyzx, t111.xyzw, s0, r11.w
+  mad r12.xy, r12.xyxx, l(2.007874, 2.007874, 0.000000, 0.000000), l(-1.007874, -1.007874, 0.000000, 0.000000)
+  dp2 r12.z, r12.xyxx, r27.zwzz
+  mad r11.z, r12.z, l(0.360000), r11.z
+  mad r31.w, r11.z, r15.z, r31.w
+endif
 mul r6.zw, v1.xxxy, r7.wwww
 deriv_rtx_fine r9.xy, r6.zwzz
 deriv_rty_fine r9.zw, r6.zzzw
@@ -3651,6 +3984,7 @@ movc r22.xyz, r27.xxxx, r20.xyzx, r22.xyzx
 movc r25.xyz, r27.xxxx, l(1.000000, 0.000000, 0.000000, 0.000000), r25.xyzx
 movc r26.xyz, r27.xxxx, l(1.000000, 0.000000, 0.000000, 0.000000), r26.xyzx
 mov r10.w, l(0.000000)
+mov r15.xy, l(0.000000, 0.000000, 0.000000, 0.000000)
 add r13.x, r6.z, -r19.x
 add r13.y, r6.w, -r20.x
 mul r13.z, r23.x, r13.x
@@ -3670,6 +4004,24 @@ mul r11.w, r24.x, r9.z
 mad r11.w, r23.x, r9.w, r11.w
 sample_d_indexable(texture2darray)(float,float,float,float) r12.w, r17.xyzx, t113.xyxy, s0, r11.xyxx, r11.zwzz
 mad r10.w, r12.w, r26.x, r10.w
+ld_indexable(texture1d)(float,float,float,float) r12.xyzw, l(514, 0, 0, 0), t120.xyzw
+round_ne r12.x, r12.x
+mov r13.x, l(0)
+eq r13.y, r12.x, l(1.000000)
+or r13.x, r13.x, r13.y
+eq r13.y, r12.x, l(4.000000)
+or r13.x, r13.x, r13.y
+eq r13.y, r12.x, l(5.000000)
+or r13.x, r13.x, r13.y
+if_nz r13.x
+sample_d_indexable(texture2darray)(float,float,float,float) r12.xy, r17.xyzx, t111.xyzw, s0, r11.xyxx, r11.zwzz
+mad r12.xy, r12.xyxx, l(2.007874, 2.007874, 0.000000, 0.000000), l(-1.007874, -1.007874, 0.000000, 0.000000)
+mul r13.x, r23.x, r12.x
+mad r13.x, r24.x, r12.y, r13.x
+mul r13.y, r23.x, r12.y
+mad r13.y, -r24.x, r12.x, r13.y
+mad r15.xy, r13.xyxx, r25.xxxx, r15.xyxx
+endif
 add r13.x, r6.z, -r19.y
 add r13.y, r6.w, -r20.y
 mul r13.z, r23.y, r13.x
@@ -3689,6 +4041,24 @@ mul r11.w, r24.y, r9.z
 mad r11.w, r23.y, r9.w, r11.w
 sample_d_indexable(texture2darray)(float,float,float,float) r12.w, r17.xyzx, t113.xyxy, s0, r11.xyxx, r11.zwzz
 mad r10.w, r12.w, r26.y, r10.w
+ld_indexable(texture1d)(float,float,float,float) r12.xyzw, l(514, 0, 0, 0), t120.xyzw
+round_ne r12.x, r12.x
+mov r13.x, l(0)
+eq r13.y, r12.x, l(1.000000)
+or r13.x, r13.x, r13.y
+eq r13.y, r12.x, l(4.000000)
+or r13.x, r13.x, r13.y
+eq r13.y, r12.x, l(5.000000)
+or r13.x, r13.x, r13.y
+if_nz r13.x
+sample_d_indexable(texture2darray)(float,float,float,float) r12.xy, r17.xyzx, t111.xyzw, s0, r11.xyxx, r11.zwzz
+mad r12.xy, r12.xyxx, l(2.007874, 2.007874, 0.000000, 0.000000), l(-1.007874, -1.007874, 0.000000, 0.000000)
+mul r13.x, r23.y, r12.x
+mad r13.x, r24.y, r12.y, r13.x
+mul r13.y, r23.y, r12.y
+mad r13.y, -r24.y, r12.x, r13.y
+mad r15.xy, r13.xyxx, r25.yyyy, r15.xyxx
+endif
 add r13.x, r6.z, -r19.z
 add r13.y, r6.w, -r20.z
 mul r13.z, r23.z, r13.x
@@ -3708,6 +4078,44 @@ mul r11.w, r24.z, r9.z
 mad r11.w, r23.z, r9.w, r11.w
 sample_d_indexable(texture2darray)(float,float,float,float) r12.w, r17.xyzx, t113.xyxy, s0, r11.xyxx, r11.zwzz
 mad r10.w, r12.w, r26.z, r10.w
+ld_indexable(texture1d)(float,float,float,float) r12.xyzw, l(514, 0, 0, 0), t120.xyzw
+round_ne r12.x, r12.x
+mov r13.x, l(0)
+eq r13.y, r12.x, l(1.000000)
+or r13.x, r13.x, r13.y
+eq r13.y, r12.x, l(4.000000)
+or r13.x, r13.x, r13.y
+eq r13.y, r12.x, l(5.000000)
+or r13.x, r13.x, r13.y
+if_nz r13.x
+sample_d_indexable(texture2darray)(float,float,float,float) r12.xy, r17.xyzx, t111.xyzw, s0, r11.xyxx, r11.zwzz
+mad r12.xy, r12.xyxx, l(2.007874, 2.007874, 0.000000, 0.000000), l(-1.007874, -1.007874, 0.000000, 0.000000)
+mul r13.x, r23.z, r12.x
+mad r13.x, r24.z, r12.y, r13.x
+mul r13.y, r23.z, r12.y
+mad r13.y, -r24.z, r12.x, r13.y
+mad r15.xy, r13.xyxx, r25.zzzz, r15.xyxx
+endif
+div r15.z, cb2[0].x, r7.w
+mul r15.z, r15.z, r14.z
+ld_indexable(texture1d)(float,float,float,float) r12.xyzw, l(514, 0, 0, 0), t120.xyzw
+round_ne r12.x, r12.x
+mov r13.x, l(0)
+eq r13.y, r12.x, l(1.000000)
+and r13.y, r13.y, l(1.000000)
+add r13.x, r13.x, r13.y
+eq r13.y, r12.x, l(4.000000)
+and r13.y, r13.y, l(0.500000)
+add r13.x, r13.x, r13.y
+eq r13.y, r12.x, l(5.000000)
+and r13.y, r13.y, l(1.000000)
+add r13.x, r13.x, r13.y
+mul r15.z, r15.z, r13.x
+mul r15.xy, r15.xyxx, r15.zzzz
+mad r14.x, r15.x, r9.x, r14.x
+mad r14.x, r15.y, r9.y, r14.x
+mad r14.y, r15.x, r9.z, r14.y
+mad r14.y, r15.y, r9.w, r14.y
 ld_indexable(texture1d)(float,float,float,float) r15.xyzw, l(514, 0, 0, 0), t120.xyzw
 ge r11.x, r15.x, l(1.500000)
 lt r11.y, r15.x, l(3.500000)
@@ -3922,6 +4330,82 @@ mad r14.x, r15.y, r9.x, r14.x
 mad r14.x, r15.z, r9.y, r14.x
 mad r14.y, r15.y, r9.z, r14.y
 mad r14.y, r15.z, r9.w, r14.y
+lt r12.z, l(0.000000), r30.w
+if_nz r12.z
+  ge r12.x, r25.x, r25.y
+  ge r12.y, r25.x, r25.z
+  and r12.x, r12.x, r12.y
+  ge r12.y, r25.y, r25.z
+  movc r13.x, r12.y, r19.y, r19.z
+  movc r13.x, r12.x, r19.x, r13.x
+  movc r13.y, r12.y, r20.y, r20.z
+  movc r13.y, r12.x, r20.x, r13.y
+  movc r13.z, r12.y, r21.y, r21.z
+  movc r13.z, r12.x, r21.x, r13.z
+  movc r13.w, r12.y, r22.y, r22.z
+  movc r13.w, r12.x, r22.x, r13.w
+  movc r15.x, r12.y, r23.y, r23.z
+  movc r15.x, r12.x, r23.x, r15.x
+  movc r15.y, r12.y, r24.y, r24.z
+  movc r15.y, r12.x, r24.x, r15.y
+  add r11.xy, r6.zwzz, -r13.xyxx
+  mul r27.x, r15.x, r11.x
+  mad r27.x, -r15.y, r11.y, r27.x
+  add r27.x, r27.x, r13.z
+  mul r27.y, r15.y, r11.x
+  mad r27.y, r15.x, r11.y, r27.y
+  add r27.y, r27.y, r13.w
+  mul r11.xy, r30.xxxx, r9.xyxx
+  mad r11.xy, r30.yyyy, r9.zwzz, r11.xyxx
+  mul r27.z, r15.x, r11.x
+  mad r27.z, -r15.y, r11.y, r27.z
+  mul r27.w, r15.y, r11.x
+  mad r27.w, r15.x, r11.y, r27.w
+  div r15.z, cb2[0].x, r16.w
+  mul r15.z, r15.z, r16.z
+  dp2 r15.w, r27.zwzz, r27.zwzz
+  sqrt r15.w, r15.w
+  mul r15.w, r15.w, l(1024.000000)
+  max r15.w, r15.w, l(0.000001)
+  log r15.w, r15.w
+  mov r11.z, l(0.000000)
+  mad r11.xy, r27.zwzz, l(0.010000, 0.010000, 0.000000, 0.000000), r27.xyxx
+  frc r17.xy, r11.xyxx
+  add r11.w, r15.w, l(-5.643856)
+  max r11.w, r11.w, l(0.000000)
+  sample_l_indexable(texture2darray)(float,float,float,float) r12.xy, r17.xyzx, t112.xyxx, s0, r11.w
+  mad r12.xy, r12.xyxx, l(2.007874, 2.007874, 0.000000, 0.000000), l(-1.007874, -1.007874, 0.000000, 0.000000)
+  dp2 r12.z, r12.xyxx, r27.zwzz
+  mad r11.z, r12.z, l(0.020000), r11.z
+  mad r31.x, r11.z, r15.z, r31.x
+  mad r11.xy, r27.zwzz, l(0.040000, 0.040000, 0.000000, 0.000000), r27.xyxx
+  frc r17.xy, r11.xyxx
+  add r11.w, r15.w, l(-4.643856)
+  max r11.w, r11.w, l(0.000000)
+  sample_l_indexable(texture2darray)(float,float,float,float) r12.xy, r17.xyzx, t112.xyxx, s0, r11.w
+  mad r12.xy, r12.xyxx, l(2.007874, 2.007874, 0.000000, 0.000000), l(-1.007874, -1.007874, 0.000000, 0.000000)
+  dp2 r12.z, r12.xyxx, r27.zwzz
+  mad r11.z, r12.z, l(0.040000), r11.z
+  mad r31.y, r11.z, r15.z, r31.y
+  mad r11.xy, r27.zwzz, l(0.120000, 0.120000, 0.000000, 0.000000), r27.xyxx
+  frc r17.xy, r11.xyxx
+  add r11.w, r15.w, l(-3.058894)
+  max r11.w, r11.w, l(0.000000)
+  sample_l_indexable(texture2darray)(float,float,float,float) r12.xy, r17.xyzx, t112.xyxx, s0, r11.w
+  mad r12.xy, r12.xyxx, l(2.007874, 2.007874, 0.000000, 0.000000), l(-1.007874, -1.007874, 0.000000, 0.000000)
+  dp2 r12.z, r12.xyxx, r27.zwzz
+  mad r11.z, r12.z, l(0.120000), r11.z
+  mad r31.z, r11.z, r15.z, r31.z
+  mad r11.xy, r27.zwzz, l(0.360000, 0.360000, 0.000000, 0.000000), r27.xyxx
+  frc r17.xy, r11.xyxx
+  add r11.w, r15.w, l(-1.473931)
+  max r11.w, r11.w, l(0.000000)
+  sample_l_indexable(texture2darray)(float,float,float,float) r12.xy, r17.xyzx, t112.xyxx, s0, r11.w
+  mad r12.xy, r12.xyxx, l(2.007874, 2.007874, 0.000000, 0.000000), l(-1.007874, -1.007874, 0.000000, 0.000000)
+  dp2 r12.z, r12.xyxx, r27.zwzz
+  mad r11.z, r12.z, l(0.360000), r11.z
+  mad r31.w, r11.z, r15.z, r31.w
+endif
 mul r16.w, r6.y, l(0.090909)
 round_ne r16.w, r16.w
 max r16.w, r16.w, l(1.000000)
@@ -4112,6 +4596,91 @@ mad r14.x, r15.y, r9.x, r14.x
 mad r14.x, r15.z, r9.y, r14.x
 mad r14.y, r15.y, r9.z, r14.y
 mad r14.y, r15.z, r9.w, r14.y
+lt r12.z, l(0.000000), r30.w
+if_nz r12.z
+  ge r12.x, r25.x, r25.y
+  ge r12.y, r25.x, r25.z
+  and r12.x, r12.x, r12.y
+  ge r12.y, r25.y, r25.z
+  movc r13.x, r12.y, r19.y, r19.z
+  movc r13.x, r12.x, r19.x, r13.x
+  movc r13.y, r12.y, r20.y, r20.z
+  movc r13.y, r12.x, r20.x, r13.y
+  movc r13.z, r12.y, r21.y, r21.z
+  movc r13.z, r12.x, r21.x, r13.z
+  movc r13.w, r12.y, r22.y, r22.z
+  movc r13.w, r12.x, r22.x, r13.w
+  movc r15.x, r12.y, r23.y, r23.z
+  movc r15.x, r12.x, r23.x, r15.x
+  movc r15.y, r12.y, r24.y, r24.z
+  movc r15.y, r12.x, r24.x, r15.y
+  add r11.xy, r6.zwzz, -r13.xyxx
+  mul r27.x, r15.x, r11.x
+  mad r27.x, -r15.y, r11.y, r27.x
+  add r27.x, r27.x, r13.z
+  mul r27.y, r15.y, r11.x
+  mad r27.y, r15.x, r11.y, r27.y
+  add r27.y, r27.y, r13.w
+  mul r11.xy, r30.xxxx, r9.xyxx
+  mad r11.xy, r30.yyyy, r9.zwzz, r11.xyxx
+  mul r27.z, r15.x, r11.x
+  mad r27.z, -r15.y, r11.y, r27.z
+  mul r27.w, r15.y, r11.x
+  mad r27.w, r15.x, r11.y, r27.w
+  div r15.z, cb2[0].x, r16.w
+  mul r15.z, r15.z, r16.z
+  dp2 r15.w, r27.zwzz, r27.zwzz
+  sqrt r15.w, r15.w
+  mul r15.w, r15.w, l(1024.000000)
+  max r15.w, r15.w, l(0.000001)
+  log r15.w, r15.w
+  mov r11.z, l(0.000000)
+  mad r11.xy, r27.zwzz, l(0.010000, 0.010000, 0.000000, 0.000000), r27.xyxx
+  frc r17.xy, r11.xyxx
+  add r11.w, r15.w, l(-5.643856)
+  max r11.w, r11.w, l(0.000000)
+  sample_l_indexable(texture2darray)(float,float,float,float) r12.xy, r17.xyzx, t112.xyxx, s0, r11.w
+  mad r12.xy, r12.xyxx, l(2.007874, 2.007874, 0.000000, 0.000000), l(-1.007874, -1.007874, 0.000000, 0.000000)
+  dp2 r12.z, r12.xyxx, r27.zwzz
+  mad r11.z, r12.z, l(0.020000), r11.z
+  mad r31.x, r11.z, r15.z, r31.x
+  mad r11.xy, r27.zwzz, l(0.040000, 0.040000, 0.000000, 0.000000), r27.xyxx
+  frc r17.xy, r11.xyxx
+  add r11.w, r15.w, l(-4.643856)
+  max r11.w, r11.w, l(0.000000)
+  sample_l_indexable(texture2darray)(float,float,float,float) r12.xy, r17.xyzx, t112.xyxx, s0, r11.w
+  mad r12.xy, r12.xyxx, l(2.007874, 2.007874, 0.000000, 0.000000), l(-1.007874, -1.007874, 0.000000, 0.000000)
+  dp2 r12.z, r12.xyxx, r27.zwzz
+  mad r11.z, r12.z, l(0.040000), r11.z
+  mad r31.y, r11.z, r15.z, r31.y
+  mad r11.xy, r27.zwzz, l(0.120000, 0.120000, 0.000000, 0.000000), r27.xyxx
+  frc r17.xy, r11.xyxx
+  add r11.w, r15.w, l(-3.058894)
+  max r11.w, r11.w, l(0.000000)
+  sample_l_indexable(texture2darray)(float,float,float,float) r12.xy, r17.xyzx, t112.xyxx, s0, r11.w
+  mad r12.xy, r12.xyxx, l(2.007874, 2.007874, 0.000000, 0.000000), l(-1.007874, -1.007874, 0.000000, 0.000000)
+  dp2 r12.z, r12.xyxx, r27.zwzz
+  mad r11.z, r12.z, l(0.120000), r11.z
+  mad r31.z, r11.z, r15.z, r31.z
+  mad r11.xy, r27.zwzz, l(0.360000, 0.360000, 0.000000, 0.000000), r27.xyxx
+  frc r17.xy, r11.xyxx
+  add r11.w, r15.w, l(-1.473931)
+  max r11.w, r11.w, l(0.000000)
+  sample_l_indexable(texture2darray)(float,float,float,float) r12.xy, r17.xyzx, t112.xyxx, s0, r11.w
+  mad r12.xy, r12.xyxx, l(2.007874, 2.007874, 0.000000, 0.000000), l(-1.007874, -1.007874, 0.000000, 0.000000)
+  dp2 r12.z, r12.xyxx, r27.zwzz
+  mad r11.z, r12.z, l(0.360000), r11.z
+  mad r31.w, r11.z, r15.z, r31.w
+endif
+lt r13.x, l(0.000000), r8.z
+movc r13.x, r13.x, r8.z, l(1.000000)
+mul r12.xyzw, r31.xyzw, r13.xxxx
+mad r12.xyzw, r30.zzzz, l(-0.020000, -0.060000, -0.180000, -0.540000), r12.xyzw
+mul_sat r12.xyzw, r12.xyzw, l(1000.000000, 333.333333, 111.111111, 37.037037)
+max r12.xy, r12.xyxx, r12.zwzz
+max r12.x, r12.x, r12.y
+mul r12.x, r12.x, r30.w
+mad r28.z, r12.x, l(1.555556), r28.z
 ld_indexable(texture1d)(float,float,float,float) r15.xyzw, l(514, 0, 0, 0), t120.xyzw
 ge r11.x, r15.x, l(1.500000)
 lt r11.y, r15.x, l(3.500000)
@@ -4704,6 +5273,10 @@ deriv_rtx_fine r7.y, r15.x
 deriv_rty_fine r7.z, r15.x
 add r7.y, r7.y, r14.z
 add r7.z, r7.z, r14.w
+deriv_rtx_fine r32.y, r32.x
+deriv_rty_fine r32.z, r32.x
+add r7.y, r7.y, r32.y
+add r7.z, r7.z, r32.z
 mul r7.yz, r7.xyzx, r15.wwww
 mul r14.xy, r14.xyxx, r26.yyyy
 add r14.xy, r14.xyxx, r7.yzyy
@@ -4738,6 +5311,40 @@ mul r16.x, r16.x, r16.z
 mul r16.x, r16.x, r26.y
 mad r6.x, r16.x, l(0.900000), r6.x
 add r6.x, r6.x, r26.x
+// EDCAS detail surface: r29.x the occlusion, r29.y the roughness, r29.z where it is lowered
+ld_indexable(texture1d)(float,float,float,float) r7.xyzw, l(627, 0, 0, 0), t120.xyzw
+eq r9.xy, r7.xyxx, l(0.000000, 0.000000, 0.000000, 0.000000)
+movc r7.xy, r9.xyxx, l(1.000000, 1.000000, 0.000000, 0.000000), r7.xyxx
+max r7.xy, r7.xyxx, l(0.000000, 0.000000, 0.000000, 0.000000)
+lt r7.w, l(0.000000), r8.x
+movc r7.w, r7.w, r8.x, l(1.000000)
+min r7.w, r7.w, l(1.000000)
+mul r7.xy, r7.xyxx, r7.wwww
+dp3 r9.x, r10.yzwy, l(0.900000, 0.300000, 0.200000, 0.000000)
+mad r9.x, r16.x, l(0.900000), r9.x
+mad_sat r9.x, r9.x, l(-3.000000), l(0.000000)
+mul r9.x, r9.x, r7.x
+mad r29.x, r9.x, l(-0.500000), l(1.000000)
+max r29.x, r29.x, l(0.000000)
+mad_sat r9.y, |r16.x|, l(4.000000), l(0.000000)
+round_ne r9.z, r17.z
+mov r9.w, l(0)
+eq r7.z, r9.z, l(0.000000)
+and r7.z, r7.z, l(0.200000)
+add r9.w, r9.w, r7.z
+eq r7.z, r9.z, l(1.000000)
+and r7.z, r7.z, l(0.300000)
+add r9.w, r9.w, r7.z
+eq r7.z, r9.z, l(4.000000)
+and r7.z, r7.z, l(0.300000)
+add r9.w, r9.w, r7.z
+eq r7.z, r9.z, l(5.000000)
+and r7.z, r7.z, l(0.400000)
+add r9.w, r9.w, r7.z
+mul r9.y, r9.y, r9.w
+mul r9.y, r9.y, r7.y
+mad_sat r29.y, r9.y, l(-1.000000), l(1.000000)
+lt r29.z, r29.y, l(0.999000)
 lt r6.y, l(0.000000), r8.x
 movc r6.y, r6.y, r8.x, l(1.000000)
 mad r6.x, r6.x, r6.y, l(1.000000)
@@ -4759,8 +5366,8 @@ add r9.xyz, -r1.xyzx, l(1.000000, 1.000000, 1.000000, 0.000000)
 mad r9.xyz, r9.xyzx, r15.zzzz, r1.xyzx
 mad r10.xyz, r15.yyyy, l(-0.450000, -0.240000, 0.000000, 0.000000), l(1.000000, 1.000000, 1.000000, 0.000000)
 mul r10.xyz, r10.xyzx, r1.xyzx
-mad_sat r7.w, r16.w, l(5.000000), l(-1.750000)
-mad r7.xyz, r7.wwww, l(-0.840000, -0.760000, -0.680000, 0.000000), l(1.000000, 1.000000, 1.000000, 0.000000)
+mad_sat r7.w, r16.w, l(5.000000), l(-0.000000)
+mad r7.xyz, r7.wwww, l(-0.700000, -0.580000, -0.450000, 0.000000), l(1.000000, 1.000000, 1.000000, 0.000000)
 mul r10.xyz, r10.xyzx, r7.xyzx
 add r9.xyz, r9.xyzx, -r10.xyzx
 mad r10.xyz, r9.xyzx, r18.xxxx, r10.xyzx
@@ -4806,6 +5413,32 @@ lt r7.y, l(0.000000), r6.w
 rsq r6.w, r6.w
 mul r13.xyz, r13.xyzx, r6.wwww
 movc r0.xyz, r7.yyyy, r13.xyzx, r0.xyzx
+ld_indexable(texture1d)(float,float,float,float) r15.xyzw, l(627, 0, 0, 0), t120.xyzw
+eq r7.x, r15.w, l(0.000000)
+movc r15.w, r7.x, l(1.000000), r15.w
+max r15.w, r15.w, l(0.000000)
+mul r15.w, r15.w, r18.x
+mul r15.w, r15.w, r18.y
+min r15.w, r15.w, l(1.000000)
+dp3 r7.x, cb11[42].xyzx, cb11[42].xyzx
+lt r7.y, l(0.500000), r7.x
+and r15.w, r15.w, r7.y
+dp3 r7.x, r12.xyzx, r12.xyzx
+rsq r7.x, r7.x
+dp3 r7.y, r12.xyzx, -cb11[42].xyzx
+mul r7.x, r7.x, r7.y
+mad_sat r7.x, r7.x, l(10.000000), l(0.500000)
+mul r15.w, r15.w, r7.x
+dp3 r7.z, r0.xyzx, -cb11[42].xyzx
+mul r7.w, r15.w, l(0.300000)
+mad r9.xyz, -cb11[42].xyzx, r7.wwww, r0.xyzx
+dp3 r9.w, r9.xyzx, r9.xyzx
+rsq r9.w, r9.w
+mul r0.xyz, r9.xyzx, r9.wwww
+mad_sat r7.z, r7.z, l(-3.000000), l(1.000000)
+mul r7.z, r7.z, r15.w
+mad r9.xyz, r7.zzzz, l(-0.220000, -0.100000, 0.000000, 0.000000), l(1.000000, 1.000000, 1.000000, 0.000000)
+mul r1.xyz, r1.xyzx, r9.xyzx
 exp r6.x, cb2[32].w
 div r6.y, cb2[0].x, r6.x
 mul r6.y, r6.y, l(0.125000)
@@ -4838,221 +5471,225 @@ eq r15.w, r8.y, l(10.000000)
 movc r1.xyz, r15.wwww, r28.zzzz, r1.xyzx
 else
 mov r18.x, l(0.000000)
+mov r29.xyzw, l(1.000000, 1.000000, 0, 0)
 endif
 // EDCAS ground gloss: x520 strength (0 = 1, under 0 = off), y520 roughness of polished ice (0 = 0.5); ground types 2, 3 only
-ld_indexable(texture1d)(float,float,float,float) r29.xyzw, l(520, 0, 0, 0), t120.xyzw
-ld_indexable(texture1d)(float,float,float,float) r30.xyzw, l(514, 0, 0, 0), t120.xyzw
-ge r29.z, r30.x, l(1.500000)
-lt r29.w, r30.x, l(3.500000)
-and r29.z, r29.z, r29.w
-eq r30.y, r29.x, l(0.000000)
-movc r29.x, r30.y, l(1.000000), r29.x
-max r29.x, r29.x, l(0.000000)
-movc r29.x, r29.z, r29.x, l(0.000000)
-add r30.y, -r18.x, l(1.000000)
-mul r30.z, r29.x, r30.y
-eq r30.y, r29.y, l(0.000000)
-movc r29.y, r30.y, l(0.500000), r29.y
-add r30.x, r29.y, -r1.w
-mad r30.x, r30.z, r30.x, r1.w
-// EDCAS sparkle: z520 (0 = off, the default; above 0 = on: 1 the cone of facets that glint as built, more widens it)
-ld_indexable(texture1d)(float,float,float,float) r36.xyzw, l(520, 0, 0, 0), t120.xyzw
-ge r36.w, l(0.000000), r36.z
-deriv_rtx_fine r32.xyz, v3.xyzx
-deriv_rty_fine r33.xyz, v3.xyzx
-dp3 r32.w, r32.xyzx, r32.xyzx
-dp3 r33.w, r33.xyzx, r33.xyzx
-max r32.w, r32.w, r33.w
-sqrt r36.x, r32.w
-movc r32.w, r36.w, l(0.000000), r29.x
-mul r34.xyz, r32.yzxy, r33.zxyz
-mad r34.xyz, -r32.zxyz, r33.yzxy, r34.xyzx
-dp3 r34.x, r34.xyzx, r34.xyzx
-sqrt r34.x, r34.x
-log r34.x, r34.x
-mad_sat r34.x, r34.x, l(-0.163458), l(-0.653831)
-mul r32.w, r32.w, r34.x
-mov r32.y, l(0.000000)
-lt r33.x, l(0.000000), r32.w
-if_nz r33.x
-  mul r33.x, r36.x, l(50.000000)
-  max r33.x, r33.x, l(1.000000)
-  log r33.x, r33.x
-  min r33.x, r33.x, l(20.000000)
-  round_ni r32.x, r33.x
-  add r36.y, r33.x, -r32.x
-  exp r32.z, -r32.x
-  mul r32.z, r32.z, l(50.000000)
-  mul r33.xy, v1.xyxx, cb2[0].xxxx
-  mul r33.xy, r33.xyxx, r32.zzzz
-  round_ni r34.xy, r33.xyxx
-  add r33.xy, r33.xyxx, -r34.xyxx
-  add r33.xy, r33.xyxx, l(-0.500000, -0.500000, 0.000000, 0.000000)
-  dp2 r37.w, r33.xyxx, r33.xyxx
-  mul r35.w, r36.x, r32.z
-  mul r35.w, r35.w, l(3.000000)
-  max r35.w, r35.w, l(0.300000)
-  mul r35.w, r35.w, r35.w
-  div r37.w, r37.w, r35.w
-  add r37.w, -r37.w, l(1.000000)
-  max r37.w, r37.w, l(0.000000)
-  mul r37.w, r37.w, r37.w
-  ftoi r33.xy, r34.xyxx
-  ftoi r33.zw, cb2[1].xxxy
-  imul null, r33.xyzw, r33.xyzw, l(0x9e3779b1, 0x85ebca6b, 0xc2b2ae35, 0x27d4eb2f)
-  xor r33.x, r33.x, r33.y
-  xor r33.x, r33.x, r33.z
-  xor r33.x, r33.x, r33.w
-  ftoi r35.w, r32.x
-  imul null, r35.w, r35.w, l(0x165667b1)
-  xor r33.x, r33.x, r35.w
-  iadd r34.xyz, r33.xxxx, l(0x00000000, 0x68e31da4, 0xb5297a4d, 0x00000000)
-  ushr r35.xyz, r34.xyzx, l(16, 16, 16, 0)
-  xor r34.xyz, r34.xyzx, r35.xyzx
-  imul null, r34.xyz, r34.xyzx, l(0x7feb352d, 0x7feb352d, 0x7feb352d, 0)
-  ushr r35.xyz, r34.xyzx, l(15, 15, 15, 0)
-  xor r34.xyz, r34.xyzx, r35.xyzx
-  imul null, r34.xyz, r34.xyzx, l(0x846ca68b, 0x846ca68b, 0x846ca68b, 0)
-  ushr r35.xyz, r34.xyzx, l(16, 16, 16, 0)
-  xor r34.xyz, r34.xyzx, r35.xyzx
-  utof r34.xyz, r34.xyzx
-  mad r34.xyz, r34.xyzx, l(4.656612873E-10, 4.656612873E-10, 4.656612873E-10, 0.000000), l(-1.000000, -1.000000, -1.000000, 0.000000)
-  dp3 r33.x, r0.xyzx, r0.xyzx
-  rsq r33.x, r33.x
-  mul r35.xyz, r0.xyzx, r33.xxxx
-  mad r34.xyz, r34.xyzx, l(0.700000, 0.700000, 0.700000, 0.000000), r35.xyzx
-  dp3 r33.x, r34.xyzx, r34.xyzx
-  rsq r33.x, r33.x
-  mul r34.xyz, r34.xyzx, r33.xxxx
-  dp3 r33.x, v3.xyzx, v3.xyzx
-  rsq r33.x, r33.x
-  mul r37.xyz, v3.xyzx, -r33.xxxx
-  add r37.xyz, r37.xyzx, -cb1[4].xyzx
-  dp3 r33.x, r37.xyzx, r37.xyzx
-  rsq r33.x, r33.x
-  mul r37.xyz, r37.xyzx, r33.xxxx
-  dp3 r33.x, r34.xyzx, r37.xyzx
-  mul r33.y, r36.z, r36.z
-  mad r33.y, r33.y, l(-0.001458000), l(1.000000)
-  ge r33.x, r33.x, r33.y
-  and r33.x, r33.x, r32.w
-  mul r33.x, r33.x, r37.w
-  add r33.y, -r36.y, l(1.000000)
-  mul r33.x, r33.x, r33.y
-  add r32.y, r32.y, r33.x
-  add r34.xyz, r37.xyzx, -r35.xyzx
-  mad r34.xyz, r34.xyzx, r33.xxxx, r35.xyzx
-  dp3 r33.y, r34.xyzx, r34.xyzx
-  rsq r33.y, r33.y
-  mul r0.xyz, r34.xyzx, r33.yyyy
-  add r33.y, -r30.x, l(0.450000)
-  mad r30.x, r33.x, r33.y, r30.x
-  add r32.x, r32.x, l(1.000000)
-  exp r32.z, -r32.x
-  mul r32.z, r32.z, l(50.000000)
-  mul r33.xy, v1.xyxx, cb2[0].xxxx
-  mul r33.xy, r33.xyxx, r32.zzzz
-  round_ni r34.xy, r33.xyxx
-  add r33.xy, r33.xyxx, -r34.xyxx
-  add r33.xy, r33.xyxx, l(-0.500000, -0.500000, 0.000000, 0.000000)
-  dp2 r37.w, r33.xyxx, r33.xyxx
-  mul r35.w, r36.x, r32.z
-  mul r35.w, r35.w, l(3.000000)
-  max r35.w, r35.w, l(0.300000)
-  mul r35.w, r35.w, r35.w
-  div r37.w, r37.w, r35.w
-  add r37.w, -r37.w, l(1.000000)
-  max r37.w, r37.w, l(0.000000)
-  mul r37.w, r37.w, r37.w
-  ftoi r33.xy, r34.xyxx
-  ftoi r33.zw, cb2[1].xxxy
-  imul null, r33.xyzw, r33.xyzw, l(0x9e3779b1, 0x85ebca6b, 0xc2b2ae35, 0x27d4eb2f)
-  xor r33.x, r33.x, r33.y
-  xor r33.x, r33.x, r33.z
-  xor r33.x, r33.x, r33.w
-  ftoi r35.w, r32.x
-  imul null, r35.w, r35.w, l(0x165667b1)
-  xor r33.x, r33.x, r35.w
-  iadd r34.xyz, r33.xxxx, l(0x00000000, 0x68e31da4, 0xb5297a4d, 0x00000000)
-  ushr r35.xyz, r34.xyzx, l(16, 16, 16, 0)
-  xor r34.xyz, r34.xyzx, r35.xyzx
-  imul null, r34.xyz, r34.xyzx, l(0x7feb352d, 0x7feb352d, 0x7feb352d, 0)
-  ushr r35.xyz, r34.xyzx, l(15, 15, 15, 0)
-  xor r34.xyz, r34.xyzx, r35.xyzx
-  imul null, r34.xyz, r34.xyzx, l(0x846ca68b, 0x846ca68b, 0x846ca68b, 0)
-  ushr r35.xyz, r34.xyzx, l(16, 16, 16, 0)
-  xor r34.xyz, r34.xyzx, r35.xyzx
-  utof r34.xyz, r34.xyzx
-  mad r34.xyz, r34.xyzx, l(4.656612873E-10, 4.656612873E-10, 4.656612873E-10, 0.000000), l(-1.000000, -1.000000, -1.000000, 0.000000)
-  dp3 r33.x, r0.xyzx, r0.xyzx
-  rsq r33.x, r33.x
-  mul r35.xyz, r0.xyzx, r33.xxxx
-  mad r34.xyz, r34.xyzx, l(0.700000, 0.700000, 0.700000, 0.000000), r35.xyzx
-  dp3 r33.x, r34.xyzx, r34.xyzx
-  rsq r33.x, r33.x
-  mul r34.xyz, r34.xyzx, r33.xxxx
-  dp3 r33.x, v3.xyzx, v3.xyzx
-  rsq r33.x, r33.x
-  mul r37.xyz, v3.xyzx, -r33.xxxx
-  add r37.xyz, r37.xyzx, -cb1[4].xyzx
-  dp3 r33.x, r37.xyzx, r37.xyzx
-  rsq r33.x, r33.x
-  mul r37.xyz, r37.xyzx, r33.xxxx
-  dp3 r33.x, r34.xyzx, r37.xyzx
-  mul r33.y, r36.z, r36.z
-  mad r33.y, r33.y, l(-0.001458000), l(1.000000)
-  ge r33.x, r33.x, r33.y
-  and r33.x, r33.x, r32.w
-  mul r33.x, r33.x, r37.w
-  mov r33.y, r36.y
-  mul r33.x, r33.x, r33.y
-  add r32.y, r32.y, r33.x
-  add r34.xyz, r37.xyzx, -r35.xyzx
-  mad r34.xyz, r34.xyzx, r33.xxxx, r35.xyzx
-  dp3 r33.y, r34.xyzx, r34.xyzx
-  rsq r33.y, r33.y
-  mul r0.xyz, r34.xyzx, r33.yyyy
-  add r33.y, -r30.x, l(0.450000)
-  mad r30.x, r33.x, r33.y, r30.x
-endif
-mov r29.x, r30.z
-deriv_rtx_fine r33.xyz, r0.xyzx
-deriv_rty_fine r34.xyz, r0.xyzx
-dp3 r33.x, r33.xyzx, r33.xyzx
-dp3 r33.y, r34.xyzx, r34.xyzx
-add r33.x, r33.x, r33.y
-mul r33.x, r33.x, l(0.500000)
-min r33.x, r33.x, l(0.180000)
+ld_indexable(texture1d)(float,float,float,float) r33.xyzw, l(520, 0, 0, 0), t120.xyzw
 ld_indexable(texture1d)(float,float,float,float) r34.xyzw, l(514, 0, 0, 0), t120.xyzw
-ge r34.y, r34.x, l(1.500000)
-lt r34.z, r34.x, l(3.500000)
-and r34.y, r34.y, r34.z
-and r33.x, r33.x, r34.y
-mul r33.y, r30.x, r30.x
-mul r33.y, r33.y, r33.y
-add_sat r33.y, r33.y, r33.x
-sqrt r33.y, r33.y
-sqrt r33.y, r33.y
-max r30.x, r30.x, r33.y
-max o0.x, r30.x, l(0.001000)
-mad_sat r33.x, r32.y, l(1.000000), l(0.000000)
-add r33.y, l(0.020000), -r3.x
-mad r3.xy, r33.xxxx, r33.yyyy, r3.xyxx
-add r30.yz, l(0.000000, 0.018000, 0.018000, 0.000000), -r3.xxyx
-mad r3.xy, r29.xxxx, r30.yzyy, r3.xyxx
-ld_indexable(texture1d)(float,float,float,float) r33.xyzw, l(511, 0, 0, 0), t120.xyzw
-eq r34.x, r33.y, l(7.000000)
-lt r34.y, l(0.000000), r32.y
-and r34.x, r34.x, r34.y
-movc r1.xyz, r34.xxxx, l(1.000000, 1.000000, 1.000000, 0.000000), r1.xyzx
-eq r34.x, r33.y, l(8.000000)
-movc r1.xyz, r34.xxxx, r32.wwww, r1.xyzx
+ge r33.z, r34.x, l(1.500000)
+lt r33.w, r34.x, l(3.500000)
+and r33.z, r33.z, r33.w
+eq r34.y, r33.x, l(0.000000)
+movc r33.x, r34.y, l(1.000000), r33.x
+max r33.x, r33.x, l(0.000000)
+movc r33.x, r33.z, r33.x, l(0.000000)
+add r34.y, -r18.x, l(1.000000)
+mul r34.z, r33.x, r34.y
+eq r34.y, r33.y, l(0.000000)
+movc r33.y, r34.y, l(0.500000), r33.y
+add r34.x, r33.y, -r1.w
+mad r34.x, r34.z, r34.x, r1.w
+mul r34.x, r34.x, r29.y
+// EDCAS sparkle: z520 (0 = off, the default; above 0 = on: 1 the cone of facets that glint as built, more widens it)
+ld_indexable(texture1d)(float,float,float,float) r40.xyzw, l(520, 0, 0, 0), t120.xyzw
+ge r40.w, l(0.000000), r40.z
+deriv_rtx_fine r36.xyz, v3.xyzx
+deriv_rty_fine r37.xyz, v3.xyzx
+dp3 r36.w, r36.xyzx, r36.xyzx
+dp3 r37.w, r37.xyzx, r37.xyzx
+max r36.w, r36.w, r37.w
+sqrt r40.x, r36.w
+movc r36.w, r40.w, l(0.000000), r33.x
+mul r38.xyz, r36.yzxy, r37.zxyz
+mad r38.xyz, -r36.zxyz, r37.yzxy, r38.xyzx
+dp3 r38.x, r38.xyzx, r38.xyzx
+sqrt r38.x, r38.x
+log r38.x, r38.x
+mad_sat r38.x, r38.x, l(-0.163458), l(-0.653831)
+mul r36.w, r36.w, r38.x
+mov r36.y, l(0.000000)
+lt r37.x, l(0.000000), r36.w
+if_nz r37.x
+  mul r37.x, r40.x, l(50.000000)
+  max r37.x, r37.x, l(1.000000)
+  log r37.x, r37.x
+  min r37.x, r37.x, l(20.000000)
+  round_ni r36.x, r37.x
+  add r40.y, r37.x, -r36.x
+  exp r36.z, -r36.x
+  mul r36.z, r36.z, l(50.000000)
+  mul r37.xy, v1.xyxx, cb2[0].xxxx
+  mul r37.xy, r37.xyxx, r36.zzzz
+  round_ni r38.xy, r37.xyxx
+  add r37.xy, r37.xyxx, -r38.xyxx
+  add r37.xy, r37.xyxx, l(-0.500000, -0.500000, 0.000000, 0.000000)
+  dp2 r41.w, r37.xyxx, r37.xyxx
+  mul r39.w, r40.x, r36.z
+  mul r39.w, r39.w, l(3.000000)
+  max r39.w, r39.w, l(0.300000)
+  mul r39.w, r39.w, r39.w
+  div r41.w, r41.w, r39.w
+  add r41.w, -r41.w, l(1.000000)
+  max r41.w, r41.w, l(0.000000)
+  mul r41.w, r41.w, r41.w
+  ftoi r37.xy, r38.xyxx
+  ftoi r37.zw, cb2[1].xxxy
+  imul null, r37.xyzw, r37.xyzw, l(0x9e3779b1, 0x85ebca6b, 0xc2b2ae35, 0x27d4eb2f)
+  xor r37.x, r37.x, r37.y
+  xor r37.x, r37.x, r37.z
+  xor r37.x, r37.x, r37.w
+  ftoi r39.w, r36.x
+  imul null, r39.w, r39.w, l(0x165667b1)
+  xor r37.x, r37.x, r39.w
+  iadd r38.xyz, r37.xxxx, l(0x00000000, 0x68e31da4, 0xb5297a4d, 0x00000000)
+  ushr r39.xyz, r38.xyzx, l(16, 16, 16, 0)
+  xor r38.xyz, r38.xyzx, r39.xyzx
+  imul null, r38.xyz, r38.xyzx, l(0x7feb352d, 0x7feb352d, 0x7feb352d, 0)
+  ushr r39.xyz, r38.xyzx, l(15, 15, 15, 0)
+  xor r38.xyz, r38.xyzx, r39.xyzx
+  imul null, r38.xyz, r38.xyzx, l(0x846ca68b, 0x846ca68b, 0x846ca68b, 0)
+  ushr r39.xyz, r38.xyzx, l(16, 16, 16, 0)
+  xor r38.xyz, r38.xyzx, r39.xyzx
+  utof r38.xyz, r38.xyzx
+  mad r38.xyz, r38.xyzx, l(4.656612873E-10, 4.656612873E-10, 4.656612873E-10, 0.000000), l(-1.000000, -1.000000, -1.000000, 0.000000)
+  dp3 r37.x, r0.xyzx, r0.xyzx
+  rsq r37.x, r37.x
+  mul r39.xyz, r0.xyzx, r37.xxxx
+  mad r38.xyz, r38.xyzx, l(0.700000, 0.700000, 0.700000, 0.000000), r39.xyzx
+  dp3 r37.x, r38.xyzx, r38.xyzx
+  rsq r37.x, r37.x
+  mul r38.xyz, r38.xyzx, r37.xxxx
+  dp3 r37.x, v3.xyzx, v3.xyzx
+  rsq r37.x, r37.x
+  mul r41.xyz, v3.xyzx, -r37.xxxx
+  add r41.xyz, r41.xyzx, -cb1[4].xyzx
+  dp3 r37.x, r41.xyzx, r41.xyzx
+  rsq r37.x, r37.x
+  mul r41.xyz, r41.xyzx, r37.xxxx
+  dp3 r37.x, r38.xyzx, r41.xyzx
+  mul r37.y, r40.z, r40.z
+  mad r37.y, r37.y, l(-0.001458000), l(1.000000)
+  ge r37.x, r37.x, r37.y
+  and r37.x, r37.x, r36.w
+  mul r37.x, r37.x, r41.w
+  add r37.y, -r40.y, l(1.000000)
+  mul r37.x, r37.x, r37.y
+  add r36.y, r36.y, r37.x
+  add r38.xyz, r41.xyzx, -r39.xyzx
+  mad r38.xyz, r38.xyzx, r37.xxxx, r39.xyzx
+  dp3 r37.y, r38.xyzx, r38.xyzx
+  rsq r37.y, r37.y
+  mul r0.xyz, r38.xyzx, r37.yyyy
+  add r37.y, -r34.x, l(0.450000)
+  mad r34.x, r37.x, r37.y, r34.x
+  add r36.x, r36.x, l(1.000000)
+  exp r36.z, -r36.x
+  mul r36.z, r36.z, l(50.000000)
+  mul r37.xy, v1.xyxx, cb2[0].xxxx
+  mul r37.xy, r37.xyxx, r36.zzzz
+  round_ni r38.xy, r37.xyxx
+  add r37.xy, r37.xyxx, -r38.xyxx
+  add r37.xy, r37.xyxx, l(-0.500000, -0.500000, 0.000000, 0.000000)
+  dp2 r41.w, r37.xyxx, r37.xyxx
+  mul r39.w, r40.x, r36.z
+  mul r39.w, r39.w, l(3.000000)
+  max r39.w, r39.w, l(0.300000)
+  mul r39.w, r39.w, r39.w
+  div r41.w, r41.w, r39.w
+  add r41.w, -r41.w, l(1.000000)
+  max r41.w, r41.w, l(0.000000)
+  mul r41.w, r41.w, r41.w
+  ftoi r37.xy, r38.xyxx
+  ftoi r37.zw, cb2[1].xxxy
+  imul null, r37.xyzw, r37.xyzw, l(0x9e3779b1, 0x85ebca6b, 0xc2b2ae35, 0x27d4eb2f)
+  xor r37.x, r37.x, r37.y
+  xor r37.x, r37.x, r37.z
+  xor r37.x, r37.x, r37.w
+  ftoi r39.w, r36.x
+  imul null, r39.w, r39.w, l(0x165667b1)
+  xor r37.x, r37.x, r39.w
+  iadd r38.xyz, r37.xxxx, l(0x00000000, 0x68e31da4, 0xb5297a4d, 0x00000000)
+  ushr r39.xyz, r38.xyzx, l(16, 16, 16, 0)
+  xor r38.xyz, r38.xyzx, r39.xyzx
+  imul null, r38.xyz, r38.xyzx, l(0x7feb352d, 0x7feb352d, 0x7feb352d, 0)
+  ushr r39.xyz, r38.xyzx, l(15, 15, 15, 0)
+  xor r38.xyz, r38.xyzx, r39.xyzx
+  imul null, r38.xyz, r38.xyzx, l(0x846ca68b, 0x846ca68b, 0x846ca68b, 0)
+  ushr r39.xyz, r38.xyzx, l(16, 16, 16, 0)
+  xor r38.xyz, r38.xyzx, r39.xyzx
+  utof r38.xyz, r38.xyzx
+  mad r38.xyz, r38.xyzx, l(4.656612873E-10, 4.656612873E-10, 4.656612873E-10, 0.000000), l(-1.000000, -1.000000, -1.000000, 0.000000)
+  dp3 r37.x, r0.xyzx, r0.xyzx
+  rsq r37.x, r37.x
+  mul r39.xyz, r0.xyzx, r37.xxxx
+  mad r38.xyz, r38.xyzx, l(0.700000, 0.700000, 0.700000, 0.000000), r39.xyzx
+  dp3 r37.x, r38.xyzx, r38.xyzx
+  rsq r37.x, r37.x
+  mul r38.xyz, r38.xyzx, r37.xxxx
+  dp3 r37.x, v3.xyzx, v3.xyzx
+  rsq r37.x, r37.x
+  mul r41.xyz, v3.xyzx, -r37.xxxx
+  add r41.xyz, r41.xyzx, -cb1[4].xyzx
+  dp3 r37.x, r41.xyzx, r41.xyzx
+  rsq r37.x, r37.x
+  mul r41.xyz, r41.xyzx, r37.xxxx
+  dp3 r37.x, r38.xyzx, r41.xyzx
+  mul r37.y, r40.z, r40.z
+  mad r37.y, r37.y, l(-0.001458000), l(1.000000)
+  ge r37.x, r37.x, r37.y
+  and r37.x, r37.x, r36.w
+  mul r37.x, r37.x, r41.w
+  mov r37.y, r40.y
+  mul r37.x, r37.x, r37.y
+  add r36.y, r36.y, r37.x
+  add r38.xyz, r41.xyzx, -r39.xyzx
+  mad r38.xyz, r38.xyzx, r37.xxxx, r39.xyzx
+  dp3 r37.y, r38.xyzx, r38.xyzx
+  rsq r37.y, r37.y
+  mul r0.xyz, r38.xyzx, r37.yyyy
+  add r37.y, -r34.x, l(0.450000)
+  mad r34.x, r37.x, r37.y, r34.x
+endif
+mov r33.x, r34.z
+deriv_rtx_fine r37.xyz, r0.xyzx
+deriv_rty_fine r38.xyz, r0.xyzx
+dp3 r37.x, r37.xyzx, r37.xyzx
+dp3 r37.y, r38.xyzx, r38.xyzx
+add r37.x, r37.x, r37.y
+mul r37.x, r37.x, l(0.500000)
+min r37.x, r37.x, l(0.180000)
+ld_indexable(texture1d)(float,float,float,float) r38.xyzw, l(514, 0, 0, 0), t120.xyzw
+ge r38.y, r38.x, l(1.500000)
+lt r38.z, r38.x, l(3.500000)
+and r38.y, r38.y, r38.z
+or r38.y, r38.y, r29.z
+and r37.x, r37.x, r38.y
+mul r37.y, r34.x, r34.x
+mul r37.y, r37.y, r37.y
+add_sat r37.y, r37.y, r37.x
+sqrt r37.y, r37.y
+sqrt r37.y, r37.y
+max r34.x, r34.x, r37.y
+max o0.x, r34.x, l(0.001000)
+mad_sat r37.x, r36.y, l(1.000000), l(0.000000)
+add r37.y, l(0.020000), -r3.x
+mad r3.xy, r37.xxxx, r37.yyyy, r3.xyxx
+add r34.yz, l(0.000000, 0.018000, 0.018000, 0.000000), -r3.xxyx
+mad r3.xy, r33.xxxx, r34.yzyy, r3.xyxx
+ld_indexable(texture1d)(float,float,float,float) r37.xyzw, l(511, 0, 0, 0), t120.xyzw
+eq r38.x, r37.y, l(7.000000)
+lt r38.y, l(0.000000), r36.y
+and r38.x, r38.x, r38.y
+movc r1.xyz, r38.xxxx, l(1.000000, 1.000000, 1.000000, 0.000000), r1.xyzx
+eq r38.x, r37.y, l(8.000000)
+movc r1.xyz, r38.xxxx, r36.wwww, r1.xyzx
 dp3 r2.y, r0.xyzx, cb1[276].xyzx
 mov o0.xyzw, r0.xyzw
+mul r3.z, r3.z, r29.x
 mov o2.xyzw, r3.xywz
 mov o1.xyzw, r1.xyzw
 // EDCAS terrain mask: this ground's distance from the camera (m), for the dust and the sunset
-dp3 r38.x, v3.xyzx, v3.xyzx
-sqrt r38.x, r38.x
-min o4.x, r38.x, l(60000.000000)
+dp3 r43.x, v3.xyzx, v3.xyzx
+sqrt r43.x, r43.x
+min o4.x, r43.x, l(60000.000000)
 ret

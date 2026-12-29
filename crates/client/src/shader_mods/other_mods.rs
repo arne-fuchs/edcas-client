@@ -267,12 +267,13 @@ pub(super) fn is_edcas_dll(bytes: &[u8]) -> bool {
 /// operators of EDHM's 3DMigoto ([`knows_edhm_operators`], 2026-12-07), or from before it could shift the camera for
 /// the temporal anti-aliasing ([`can_shift_camera`], 2026-12-07), or from before it kept the scene's camera through
 /// fast turns ([`keeps_camera_in_fast_turns`], 0.43.364), or from before Elite's build 27235210 moved the camera's
-/// rows ([`reads_new_camera_rows`], 0.43.367). An update the client runs by itself brings no new dll (that
+/// rows ([`reads_new_camera_rows`], 0.43.367), or from before its clock moved with every frame
+/// ([`has_smooth_clock`], 0.43.559). An update the client runs by itself brings no new dll (that
 /// is a download), so Settings offers Update while this holds. Only an offer: the temporal anti-aliasing's gate
 /// ([`taa_gate`]) asks for the camera's shift and the new camera rows, and runs on a dll without the fast turns' fix.
 pub fn runtime_outdated(dir: &Path) -> bool {
     migoto_dll(dir).and_then(|name| fs::read(dir.join(name)).ok()).is_some_and(|b| {
-        is_edcas_dll(&b) && !(keeps_bytecode(&b) && knows_edhm_operators(&b) && can_shift_camera(&b) && keeps_camera_in_fast_turns(&b) && reads_new_camera_rows(&b))
+        is_edcas_dll(&b) && !(keeps_bytecode(&b) && knows_edhm_operators(&b) && can_shift_camera(&b) && keeps_camera_in_fast_turns(&b) && reads_new_camera_rows(&b) && has_smooth_clock(&b))
     })
 }
 
@@ -297,6 +298,16 @@ pub(super) fn reads_new_camera_rows(bytes: &[u8]) -> bool {
     bytes.windows(CAMERA_ROWS_DLL_MARK.len()).any(|w| w == CAMERA_ROWS_DLL_MARK)
 }
 
+/// The text EDCAS's 3DMigoto carries since its `time` is read once a frame by the performance counter (0.43.559,
+/// `params-file.patch` `EdcasFrameTime`). Before, it moved in steps of some 16 ms: at 120 frames a second every other
+/// frame showed the wind's dust where it was, which looked like a low frame rate.
+pub const SMOOTH_CLOCK_DLL_MARK: &[u8] = b"EDCAS clock: time read once a frame, by the performance counter";
+
+/// Whether a `d3d11.dll`'s clock moves with every frame ([`SMOOTH_CLOCK_DLL_MARK`]).
+pub(super) fn has_smooth_clock(bytes: &[u8]) -> bool {
+    bytes.windows(SMOOTH_CLOCK_DLL_MARK.len()).any(|w| w == SMOOTH_CLOCK_DLL_MARK)
+}
+
 /// The text EDCAS's 3DMigoto carries since it can draw the ship's kit into the ship's hologram (0.43.436,
 /// `params-file.patch` HologramKit.cpp, `edcas_kit_marker`).
 pub const SHIP_KIT_DLL_MARK: &[u8] = b"EDCAS ship kit: drawn into the ship's hologram";
@@ -310,13 +321,18 @@ pub fn draws_ship_kit(bytes: &[u8]) -> bool {
 /// `edcas_kit_jump_marker`). Before, it went for seconds at the start of a jump and at the arrival.
 pub const SHIP_KIT_JUMP_DLL_MARK: &[u8] = b"EDCAS ship kit: kept through hyperspace jumps";
 
-/// Whether the 3DMigoto the game loads is EDCAS's, but from before it could draw the ship's kit, or lost it in
-/// every hyperspace jump ([`SHIP_KIT_JUMP_DLL_MARK`]). Not part of
+/// The text it carries since a kit's moving parts are in the hologram, and wings as large as the hull (0.43.567,
+/// `edcas_kit_flaps_marker`). Before, the Mandalay's kits had parts missing.
+pub const SHIP_KIT_FLAPS_DLL_MARK: &[u8] = b"EDCAS ship kit: with the parts that move";
+
+/// Whether the 3DMigoto the game loads is EDCAS's, but from before it could draw the ship's kit, lost it in
+/// every hyperspace jump ([`SHIP_KIT_JUMP_DLL_MARK`]) or left parts out ([`SHIP_KIT_FLAPS_DLL_MARK`]). Not part of
 /// [`runtime_outdated`]: who switched the kit off does not need the download. Reads the dll
 /// (megabytes): callers keep the answer a while.
 pub fn lacks_ship_kit(dir: &Path) -> bool {
     migoto_dll(dir).and_then(|name| fs::read(dir.join(name)).ok()).is_some_and(|b| {
-        is_edcas_dll(&b) && !(draws_ship_kit(&b) && b.windows(SHIP_KIT_JUMP_DLL_MARK.len()).any(|w| w == SHIP_KIT_JUMP_DLL_MARK))
+        let has = |mark: &[u8]| b.windows(mark.len()).any(|w| w == mark);
+        is_edcas_dll(&b) && !(draws_ship_kit(&b) && has(SHIP_KIT_JUMP_DLL_MARK) && has(SHIP_KIT_FLAPS_DLL_MARK))
     })
 }
 

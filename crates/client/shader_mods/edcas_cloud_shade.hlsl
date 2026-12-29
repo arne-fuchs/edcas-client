@@ -33,10 +33,14 @@
 //
 // Not shaded: what is above the slab's top (slabShadow), the thin shell (z505 = 0), the second, high layer
 // (x521: optical depth 0.04 to 0.10). z502 is the strength (0 = off: the pass does not run).
+// Since client 0.43.509 the buffer also holds what a dust storm's haze takes (x531, below).
 #define CLOUDS_MAIN cloudsMain
 #define EDCAS_CB1_SLOT b13
 #define EDCAS_DEPTH_SLOT t115
 #include "edcas_clouds.hlsl"
+
+#define DUST_DIM 0.225
+#define DUST_DIM_FROM 0.15
 
 cbuffer cb2 : register(b2)
 {
@@ -50,6 +54,7 @@ void main(float2 v0 : TEXCOORD0, float3 v1 : TEXCOORD1, out float4 o0 : SV_Targe
 	// No planet in the kept constants (the first frame at one): nothing to place a cloud by.
 	if (strength <= 0 || !(cb1[31].w > 0) || !(cb1[31].z > 0))
 		return;
+	float4 p31 = IniParams.Load(int2(531, 0));
 	// The pixel as the sun pass finds its own in the G-buffer.
 	int2 pixel = int2(min(floor(v0 * cb2[1].xy), cb2[1].xy - 1));
 	float depth = Depth.Load(int3(pixel, 0)).x;
@@ -66,5 +71,30 @@ void main(float2 v0 : TEXCOORD0, float3 v1 : TEXCOORD1, out float4 o0 : SV_Targe
 	// The sunlight's direction (the world's axes) turned the same way; normalize takes the scale off.
 	float3 s = -cb2[42].xyz;
 	float3 sun = normalize(float3(dot(cb1[19].xyz, s), dot(cb1[20].xyz, s), dot(cb1[21].xyz, s)));
-	o0 = slabShadow(p, sun) * strength;
+	float shadow = slabShadow(p, sun) * strength;
+	// A dust storm's haze takes sunlight off the ground too (client 0.43.509). At an optical depth of 1 to 4
+	// (Mars's regional and global storms) the sky was a closed wall of dust over ground in full sun
+	// (`ed_frame175545` with x531 at 2: target/sheets/cloud/r8, 2026-12-25). What reaches the ground, direct
+	// and scattered together, is 1 / (1 + DUST_DIM tau / mu) of the sunlight (two streams, forward-scattering
+	// dust: g 0.7, so 0.75 (1 - g) = 0.225; half at tau 2 with the sun 30 degrees up), tau the column over
+	// the point, thinning with the height as the haze does. Only from DUST_DIM_FROM on, where edcas.ini runs
+	// this pass for the dust alone: a calm haze (0.035 to 0.1) would take 1 to 7 % and is left as it was.
+	// The shadows keep their edges: the buffer scales the sun, it cannot spread it.
+	// Inside a storm's patch the haze is y626 times the body's (edcas_clouds.hlsl stormAt).
+	float hazeTau = p31.x;
+	if (IniParams.Load(int2(625, 0)).w > 0)
+		hazeTau *= lerp(1, IniParams.Load(int2(626, 0)).y, stormAtRagged(normalize(p)));
+	if (hazeTau > DUST_DIM_FROM && p31.y > 0) {
+		float mPerUnit = cb1[31].w * 1000;
+		float rGround = IniParams.Load(int2(515, 0)).w / mPerUnit;
+		float r = length(p);
+		float heightM = max(r - (rGround > 0 ? min(rGround, r) : r), 0) * mPerUnit;
+		float tau = hazeTau * exp(-heightM / min(p31.y, ELITE_AIR_M));
+		float mu = max(dot(p / max(r, 1e-6), sun), 0.05);
+		float keep = 1 / (1 + DUST_DIM * tau / mu);
+		// Eased in over the first tenth past the threshold, so a rising storm does not step.
+		keep = lerp(1, keep, saturate((hazeTau - DUST_DIM_FROM) / 0.1));
+		shadow = 1 - (1 - shadow) * keep;
+	}
+	o0 = shadow;
 }

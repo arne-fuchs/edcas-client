@@ -142,7 +142,7 @@ pub(super) fn set_auto_step(step: Option<String>) {
 /// closed (the client's start, a journal Shutdown): undoes what another installer did to the
 /// folder ([`repair`]) and brings the shaders to this client's version
 /// ([`update_shaders`]) when an older client installed them, unless the player switched that off
-/// (Settings > Update; the button in Settings > Game Graphics then does it). Skipped while a job of the GUI
+/// (Settings > Update; the button in Settings > Shader Mods then does it). Skipped while a job of the GUI
 /// runs. Everything goes to the log; Settings shows the version it finds.
 pub fn maintain(settings: &crate::settings::Settings) {
     let Some(dir) = crate::ground_tint::game_dir(settings) else { return };
@@ -213,7 +213,7 @@ pub fn maintain(settings: &crate::settings::Settings) {
         }
         let installed = fs::read_to_string(dir.join(FIXES).join(VERSION_FILE)).unwrap_or_default().trim().to_string();
         if !auto_update {
-            info!("Shader mods: {installed} installed, this client is {VERSION}: not updated by itself (Settings > Update), Settings > Game Graphics offers it");
+            info!("Shader mods: {installed} installed, this client is {VERSION}: not updated by itself (Settings > Update), Settings > Shader Mods offers it");
             return;
         }
         info!("Shader mods: {installed} installed, this client is {VERSION}: updating the shaders by itself");
@@ -234,8 +234,8 @@ pub fn maintain(settings: &crate::settings::Settings) {
                 activity.done(&format!("The shaders in the game folder are now those of EDCAS {VERSION} (before: {installed}). They count from the next game start."));
             }
             Err(e) => {
-                warn!("Shader mods: the update to {VERSION} failed, press Update in Settings > Game Graphics: {e}");
-                activity.failed(&format!("{e}\nPress Update in Settings > Game Graphics."));
+                warn!("Shader mods: the update to {VERSION} failed, press Update in Settings > Shader Mods: {e}");
+                activity.failed(&format!("{e}\nPress Update in Settings > Shader Mods."));
             }
         }
         crate::wake::wake();
@@ -457,6 +457,10 @@ pub fn remove(dir: &Path) -> Result<String, String> {
     doomed.extend(HudWanted::ALL.every().iter().map(|h| fixes.join(format!("{h}-ps.txt"))).filter(|path| fs::read_to_string(path).is_ok_and(|text| is_hud_copy(&text))));
     // EDCAS's copy of the star vertex shader (the star lens), not another mod's.
     doomed.extend(STAR_VS.iter().map(|hash| fixes.join(format!("{hash}-vs.txt"))).filter(|path| fs::read_to_string(path).is_ok_and(|text| text.contains(STAR_LENS_MARK))));
+    // EDCAS's copy of the sky's star shader (the star veil), not another mod's.
+    if star_veil_installed(dir) {
+        doomed.push(fixes.join(format!("{SKY_STARS_PS}-ps.txt")));
+    }
     // Every embedded shader by name: the game-shader replacements are not named edcas*.hlsl.
     doomed.extend(SKY_SHADERS.iter().map(|(n, _)| fixes.join(n)));
     doomed.extend(SMAA_TEXTURES.iter().map(|(n, _)| fixes.join(n)));

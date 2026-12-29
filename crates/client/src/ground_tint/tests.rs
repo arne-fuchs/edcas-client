@@ -19,6 +19,11 @@ fn game_folder(name: &str) -> PathBuf {
     game
 }
 
+/// The writer's tick in calm weather: what a test sees must not hang on the day it runs.
+fn tick(feed: &Feed, updater: &mut Updater) {
+    super::tick(feed, updater, |_| Weather::CALM);
+}
+
 /// A journal's worth of place for the writer thread's feed.
 fn put_place(feed: &Feed, journal: &JournalData) {
     *feed.place().lock().unwrap() = Place::of(journal);
@@ -70,10 +75,10 @@ fn the_black_holes_switch_leaves_elites_own() {
     let hole = BodyScan { body_id: 1, body_name: "Sagittarius A*".into(), star_type: "SupermassiveBlackHole".into(), ..Default::default() };
     let bodies = vec![hole.clone()];
     let lists: [&[BodyScan]; 1] = [&bodies];
-    let on = look_at(&GameGraphicsSettings::default(), Some(&hole), Some(&hole), &lists, None).disc;
+    let on = look_at(&GameGraphicsSettings::default(), Some(&hole), Some(&hole), &lists, None, &Weather::CALM).disc;
     assert!(on.hole && on.kind == black_hole::Kind::Supermassive, "{on:?}");
     let off = GameGraphicsSettings { black_holes: false, ..GameGraphicsSettings::default() };
-    assert_eq!(look_at(&off, Some(&hole), Some(&hole), &lists, None).disc, black_hole::Disc::NONE);
+    assert_eq!(look_at(&off, Some(&hole), Some(&hole), &lists, None, &Weather::CALM).disc, black_hole::Disc::NONE);
 }
 
 #[test]
@@ -93,30 +98,45 @@ fn the_star_light_follows_the_body_the_game_says_is_near_not_the_target() {
     let lists: [&[BodyScan]; 1] = [&bodies];
     let g = GameGraphicsSettings::default();
     // The red star marked from beside the white one: the light stays the white's.
-    let targeted = look_at(&g, Some(&red), None, &lists, None).star;
+    let targeted = look_at(&g, Some(&red), None, &lists, None, &Weather::CALM).star;
     assert!(targeted.colour[2] > 1.0 && targeted.colour[0] < 1.0, "{targeted:?}");
     // Close to the red star (the game names it), its light.
-    let near = look_at(&g, Some(&red), Some(&red), &lists, None).star;
+    let near = look_at(&g, Some(&red), Some(&red), &lists, None, &Weather::CALM).star;
     assert!(near.colour[0] > 1.4 && near.colour[2] < 0.5, "{near:?}");
     // In witch space the colour of the star jumped to with the rainbow on it, unless that is off;
     // switched off altogether: nothing.
-    let jumping = look_at(&g, Some(&red), Some(&red), &lists, Some("A")).star;
+    let jumping = look_at(&g, Some(&red), Some(&red), &lists, Some("A"), &Weather::CALM).star;
     assert!(jumping.rainbow && jumping.colour[2] > 1.0 && jumping.colour[0] < 1.0, "{jumping:?}");
     let plain = GameGraphicsSettings { star_light_rainbow: false, ..GameGraphicsSettings::default() };
-    assert_eq!(look_at(&plain, Some(&red), Some(&red), &lists, Some("A")).star, StarLight { rainbow: false, ..jumping });
+    assert_eq!(look_at(&plain, Some(&red), Some(&red), &lists, Some("A"), &Weather::CALM).star, StarLight { rainbow: false, ..jumping });
     let off = GameGraphicsSettings { star_light: false, ..GameGraphicsSettings::default() };
-    assert_eq!(look_at(&off, Some(&red), Some(&red), &lists, None).star, StarLight::NONE);
-    assert_eq!(look_at(&off, Some(&red), Some(&red), &lists, Some("A")).star, StarLight::NONE);
+    assert_eq!(look_at(&off, Some(&red), Some(&red), &lists, None, &Weather::CALM).star, StarLight::NONE);
+    assert_eq!(look_at(&off, Some(&red), Some(&red), &lists, Some("A"), &Weather::CALM).star, StarLight::NONE);
+}
+
+#[test]
+fn the_dust_dials_scale_the_layer_and_its_steady_part() {
+    let body = six_e();
+    let mut g = GameGraphicsSettings::default();
+    let usual = dust_at(&g, Some(&body), &Weather::CALM);
+    assert!(usual.strength > 0.0 && usual.layer_m > 2.0 && usual.steady > 0.0, "{usual:?}");
+    (g.planet_dust_height, g.planet_dust_steady) = (200, 50);
+    let set = dust_at(&g, Some(&body), &Weather::CALM);
+    assert!((set.layer_m - 2.0 * usual.layer_m).abs() < 1e-3 && (set.steady - 0.5 * usual.steady).abs() < 1e-6, "{set:?}");
+    // Nothing else moves, and a height of 0 % is still a height the shader takes as written.
+    assert_eq!(Dust { layer_m: usual.layer_m, steady: usual.steady, ..set }, usual);
+    g.planet_dust_height = 0;
+    assert_eq!(dust_at(&g, Some(&body), &Weather::CALM).layer_m, planet_dust::LOWEST_LAYER_M);
 }
 
 #[test]
 fn the_dust_reach_setting_is_x19_in_metres_within_its_range() {
     let mut g = GameGraphicsSettings::default();
-    assert_eq!(dust_at(&g, None).reach_m, 15_000.0);
+    assert_eq!(dust_at(&g, None, &Weather::CALM).reach_m, 15_000.0);
     g.planet_dust_reach_km = 5;
-    assert_eq!(dust_at(&g, None).reach_m, 5_000.0);
+    assert_eq!(dust_at(&g, None, &Weather::CALM).reach_m, 5_000.0);
     g.planet_dust_reach_km = 99;
-    assert_eq!(dust_at(&g, None).reach_m, 30_000.0);
+    assert_eq!(dust_at(&g, None, &Weather::CALM).reach_m, 30_000.0);
 }
 
 #[test]
@@ -158,9 +178,10 @@ fn the_file_keeps_the_lines_that_are_not_written_now() {
     // With clouds and a tint all eighteen are written (and the dust's x515) and x505 stays; stale x, x503, y503 don't double up.
     let tinted = Tint { strength: 0.5, colour: [1.1, 1.3, 1.6] };
     let star = StarLight { colour: [1.9, 0.8, 0.2], strength: 1.0, rainbow: false };
-    let text = params_text(existing, &Look { tint: tinted, clouds: cloudy, dust: Dust::NONE, detail: Detail::NONE, star, load_stars: crate::shader_mods::LoadStars::NONE, hud: HudLook { gauges: [[1.0, 0.0, 0.0, 0.0], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4]], ..HudLook::NONE }, disc: black_hole::Disc::NONE, post: PostLook::NONE, panel: PanelLook::NONE, cuppy: crate::cuppy::CuppyLook::NONE });
+    let text = params_text(existing, &Look { tint: tinted, clouds: cloudy, dust: Dust::NONE, aurora: crate::aurora::Aurora::NONE, detail: Detail::NONE, star, keep_air: true, load_stars: crate::shader_mods::LoadStars::NONE, hud: HudLook { gauges: [[1.0, 0.0, 0.0, 0.0], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4]], ..HudLook::NONE }, disc: black_hole::Disc::NONE, post: PostLook::NONE, panel: PanelLook::NONE, cuppy: crate::cuppy::CuppyLook::NONE });
     let names: Vec<_> = text.lines().filter_map(|l| l.split_once(" = ")).map(|(n, _)| n).collect();
-    assert_eq!(names, ["x500", "y500", "z500", "w500", "x503", "y503", "z503", "w503", "x504", "y504", "w504", "z505", "x501", "y501", "z501", "w501", "x502", "y502", "z502", "x550", "y550", "z550", "w550", "x507", "w507", "y507", "x508", "x509", "w509", "x521", "y521", "z521", "w521", "x529", "y529", "z529", "w529", "x530", "y530", "z530", "w530", "x522", "x515", "x531", "x511", "z511", "x520", "w520", "x526", "y526", "z526", "w526", "x527", "x533", "y533", "z533", "w533", "x535", "y535", "z535", "w535", "x536", "y536", "z536", "w536", "x537", "y537", "z537", "w537", "x538", "y538", "z538", "w538", "x539", "y539", "z539", "w539", "x534", "y534", "x542", "y542", "x543", "y543", "y540", "z540", "w540", "y541", "z541", "w541", "x540", "y544", "z544", "w544", "y545", "z545", "w545", "y546", "z546", "w546", "x547", "y547", "z547", "w547", "x548", "y548", "z548", "w548", "x549", "y549", "z549", "w549", "x554", "y554", "z554", "w554", "y592", "z592", "w592", "x555", "y555", "z555", "w555", "y593", "z593", "w593", "x556", "y556", "z556", "w556", "y594", "z594", "w594", "x557", "y557", "z557", "w557", "y595", "z595", "w595", "x558", "y558", "z558", "w558", "y596", "z596", "w596", "x559", "y559", "z559", "w559", "y597", "z597", "w597", "x598", "y598", "z598", "w598", "y599", "z599", "w599", "y613", "z613", "w613", "x551", "x553", "$\\ShaderFixes\\edcas.ini\\post_w602", "$\\ShaderFixes\\edcas.ini\\post_x602", "$\\ShaderFixes\\edcas.ini\\post_y602", "$\\ShaderFixes\\edcas.ini\\post_z602", "$\\ShaderFixes\\edcas.ini\\post_z611", "$\\ShaderFixes\\edcas.ini\\post_w600", "$\\ShaderFixes\\edcas.ini\\post_y603", "$\\ShaderFixes\\edcas.ini\\post_z603", "$\\ShaderFixes\\edcas.ini\\post_y600", "$\\ShaderFixes\\edcas.ini\\post_w603", "$\\ShaderFixes\\edcas.ini\\post_z600", "$\\ShaderFixes\\edcas.ini\\post_x601", "$\\ShaderFixes\\edcas.ini\\post_z601", "$\\ShaderFixes\\edcas.ini\\post_x600", "$\\ShaderFixes\\edcas.ini\\post_x603", "$\\ShaderFixes\\edcas.ini\\post_y601", "$\\ShaderFixes\\edcas.ini\\post_x607", "$\\ShaderFixes\\edcas.ini\\post_z609", "$\\ShaderFixes\\edcas.ini\\post_x610", "$\\ShaderFixes\\edcas.ini\\post_y610", "$\\ShaderFixes\\edcas.ini\\post_z610", "$\\ShaderFixes\\edcas.ini\\post_x609", "$\\ShaderFixes\\edcas.ini\\post_y609", "$\\ShaderFixes\\edcas.ini\\post_x611", "$\\ShaderFixes\\edcas.ini\\post_y611", "$\\ShaderFixes\\edcas.ini\\post_x604", "$\\ShaderFixes\\edcas.ini\\post_y604", "$\\ShaderFixes\\edcas.ini\\post_z604", "$\\ShaderFixes\\edcas.ini\\post_x605", "$\\ShaderFixes\\edcas.ini\\post_y605", "$\\ShaderFixes\\edcas.ini\\post_z605", "$\\ShaderFixes\\edcas.ini\\post_x606", "$\\ShaderFixes\\edcas.ini\\post_y606", "$\\ShaderFixes\\edcas.ini\\post_z606", "$\\ShaderFixes\\edcas.ini\\post_w609", "$\\ShaderFixes\\edcas.ini\\daltonize_type", "$\\ShaderFixes\\edcas.ini\\post_x608", "$\\ShaderFixes\\edcas.ini\\taa", "$\\ShaderFixes\\edcas.ini\\taa_gui", "$\\ShaderFixes\\edcas.ini\\info_panel", "$\\ShaderFixes\\edcas.ini\\cuppy", "x505", "X1"], "{text}");
+    assert_eq!(names, ["x500", "y500", "z500", "w500", "x503", "y503", "z503", "w503", "x504", "y504", "w504", "z505", "x501", "y501", "z501", "w501", "x502", "y502", "z502", "x550", "y550", "z550", "w550", "x507", "w507", "y507", "x508", "z508", "x509", "w509", "x521", "y521", "z521", "w521", "x529", "y529", "z529", "w529", "x530", "y530", "z530", "w530", "x618", "y618", "z618", "w618", "x619", "y619", "z619", "w619", "x522", "x515", "x531", "w625", "x614", "x511", "z511", "x520", "w520", "x526", "y526", "z526", "w526", "x527", "y527", "x533", "y533", "z533", "w533", "x535", "y535", "z535", "w535", "x536", "y536", "z536", "w536", "x537", "y537", "z537", "w537", "x538", "y538", "z538", "w538", "x539", "y539", "z539", "w539", "x534", "y534", "x542", "y542", "x543", "y543", "y540", "z540", "w540", "y541", "z541", "w541", "x540", "y544", "z544", "w544", "y545", "z545", "w545", "y546", "z546", "w546", "x547", "y547", "z547", "w547", "x548", "y548", "z548", "w548", "x549", "y549", "z549", "w549", "x554", "y554", "z554", "w554", "y592", "z592", "w592", "x555", "y555", "z555", "w555", "y593", "z593", "w593", "x556", "y556", "z556", "w556", "y594", "z594", "w594", "x557", "y557", "z557", "w557", "y595", "z595", "w595", "x558", "y558", "z558", "w558", "y596", "z596", "w596", "x559", "y559", "z559", "w559", "y597", "z597", "w597", "x598", "y598", "z598", "w598", "y599", "z599", "w599", "y613", "z613", "w613", "x551", "x553", "$\\ShaderFixes\\edcas.ini\\post_w602", "$\\ShaderFixes\\edcas.ini\\post_x602", "$\\ShaderFixes\\edcas.ini\\post_y602", "$\\ShaderFixes\\edcas.ini\\post_z602", "$\\ShaderFixes\\edcas.ini\\post_z611", "$\\ShaderFixes\\edcas.ini\\post_w600", "$\\ShaderFixes\\edcas.ini\\post_y603", "$\\ShaderFixes\\edcas.ini\\post_z603", "$\\ShaderFixes\\edcas.ini\\post_y600", "$\\ShaderFixes\\edcas.ini\\post_w603", "$\\ShaderFixes\\edcas.ini\\post_z600", "$\\ShaderFixes\\edcas.ini\\post_x601", "$\\ShaderFixes\\edcas.ini\\post_z601", "$\\ShaderFixes\\edcas.ini\\post_x600", "$\\ShaderFixes\\edcas.ini\\post_x603", "$\\ShaderFixes\\edcas.ini\\post_y601", "$\\ShaderFixes\\edcas.ini\\post_x607", "$\\ShaderFixes\\edcas.ini\\post_z609", "$\\ShaderFixes\\edcas.ini\\post_x610", "$\\ShaderFixes\\edcas.ini\\post_y610", "$\\ShaderFixes\\edcas.ini\\post_z610", "$\\ShaderFixes\\edcas.ini\\post_x609", "$\\ShaderFixes\\edcas.ini\\post_y609", "$\\ShaderFixes\\edcas.ini\\post_x611", "$\\ShaderFixes\\edcas.ini\\post_y611", "$\\ShaderFixes\\edcas.ini\\post_x604", "$\\ShaderFixes\\edcas.ini\\post_y604", "$\\ShaderFixes\\edcas.ini\\post_z604", "$\\ShaderFixes\\edcas.ini\\post_x605", "$\\ShaderFixes\\edcas.ini\\post_y605", "$\\ShaderFixes\\edcas.ini\\post_z605", "$\\ShaderFixes\\edcas.ini\\post_x606", "$\\ShaderFixes\\edcas.ini\\post_y606", "$\\ShaderFixes\\edcas.ini\\post_z606", "$\\ShaderFixes\\edcas.ini\\post_w609", "$\\ShaderFixes\\edcas.ini\\daltonize_type", "$\\ShaderFixes\\edcas.ini\\post_x608", "$\\ShaderFixes\\edcas.ini\\taa", "$\\ShaderFixes\\edcas.ini\\place", "$\\ShaderFixes\\edcas.ini\\taa_gui", "$\\ShaderFixes\\edcas.ini\\info_panel", "$\\ShaderFixes\\edcas.ini\\cuppy", "x505", "X1"], "{text}");
+    assert!(text.contains("y527 = 0.7\n") && params_text("", &Look::NONE).contains("y527 = 0\n"), "{text}");
     assert!(text.contains("x533 = 1.000\n"), "the fuel bar in the spectrum: {text}");
     assert!(text.contains("x505 = 0.35\n") && text.contains("y503 = 8.000\n"), "{text}");
 
@@ -307,7 +328,8 @@ fn the_clouds_follow_the_body_in_status_and_the_settings() {
     settings.game_graphics.planet_clouds_volumetric = true;
     assert_eq!(GroundTint::cloud_status(&settings, &journal), "Clouds: carbon dioxide ice, noctilucent-type high clouds, faint · no ground fog here");
     settings.game_graphics.planet_clouds = false;
-    assert_eq!(GroundTint::wanted_clouds(&settings, &journal).clouds, Clouds::NONE);
+    // No clouds, but the shade pass's switch stays the player's: a dust storm dims the ground through it.
+    assert_eq!(GroundTint::wanted_clouds(&settings, &journal).clouds, Clouds { shadows: true, volumetric: true, ..Clouds::NONE });
 }
 
 #[test]
@@ -697,7 +719,7 @@ fn the_look_settings_start_at_what_the_shader_looked_right_with_on_6_e() {
 
     // Without a body nothing of it is written but the switches and the body's rows at 0.
     let none = clouds_at(&g, None).clouds.assignments();
-    assert_eq!(none.iter().map(|(n, _)| *n).collect::<Vec<_>>(), ["x503", "x507", "x521", "y502", "x550", "y550", "z550", "w550", "w507", "x522"]);
+    assert_eq!(none.iter().map(|(n, _)| *n).collect::<Vec<_>>(), ["x503", "x507", "x521", "y502", "x550", "y550", "z550", "w550", "w507", "z502", "x618", "y618", "z618", "w618", "x619", "y619", "z619", "w619", "x522"]);
 }
 
 #[test]
@@ -1022,4 +1044,119 @@ fn cuppy_warns_once_of_low_fuel_and_greets_only_what_is_new() {
     assert_eq!(number(SWITCH), Some(0));
     reader.stop();
     std::fs::remove_dir_all(&game).unwrap();
+}
+
+/// The rows of the weather the writer holds or moves, from the file.
+#[test]
+fn a_storm_comes_up_over_a_planet_without_moving_its_wind() {
+    let game = game_folder("ground-tint-weather");
+    let mut settings = test_settings();
+    settings.game_graphics.planet_clouds = true;
+    settings.game_graphics.planet_dust = true;
+    settings.game_graphics.game_folder = game.display().to_string();
+    let read = |name: &str| value(&std::fs::read_to_string(game.join(PARAMS_FILE)).unwrap(), name);
+    let feed = Feed::new(&settings);
+    let mut updater = Updater::default();
+    let place = |name: &str| Place { body_name: name.to_string(), bodies: vec![six_e(), BodyScan { body_name: "6 f".to_string(), ..six_e() }], ..Default::default() };
+    *feed.place().lock().unwrap() = place("6 e");
+    let storm_from = |body: &str| crate::weather::tests::storm_start(&BodyScan { body_name: body.to_string(), ..six_e() });
+    let start = storm_from("6 e");
+
+    super::tick(&feed, &mut updater, |b| weather::at(b, start - 3600.0));
+    let before = ["x515", "z519", "x531", "x503", "y515", "z501"].map(read);
+    assert_eq!(read("w625"), 0.0, "no storm yet");
+    super::tick(&feed, &mut updater, |b| weather::at(b, start + 3600.0));
+    let after = ["x515", "z519", "x531", "x503", "y515", "z501"].map(read);
+    // The body's own rows are the weather outside the storm; the patch says where it is and what it does there.
+    assert_eq!(after, before, "outside the storm nothing changes");
+    let patch = ["x625", "y625", "z625", "w625", "x626", "y626", "z626", "w626"].map(|n| read(n));
+    assert!((patch[0] * patch[0] + patch[1] * patch[1] + patch[2] * patch[2] - 1.0).abs() < 1e-3 && (0.2..=0.5).contains(&patch[3]), "{patch:?}");
+    assert!(patch[4] > 1.0 && patch[5] > 4.0 && patch[6] > before[1] && (patch[7] - 0.3).abs() < 0.01, "{patch:?}");
+    // Inside it the lifted dust stands many times as high and hangs steadier (rows 628 and 629).
+    assert!(read("x629") > 4.0 * read("x628") && read("y629") > 2.0 * read("y628"), "{} {} {} {}", read("x628"), read("x629"), read("y628"), read("y629"));
+
+    // Off to another body and back, arrived with the storm there: the wind is still the one outside it.
+    feed.place().lock().unwrap().body_name = "6 f".to_string();
+    tick(&feed, &mut updater);
+    feed.place().lock().unwrap().body_name = "6 e".to_string();
+    super::tick(&feed, &mut updater, |b| weather::at(b, start + 3600.0));
+    assert_eq!((read("y515"), read("z501")), (before[4], before[5]));
+
+    // With the dust switched off the storm is still there for the clouds, at the same place, and does nothing to dust.
+    let with_dust = ["x625", "y625", "z625", "w625", "w626"].map(|n| read(n));
+    let mut off = settings.clone();
+    off.game_graphics.planet_dust = false;
+    feed.set_settings(&off);
+    super::tick(&feed, &mut updater, |b| weather::at(b, start + 3600.0));
+    assert_eq!(["x625", "y625", "z625", "w625", "w626"].map(|n| read(n)), with_dust);
+    assert_eq!((read("x515"), read("x626"), read("y626"), read("x629")), (0.0, 1.0, 1.0, 0.0));
+    // And with the clouds off instead, the storm stands where it stood.
+    off.game_graphics.planet_dust = true;
+    off.game_graphics.planet_clouds = false;
+    feed.set_settings(&off);
+    super::tick(&feed, &mut updater, |b| weather::at(b, start + 3600.0));
+    assert_eq!(["x625", "y625", "z625", "w625"].map(|n| read(n)), [with_dust[0], with_dust[1], with_dust[2], with_dust[3]]);
+
+    drop(updater);
+    std::fs::remove_dir_all(&game).unwrap();
+}
+
+#[test]
+fn the_settings_say_the_weather_at_the_body() {
+    let mut journal = JournalData::new();
+    journal.bodies.push(six_e());
+    journal.bodies.push(BodyScan { exo: None, body_name: "Rock".to_string(), ..six_e() });
+    let mut settings = test_settings();
+    (settings.game_graphics.planet_clouds, settings.game_graphics.planet_dust) = (true, true);
+    let storm = crate::weather::tests::storm_start(&six_e()) + 3600.0;
+    let line = |settings: &Settings, journal: &JournalData| GroundTint::weather_status(settings, journal, storm);
+    assert_eq!(line(&settings, &journal), "", "not at a body");
+    journal.status.body_name = "6 e".to_string();
+    // Far from the ground the line says where the storm is; standing there it is the weather.
+    let away = line(&settings, &journal);
+    let (calm, place) = away.split_once(", a dust storm at ").expect(&away);
+    assert!(calm == "Weather now: calm" || calm == "Weather now: windy", "{away}");
+    let (lat, lon) = place.trim_end_matches('°').split_once("° / ").expect(&away);
+    (journal.status.latitude, journal.status.longitude) = (lat.parse().ok(), lon.parse().ok());
+    assert_eq!(line(&settings, &journal), "Weather now: dust storm");
+    settings.game_graphics.planet_clouds = false;
+    assert_eq!(line(&settings, &journal), "Weather now: dust storm", "the dust alone");
+    settings.game_graphics.planet_dust = false;
+    assert_eq!(line(&settings, &journal), "", "both off");
+    settings.game_graphics.planet_dust = true;
+    journal.status.body_name = "Rock".to_string();
+    assert_eq!(line(&settings, &journal), "", "no air");
+}
+
+/// A developer's tool, not a check: with `EDCAS_EFFECTS_JOURNAL` set to a journal file, lists the bodies of the
+/// system that file ends in with what the planet effects would draw there now (clouds, deep haze, dust,
+/// weather, aurora), one line a body with air, so a place to test them can be picked while exploring.
+#[test]
+fn what_a_journals_last_system_would_show() {
+    let Ok(path) = std::env::var("EDCAS_EFFECTS_JOURNAL") else { return };
+    let mut journal = JournalData::new();
+    for line in std::fs::read_to_string(&path).expect("the journal").lines() {
+        journal.process_line(line);
+    }
+    let lists: [&[BodyScan]; 1] = [&journal.bodies];
+    println!("SYSTEM {}", journal.current_system.as_ref().map(|s| s.name.as_str()).unwrap_or("?"));
+    for body in journal.bodies.iter().filter(|b| weather::has_air(b)) {
+        let forecast = planet_clouds::for_body(body, 1.0);
+        let dust = planet_dust::for_body(body, 1.0);
+        let weather = weather::at(body, weather::now());
+        let aurora = aurora::for_body(body, &lists, forecast.clouds.scale_height_m, 1.0);
+        println!(
+            "BODY {} | {:.0} ls | {:.2} g | {} | clouds {:.2} | deep haze {:.2} | dust {:.2} haze {:.3} | {} | aurora {:.2}",
+            body.body_name,
+            body.distance_from_arrival_ls,
+            body.surface_gravity / 9.81,
+            if body.landable { "landable" } else { "no landing" },
+            forecast.clouds.coverage,
+            forecast.clouds.haze.depth,
+            dust.strength,
+            dust.haze,
+            weather.status(None, storm_turn(Some(body), &weather)),
+            aurora.strength,
+        );
+    }
 }

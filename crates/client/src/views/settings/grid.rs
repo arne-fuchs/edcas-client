@@ -128,209 +128,9 @@ impl SettingsView {
                     ],
                 },
             ],
-            SettingsSection::GameGraphics => {
-                let g = &settings.game_graphics;
-                let (status, warning) = self.graphics_status.clone().unwrap_or_default();
-                // The topics of the page, in the order of GRAPHICS_TOPICS: the mods' own rows by what they
-                // change, the install block first (Game Folder is its gate), then the planet's surface, its
-                // weather, the light, the cockpit, the HUD (2026-11-16); the game's override file last, its
-                // groups under it (2026-11-19: the sidebar jumps to each topic).
-                let mut rows = self.shader_mod_rows(settings);
-                rows.extend([
-                    GridRow { cells: vec![CellType::Header("Planet Surface")] },
-                    GridRow {
-                        cells: vec![CellType::Label("Planet Ground Tint".to_string()), CellType::BoolValue(g.ground_tint)],
-                    },
-                    GridRow {
-                        cells: vec![CellType::Label("  Tint Mode".to_string()), CellType::StringValue(tint_mode_name(g.ground_tint_mode).to_string())],
-                    },
-                ]);
-                if g.ground_tint_mode == TintMode::Fixed {
-                    rows.push(GridRow {
-                        cells: vec![CellType::Label("  Tint Colour".to_string()), CellType::StringValue(g.ground_tint_colour.clone())],
-                    });
-                }
-                rows.extend([
-                    percent("  Tint Strength %", u16::from(g.ground_tint_strength)),
-                    switch("Ground Detail", g.ground_detail),
-                    percent("  Detail Strength (%)", g.ground_detail_strength),
-                    GridRow { cells: vec![ground_tint_status(settings)] },
-                    GridRow { cells: vec![CellType::Header("Weather")] },
-                    switch("Planet Clouds", g.planet_clouds),
-                    percent("  Cloud Strength %", u16::from(g.planet_clouds_strength)),
-                    switch("  Volumetric Clouds (costs FPS)", g.planet_clouds_volumetric),
-                    switch("  Cloud Shadows (costs FPS)", g.planet_cloud_shadows),
-                    percent("  Cloud Thickness (%)", g.planet_cloud_thickness),
-                    percent("  Cloud Edge Softness (%)", g.planet_cloud_softness),
-                    switch("Ground Fog", g.planet_fog),
-                    percent("  Fog Density (%)", g.planet_fog_density),
-                    GridRow {
-                        cells: vec![CellType::Label("  Fog Depth (m)".to_string()), CellType::StringValue(g.planet_fog_depth.to_string())],
-                    },
-                    percent("  Lamp Glow in Fog (%)", g.planet_lamp_glow),
-                    switch("Wind-blown Dust", g.planet_dust),
-                    percent("  Dust Strength (%)", g.planet_dust_strength),
-                    GridRow {
-                        cells: vec![CellType::Label("  Dust Reach (km)".to_string()), CellType::StringValue(g.planet_dust_reach_km.to_string())],
-                    },
-                    GridRow { cells: vec![planet_clouds_status(settings, &self.cloud_status)] },
-                    GridRow { cells: vec![CellType::Header("Lighting")] },
-                    switch("Star Light Colour", g.star_light),
-                    percent("  Star Light Strength (%)", g.star_light_strength()),
-                    switch("  Witch Space Rainbow", g.star_light_rainbow),
-                    switch("Black Hole Lens and Disc", g.black_holes),
-                    GridRow { cells: vec![black_holes_status(settings, &self.black_hole_status)] },
-                    GridRow { cells: vec![CellType::Header("Cockpit")] },
-                    switch("Canopy Frost", g.planet_canopy_frost),
-                    percent("  Canopy Frost Strength (%)", g.planet_canopy_frost_strength),
-                    GridRow { cells: vec![CellType::Header("HUD")] },
-                    switch("HUD Colour", g.hud_colour),
-                ]);
-                for ((label, colour_label, fade_label), (_, part)) in HUD_PART_ROWS.iter().zip(g.hud_parts.list()) {
-                    rows.push(GridRow { cells: vec![CellType::Label(label.to_string()), CellType::StringValue(part_look_name(part.look).to_string())] });
-                    if part.look == PartLook::Colour {
-                        rows.push(GridRow { cells: vec![CellType::Label(colour_label.to_string()), CellType::StringValue(part.colour_text())] });
-                        if part.fades() {
-                            let way = FADE_WAYS[usize::from(part.fade_way == FadeWay::Up)];
-                            rows.push(GridRow { cells: vec![CellType::Label(fade_label.to_string()), CellType::StringValue(way.to_string())] });
-                        }
-                    }
-                }
-                rows.extend([
-                    GridRow { cells: vec![CellType::Label("  Hue Shift (°)".to_string()), CellType::StringValue(g.hud_hue_shift.to_string())] },
-                    percent("  HUD Brightness (%)", g.hud_brightness),
-                    switch(ACCENT_LABELS[0], g.hud_keep_accents),
-                ]);
-                if g.hud_keep_accents {
-                    for (label, colour) in [(ACCENT_LABELS[1], &g.hud_marked_colour), (ACCENT_LABELS[2], &g.hud_active_colour), (ACCENT_LABELS[3], &g.hud_warning_colour)] {
-                        let shown = if colour.is_empty() { ACCENT_ELITE.to_string() } else { colour.clone() };
-                        rows.push(GridRow { cells: vec![CellType::Label(label.to_string()), CellType::StringValue(shown)] });
-                    }
-                }
-                for ((label, colour_label, _), (_, gauge)) in GAUGE_ROWS.iter().zip(g.hud_gauges.list()) {
-                    rows.push(GridRow { cells: vec![CellType::Label(label.to_string()), CellType::StringValue(gauge_look_name(gauge.look).to_string())] });
-                    if gauge.look == GaugeLook::Colour {
-                        rows.push(GridRow { cells: vec![CellType::Label(colour_label.to_string()), CellType::StringValue(gauge.shown())] });
-                    }
-                }
-                for (label, colour_label, on, colour) in [(HOLOGRAM_ROWS[0].0, HOLOGRAM_ROWS[0].1, g.hud_hologram, &g.hud_hologram_colour), (HOLOGRAM_ROWS[1].0, HOLOGRAM_ROWS[1].1, g.hud_target_hologram, &g.hud_target_hologram_colour)] {
-                    rows.push(switch(label, on));
-                    if on {
-                        rows.push(GridRow { cells: vec![CellType::Label(colour_label.to_string()), CellType::StringValue(colour.clone())] });
-                    }
-                }
-                rows.push(switch(SHIP_KIT_LABEL, g.hud_ship_kit));
-                if g.hud_ship_kit {
-                    rows.push(GridRow { cells: vec![ship_kit_status(settings)] });
-                }
-                rows.extend(hud_status(settings).map(|cell| GridRow { cells: vec![cell] }));
-                // The in-game info panel: its switch, then its colour and place as the HUD's parts have them.
-                rows.push(switch(INFO_PANEL, g.info_panel));
-                if g.info_panel {
-                    let own = g.info_panel_colour.look == PartLook::Colour;
-                    rows.push(GridRow { cells: vec![CellType::Label(INFO_PANEL_ROWS[0].to_string()), CellType::StringValue(INFO_PANEL_LOOKS[usize::from(own)].to_string())] });
-                    if own {
-                        rows.push(GridRow { cells: vec![CellType::Label(INFO_PANEL_ROWS[1].to_string()), CellType::StringValue(g.info_panel_colour.colour_text())] });
-                        if g.info_panel_colour.fades() {
-                            let way = FADE_WAYS[usize::from(g.info_panel_colour.fade_way == FadeWay::Up)];
-                            rows.push(GridRow { cells: vec![CellType::Label(INFO_PANEL_ROWS[2].to_string()), CellType::StringValue(way.to_string())] });
-                        }
-                    }
-                    rows.extend([percent(INFO_PANEL_ROWS[3], u16::from(g.info_panel_x)), percent(INFO_PANEL_ROWS[4], u16::from(g.info_panel_y))]);
-                    let p = g.info_panel_parts;
-                    let shown = [p.mapping, p.life_signals, p.planet, p.planet_life, p.fuel_star, p.sample, p.undiscovered];
-                    for (i, (label, on)) in INFO_PANEL_PARTS.iter().zip(shown).enumerate() {
-                        rows.push(switch(label, on));
-                        if i == 1 && on {
-                            let shows = LIFE_SHOWS[usize::from(p.life_shows == LifeShows::ValueRange)];
-                            rows.push(GridRow { cells: vec![CellType::Label(LIFE_SHOWS_ROW.to_string()), CellType::StringValue(shows.to_string())] });
-                        }
-                    }
-                }
-                rows.push(GridRow { cells: vec![info_panel_status(settings)] });
-                rows.push(GridRow { cells: vec![CellType::Header(POST_EFFECTS)] });
-                let list = g.post.list();
-                for group in crate::post_effects::GROUPS {
-                    rows.push(GridRow { cells: vec![CellType::Header(group)] });
-                    // The three anti-aliasing switches together, first the two used together (temporal, SMAA),
-                    // then sharpening, Deband last; the other groups stand in the shaders' order.
-                    if group == crate::post_effects::AA {
-                        rows.push(switch(crate::post_effects::TAA_LABEL, g.post.temporal_aa));
-                        rows.push(GridRow { cells: vec![taa_status(settings)] });
-                    }
-                    let mut effects: Vec<_> = crate::post_effects::EFFECTS.iter().zip(list).filter(|(e, _)| e.group == group).collect();
-                    effects.sort_by_key(|(e, _)| e.name == "deband");
-                    for (effect, (_, setting)) in effects {
-                        rows.push(switch(effect.label, setting.on));
-                        if effect.name == "smaa" {
-                            rows.push(switch(crate::post_effects::DOWNSCALE_LABEL, g.post.supersampling_downscale));
-                        }
-                        if !setting.on {
-                            continue;
-                        }
-                        if let Some(label) = effect.strength_label {
-                            rows.push(percent(label, setting.strength));
-                        }
-                        let text = |label: &str, value: String| GridRow { cells: vec![CellType::Label(label.to_string()), CellType::StringValue(value)] };
-                        match effect.name {
-                            "lift_gamma_gain" => rows.extend([
-                                text(crate::post_effects::LIFT_LABEL, crate::post_effects::rgb_text(g.post.lift)),
-                                text(crate::post_effects::GAMMA_LABEL, crate::post_effects::rgb_text(g.post.gamma)),
-                                text(crate::post_effects::GAIN_LABEL, crate::post_effects::rgb_text(g.post.gain)),
-                            ]),
-                            "daltonize" => rows.push(text(crate::post_effects::COLOUR_BLINDNESS_LABEL, g.post.colour_blindness.name().to_string())),
-                            "white_balance" => rows.push(text(crate::post_effects::TEMPERATURE_LABEL, g.post.colour_temperature.to_string())),
-                            _ => {}
-                        }
-                    }
-                }
-                rows.extend([
-                    GridRow { cells: vec![CellType::Header(GRAPHICS_OVERRIDES)] },
-                    GridRow {
-                        cells: vec![CellType::Label("Manage Override File".to_string()), CellType::BoolValue(g.manage)],
-                    },
-                    GridRow {
-                        cells: vec![CellType::Label("Graphics Folder".to_string()), CellType::StringValue(g.folder.clone())],
-                    },
-                    GridRow { cells: vec![CellType::Info(status, warning)] },
-                    GridRow {
-                        cells: vec![
-                            CellType::Label("Original File".to_string()),
-                            CellType::Button("[ Restore Original File ]"),
-                        ],
-                    },
-                ]);
-                // The draw distance lives in the game's Custom file, not the override file: its own switch.
-                let lod = g.options.get(game_graphics::DRAW_DISTANCE.id);
-                let (lod_status, lod_warning) = self.draw_status.clone().unwrap_or_default();
-                rows.extend([
-                    GridRow { cells: vec![CellType::Header(game_graphics::DRAW_DISTANCE.group)] },
-                    GridRow {
-                        cells: vec![
-                            CellType::Label(game_graphics::DRAW_DISTANCE.label.to_string()),
-                            CellType::BoolValue(lod.is_some_and(|c| c.enabled)),
-                            CellType::StringValue(lod.map(|c| c.value.clone()).unwrap_or_default()),
-                        ],
-                    },
-                    GridRow { cells: vec![CellType::Info(lod_status, lod_warning)] },
-                ]);
-                let mut group = "";
-                for o in game_graphics::OPTIONS {
-                    if o.group != group {
-                        group = o.group;
-                        rows.push(GridRow { cells: vec![CellType::Header(o.group)] });
-                    }
-                    let choice = g.options.get(o.id);
-                    rows.push(GridRow {
-                        cells: vec![
-                            CellType::Label(o.label.to_string()),
-                            CellType::BoolValue(choice.is_some_and(|c| c.enabled)),
-                            CellType::StringValue(choice.map(|c| c.value.clone()).unwrap_or_default()),
-                        ],
-                    });
-                }
-                rows
-            }
+            SettingsSection::ShaderMods => page_rows(self.shader_rows(settings), SHADER_PAGES[self.page]),
+            SettingsSection::GameOptimizations => self.optimization_rows(settings),
+            SettingsSection::GraphicsOverrides => self.override_rows(settings),
             SettingsSection::Cuppy => self.cuppy_rows(settings),
             SettingsSection::Alerts => {
                 let a = &settings.alerts;
@@ -388,6 +188,269 @@ impl SettingsView {
 
     /// Cuppy's page: its switch, how it talks, what about, where it stands and what it remembers. Off, only the switch
     /// shows, and the memory as long as there is one.
+    /// Every row of the Shader Mods section, each page begun by its header of [`SHADER_PAGES`]; [`page_rows`] takes
+    /// the shown page out of them.
+    pub(super) fn shader_rows(&self, settings: &Settings) -> Vec<GridRow> {
+        let g = &settings.game_graphics;
+        // The pages in the order of SHADER_PAGES, each begun by its header: the install block first (Game Folder
+        // is its gate), then the mods' own rows by what they change.
+        let mut rows = self.shader_mod_rows(settings);
+        rows.extend([
+            GridRow { cells: vec![CellType::Header("Planet Surface")] },
+            GridRow {
+                cells: vec![CellType::Label("Planet Ground Tint".to_string()), CellType::BoolValue(g.ground_tint)],
+            },
+            GridRow {
+                cells: vec![CellType::Label("  Tint Mode".to_string()), CellType::StringValue(tint_mode_name(g.ground_tint_mode).to_string())],
+            },
+        ]);
+        if g.ground_tint_mode == TintMode::Fixed {
+            rows.push(GridRow {
+                cells: vec![CellType::Label("  Tint Colour".to_string()), CellType::StringValue(g.ground_tint_colour.clone())],
+            });
+        }
+        rows.extend([
+            percent("  Tint Strength %", u16::from(g.ground_tint_strength)),
+            switch("Ground Detail", g.ground_detail),
+            percent("  Detail Strength (%)", g.ground_detail_strength),
+            GridRow { cells: vec![ground_tint_status(settings)] },
+            GridRow { cells: vec![CellType::Header(CLOUDS_FOG)] },
+            switch("Planet Clouds", g.planet_clouds),
+            percent("  Cloud Strength %", u16::from(g.planet_clouds_strength)),
+            switch("  Volumetric Clouds (costs FPS)", g.planet_clouds_volumetric),
+            switch("  Cloud Shadows (costs FPS)", g.planet_cloud_shadows),
+            percent("  Cloud Thickness (%)", g.planet_cloud_thickness),
+            percent("  Cloud Edge Softness (%)", g.planet_cloud_softness),
+            switch("Ground Fog", g.planet_fog),
+            percent("  Fog Density (%)", g.planet_fog_density),
+            GridRow {
+                cells: vec![CellType::Label("  Fog Depth (m)".to_string()), CellType::StringValue(g.planet_fog_depth.to_string())],
+            },
+            percent("  Lamp Glow in Fog (%)", g.planet_lamp_glow),
+            switch("Aurora", g.planet_aurora),
+            percent("  Aurora Strength (%)", g.planet_aurora_strength),
+            GridRow { cells: vec![planet_clouds_status(settings, &self.cloud_status)] },
+        ]);
+        // What the wind does at the planet stands under the clouds and under the dust: it moves both.
+        if !self.weather_status.is_empty() {
+            rows.push(GridRow { cells: vec![CellType::Info(self.weather_status.clone(), false)] });
+        }
+        rows.extend([
+            GridRow { cells: vec![CellType::Header("Dust")] },
+            switch("Wind-blown Dust", g.planet_dust),
+            percent("  Dust Strength (%)", g.planet_dust_strength),
+            percent("  Dust Height (%)", g.planet_dust_height),
+            percent("  Dust Between Gusts (%)", g.planet_dust_steady),
+            percent("  Sand Grains (%)", g.planet_dust_grains),
+            GridRow {
+                cells: vec![CellType::Label("  Dust Reach (km)".to_string()), CellType::StringValue(g.planet_dust_reach_km.to_string())],
+            },
+        ]);
+        if !self.weather_status.is_empty() {
+            rows.push(GridRow { cells: vec![CellType::Info(self.weather_status.clone(), false)] });
+        }
+        rows.extend([
+            GridRow { cells: vec![CellType::Header("Light & Cockpit")] },
+            GridRow { cells: vec![CellType::Header("Lighting")] },
+            switch("Star Light Colour", g.star_light),
+            percent("  Star Light Strength (%)", g.star_light_strength()),
+            switch("  Witch Space Rainbow", g.star_light_rainbow),
+            switch("Atmosphere in Analysis Mode", g.analysis_air),
+            switch("Black Hole Lens and Disc", g.black_holes),
+            GridRow { cells: vec![black_holes_status(settings, &self.black_hole_status)] },
+            GridRow { cells: vec![CellType::Header("Cockpit")] },
+            switch("Canopy Frost", g.planet_canopy_frost),
+            percent("  Canopy Frost Strength (%)", g.planet_canopy_frost_strength),
+            GridRow { cells: vec![CellType::Header("HUD")] },
+            switch("HUD Colour", g.hud_colour),
+        ]);
+        for ((label, colour_label, fade_label), (_, part)) in HUD_PART_ROWS.iter().zip(g.hud_parts.list()) {
+            rows.push(GridRow { cells: vec![CellType::Label(label.to_string()), CellType::StringValue(part_look_name(part.look).to_string())] });
+            if part.look == PartLook::Colour {
+                rows.push(GridRow { cells: vec![CellType::Label(colour_label.to_string()), CellType::StringValue(part.colour_text())] });
+                if part.fades() {
+                    let way = FADE_WAYS[usize::from(part.fade_way == FadeWay::Up)];
+                    rows.push(GridRow { cells: vec![CellType::Label(fade_label.to_string()), CellType::StringValue(way.to_string())] });
+                }
+            }
+        }
+        rows.extend([
+            GridRow { cells: vec![CellType::Label("  Hue Shift (°)".to_string()), CellType::StringValue(g.hud_hue_shift.to_string())] },
+            percent("  HUD Brightness (%)", g.hud_brightness),
+            switch(ACCENT_LABELS[0], g.hud_keep_accents),
+        ]);
+        if g.hud_keep_accents {
+            for (label, colour) in [(ACCENT_LABELS[1], &g.hud_marked_colour), (ACCENT_LABELS[2], &g.hud_active_colour), (ACCENT_LABELS[3], &g.hud_warning_colour)] {
+                let shown = if colour.is_empty() { ACCENT_ELITE.to_string() } else { colour.clone() };
+                rows.push(GridRow { cells: vec![CellType::Label(label.to_string()), CellType::StringValue(shown)] });
+            }
+        }
+        for ((label, colour_label, _), (_, gauge)) in GAUGE_ROWS.iter().zip(g.hud_gauges.list()) {
+            rows.push(GridRow { cells: vec![CellType::Label(label.to_string()), CellType::StringValue(gauge_look_name(gauge.look).to_string())] });
+            if gauge.look == GaugeLook::Colour {
+                rows.push(GridRow { cells: vec![CellType::Label(colour_label.to_string()), CellType::StringValue(gauge.shown())] });
+            }
+        }
+        for (label, colour_label, on, colour) in [(HOLOGRAM_ROWS[0].0, HOLOGRAM_ROWS[0].1, g.hud_hologram, &g.hud_hologram_colour), (HOLOGRAM_ROWS[1].0, HOLOGRAM_ROWS[1].1, g.hud_target_hologram, &g.hud_target_hologram_colour)] {
+            rows.push(switch(label, on));
+            if on {
+                rows.push(GridRow { cells: vec![CellType::Label(colour_label.to_string()), CellType::StringValue(colour.clone())] });
+            }
+        }
+        rows.push(switch(SHIP_KIT_LABEL, g.hud_ship_kit));
+        if g.hud_ship_kit {
+            rows.push(GridRow { cells: vec![ship_kit_status(settings)] });
+        }
+        rows.extend(hud_status(settings).map(|cell| GridRow { cells: vec![cell] }));
+        // The in-game info panel: its switch, then its colour and place as the HUD's parts have them.
+        rows.push(GridRow { cells: vec![CellType::Header("Info Panel")] });
+        rows.push(switch(INFO_PANEL, g.info_panel));
+        if g.info_panel {
+            let own = g.info_panel_colour.look == PartLook::Colour;
+            rows.push(GridRow { cells: vec![CellType::Label(INFO_PANEL_ROWS[0].to_string()), CellType::StringValue(INFO_PANEL_LOOKS[usize::from(own)].to_string())] });
+            if own {
+                rows.push(GridRow { cells: vec![CellType::Label(INFO_PANEL_ROWS[1].to_string()), CellType::StringValue(g.info_panel_colour.colour_text())] });
+                if g.info_panel_colour.fades() {
+                    let way = FADE_WAYS[usize::from(g.info_panel_colour.fade_way == FadeWay::Up)];
+                    rows.push(GridRow { cells: vec![CellType::Label(INFO_PANEL_ROWS[2].to_string()), CellType::StringValue(way.to_string())] });
+                }
+            }
+            rows.extend([percent(INFO_PANEL_ROWS[3], u16::from(g.info_panel_x)), percent(INFO_PANEL_ROWS[4], u16::from(g.info_panel_y))]);
+            let p = g.info_panel_parts;
+            let shown = [p.mapping, p.life_signals, p.planet, p.planet_life, p.fuel_star, p.sample, p.undiscovered];
+            for (i, (label, on)) in INFO_PANEL_PARTS.iter().zip(shown).enumerate() {
+                rows.push(switch(label, on));
+                if i == 1 && on {
+                    let shows = LIFE_SHOWS[usize::from(p.life_shows == LifeShows::ValueRange)];
+                    rows.push(GridRow { cells: vec![CellType::Label(LIFE_SHOWS_ROW.to_string()), CellType::StringValue(shows.to_string())] });
+                }
+            }
+        }
+        rows.push(GridRow { cells: vec![info_panel_status(settings)] });
+        // The post effects: the anti-aliasing group is a page of its own, the other groups share Picture Effects.
+        let list = g.post.list();
+        for group in crate::post_effects::GROUPS {
+            if group == crate::post_effects::AA {
+                rows.push(GridRow { cells: vec![CellType::Header("Anti-Aliasing")] });
+            } else {
+                if group == crate::post_effects::GROUPS[1] {
+                    rows.push(GridRow { cells: vec![CellType::Header(PICTURE_EFFECTS)] });
+                }
+                rows.push(GridRow { cells: vec![CellType::Header(group)] });
+            }
+            // The three anti-aliasing switches together, first the two used together (temporal, SMAA),
+            // then sharpening, Deband last; the other groups stand in the shaders' order.
+            if group == crate::post_effects::AA {
+                rows.push(switch(crate::post_effects::TAA_LABEL, g.post.temporal_aa));
+                rows.push(GridRow { cells: vec![taa_status(settings)] });
+            }
+            let mut effects: Vec<_> = crate::post_effects::EFFECTS.iter().zip(list).filter(|(e, _)| e.group == group).collect();
+            effects.sort_by_key(|(e, _)| e.name == "deband");
+            for (effect, (_, setting)) in effects {
+                rows.push(switch(effect.label, setting.on));
+                if effect.name == "smaa" {
+                    rows.push(switch(crate::post_effects::DOWNSCALE_LABEL, g.post.supersampling_downscale));
+                }
+                if !setting.on {
+                    continue;
+                }
+                if let Some(label) = effect.strength_label {
+                    rows.push(percent(label, setting.strength));
+                }
+                let text = |label: &str, value: String| GridRow { cells: vec![CellType::Label(label.to_string()), CellType::StringValue(value)] };
+                match effect.name {
+                    "lift_gamma_gain" => rows.extend([
+                        text(crate::post_effects::LIFT_LABEL, crate::post_effects::rgb_text(g.post.lift)),
+                        text(crate::post_effects::GAMMA_LABEL, crate::post_effects::rgb_text(g.post.gamma)),
+                        text(crate::post_effects::GAIN_LABEL, crate::post_effects::rgb_text(g.post.gain)),
+                    ]),
+                    "daltonize" => rows.push(text(crate::post_effects::COLOUR_BLINDNESS_LABEL, g.post.colour_blindness.name().to_string())),
+                    "white_balance" => rows.push(text(crate::post_effects::TEMPERATURE_LABEL, g.post.colour_temperature.to_string())),
+                    _ => {}
+                }
+            }
+        }
+        rows
+    }
+
+    /// The Game Optimizations section: what makes the game faster.
+    fn optimization_rows(&self, settings: &Settings) -> Vec<GridRow> {
+        let g = &settings.game_graphics;
+        let mut rows = Vec::new();
+        // One DXVK setting in the game folder's dxvk.conf: only a game on DXVK reads it.
+        let (dxvk_status, dxvk_warning) = self.dxvk_status.clone().unwrap_or_default();
+        rows.extend([
+            GridRow { cells: vec![CellType::Header(DXVK_GROUP)] },
+            switch(crate::dxvk_config::LABEL, g.dxvk_cached_buffers),
+            GridRow { cells: vec![CellType::Info(crate::dxvk_config::GAIN.to_string(), false)] },
+            GridRow { cells: vec![CellType::Info(dxvk_status, dxvk_warning)] },
+        ]);
+        rows.extend([
+            GridRow { cells: vec![CellType::Header(crate::thread_placement::GROUP)] },
+            switch(crate::thread_placement::LABEL, g.thread_placement),
+            GridRow { cells: vec![CellType::Info(crate::thread_placement::ABOUT.to_string(), false)] },
+            GridRow { cells: vec![CellType::Info(crate::thread_placement::status(), false)] },
+        ]);
+        // The placing is done by EDCAS's 3DMigoto DLL: without the shader mods in the game folder the switch does nothing.
+        if !mods_installed(settings) {
+            rows.push(GridRow { cells: vec![CellType::Info("Needs the shader mods: install them in Shader Mods, Installation".to_string(), true)] });
+        }
+        rows
+    }
+
+    /// The Graphics Overrides section: the game's override file, its switch and folder, the draw distance (a file
+    /// of its own beside it), then the override file's values by group.
+    fn override_rows(&self, settings: &Settings) -> Vec<GridRow> {
+        let g = &settings.game_graphics;
+        let (status, warning) = self.graphics_status.clone().unwrap_or_default();
+        let mut rows = vec![
+            GridRow {
+                cells: vec![CellType::Label("Manage Override File".to_string()), CellType::BoolValue(g.manage)],
+            },
+            GridRow {
+                cells: vec![CellType::Label("Graphics Folder".to_string()), CellType::StringValue(g.folder.clone())],
+            },
+            GridRow { cells: vec![CellType::Info(status, warning)] },
+            GridRow {
+                cells: vec![
+                    CellType::Label("Original File".to_string()),
+                    CellType::Button("[ Restore Original File ]"),
+                ],
+            },
+        ];
+        // The draw distance lives in the game's Custom file beside the override file: its own switch, which works
+        // without Manage. The owner, 2026-12-29: it is a graphics override for the player, not an optimization.
+        let lod = g.options.get(game_graphics::DRAW_DISTANCE.id);
+        let (lod_status, lod_warning) = self.draw_status.clone().unwrap_or_default();
+        rows.extend([
+            GridRow { cells: vec![CellType::Header(game_graphics::DRAW_DISTANCE.group)] },
+            GridRow {
+                cells: vec![
+                    CellType::Label(game_graphics::DRAW_DISTANCE.label.to_string()),
+                    CellType::BoolValue(lod.is_some_and(|c| c.enabled)),
+                    CellType::StringValue(lod.map(|c| c.value.clone()).unwrap_or_default()),
+                ],
+            },
+            GridRow { cells: vec![CellType::Info(lod_status, lod_warning)] },
+        ]);
+        let mut group = "";
+        for o in game_graphics::OPTIONS {
+            if o.group != group {
+                group = o.group;
+                rows.push(GridRow { cells: vec![CellType::Header(o.group)] });
+            }
+            let choice = g.options.get(o.id);
+            rows.push(GridRow {
+                cells: vec![
+                    CellType::Label(o.label.to_string()),
+                    CellType::BoolValue(choice.is_some_and(|c| c.enabled)),
+                    CellType::StringValue(choice.map(|c| c.value.clone()).unwrap_or_default()),
+                ],
+            });
+        }
+        rows
+    }
+
     fn cuppy_rows(&self, settings: &Settings) -> Vec<GridRow> {
         let c = settings.game_graphics.cuppy;
         let line = |cell: CellType| GridRow { cells: vec![cell] };
@@ -467,14 +530,14 @@ impl SettingsView {
         self.section == SettingsSection::Icons && crate::settings::icons::shows_symbol(key)
     }
 
-    /// The Shader Mods block of the Game Graphics section: the buttons that fit what the
+    /// The Installation page of the Shader Mods section: the buttons that fit what the
     /// game folder has, what the mods stand at, how the last job ended, and, outside Windows,
     /// the Steam launch option Proton needs.
     pub(super) fn shader_mod_rows(&self, settings: &Settings) -> Vec<GridRow> {
         use shader_mods::Status;
         let info = |text: String, warning: bool| GridRow { cells: vec![CellType::Info(text, warning)] };
         let mut rows = vec![
-            GridRow { cells: vec![CellType::Header("Shader Mods (3DMigoto)")] },
+            GridRow { cells: vec![CellType::Header(INSTALLATION)] },
             GridRow { cells: vec![CellType::Label("Game Folder".to_string()), CellType::StringValue(settings.game_graphics.game_folder.clone())] },
         ];
         // Save Diagnostics is always there, also when the game folder is the problem: that is
@@ -509,7 +572,7 @@ impl SettingsView {
                     Status::Installed { ground_tint: true, star_light } if !want.star_light => (
                         &["[ Remove ]"],
                         format!(
-                            "✓ Installed (EDCAS {}) — the ground tint is ready; star light: {star_light} of {} game shaders copied. Star Light Colour is off, so the game is not asked for the rest",
+                            "✓ Installed (EDCAS {}) — the ground tint is ready; star light: {star_light} of {} game shaders copied. Star Light Colour and Atmosphere in Analysis Mode are off, so the game is not asked for the rest",
                             shader_mods::VERSION,
                             shader_mods::StarLightShaders::TOTAL
                         ),
@@ -592,7 +655,7 @@ impl SettingsView {
                 rows.push(GridRow { cells });
                 rows.push(info(text, false));
                 if old_runtime {
-                    rows.push(info("A newer 3DMigoto build is ready: it keeps the compiled shaders, so the game no longer compiles them at every start (30 to 50 s), it reads every line of EDHM's settings (EDHM's cockpit lighting needs it), and it can run the Temporal Anti-Aliasing (beta) and keeps it steady through fast turns, and it can draw your ship kit into the ship's hologram and keeps it there through hyperspace jumps, and it tells Cuppy whether you can see it, so Cuppy saves what it has to say until you can. Press Update (close the game first on Windows).".to_string(), false));
+                    rows.push(info("A newer 3DMigoto build is ready: it keeps the compiled shaders, so the game no longer compiles them at every start (30 to 50 s), it reads every line of EDHM's settings (EDHM's cockpit lighting needs it), and it can run the Temporal Anti-Aliasing (beta) and keeps it steady through fast turns, and it can draw your ship kit into the ship's hologram, moving parts included, and keeps it there through hyperspace jumps, and it tells Cuppy whether you can see it, so Cuppy saves what it has to say until you can. Press Update (close the game first on Windows).".to_string(), false));
                 }
                 if !damage.is_empty() {
                     rows.push(info("⚠ Another installer changed the game folder (most often EDHM's, or what EDHM left behind: uninstalling EDHM keeps its d3d11.dll). Press Repair (close the game first on Windows); EDCAS also repairs it by itself when the game closes.".to_string(), true));

@@ -38,7 +38,14 @@ enum SettingsSection {
     Appearance,
     Explorer,
     GalaxyMap,
-    GameGraphics,
+    /// The shader mods ([`crate::shader_mods`]) and everything they draw: its pages are [`SHADER_PAGES`], each an
+    /// entry under it in the sidebar and a page of its own (2026-12-29: the one long Game Graphics page was overloaded).
+    ShaderMods,
+    /// What makes the game run faster: one line in `dxvk.conf`, the placing of the game's threads.
+    GameOptimizations,
+    /// Elite's own graphics values beyond its menu: `GraphicsConfigurationOverride.xml` ([`crate::game_graphics`])
+    /// and the model draw distance in `Custom.x.y.fxcfg` beside it ([`crate::draw_distance`]).
+    GraphicsOverrides,
     /// The companion in the cockpit ([`crate::cuppy`]). Its values are the game graphics' (`game_graphics.cuppy`).
     Cuppy,
     Alerts,
@@ -59,7 +66,9 @@ impl SettingsSection {
             SettingsSection::Appearance,
             SettingsSection::Explorer,
             SettingsSection::GalaxyMap,
-            SettingsSection::GameGraphics,
+            SettingsSection::ShaderMods,
+            SettingsSection::GameOptimizations,
+            SettingsSection::GraphicsOverrides,
             SettingsSection::Cuppy,
             SettingsSection::Alerts,
             SettingsSection::Icons,
@@ -77,7 +86,9 @@ impl SettingsSection {
             SettingsSection::Appearance => "Appearance",
             SettingsSection::Explorer => "Explorer",
             SettingsSection::GalaxyMap => "Galaxy Map",
-            SettingsSection::GameGraphics => "Game Graphics",
+            SettingsSection::ShaderMods => "Shader Mods",
+            SettingsSection::GameOptimizations => GAME_OPTIMIZATIONS,
+            SettingsSection::GraphicsOverrides => GRAPHICS_OVERRIDES,
             SettingsSection::Cuppy => "Cuppy",
             SettingsSection::Alerts => "Alerts",
             SettingsSection::Icons => "Icons",
@@ -87,6 +98,11 @@ impl SettingsSection {
             SettingsSection::About => "About",
             SettingsSection::Thanks => "Thanks",
         }
+    }
+
+    /// The three sections whose values are `settings.game_graphics`: they share the rows' drawing, editing and statuses.
+    pub(super) fn is_graphics(self) -> bool {
+        matches!(self, SettingsSection::ShaderMods | SettingsSection::GameOptimizations | SettingsSection::GraphicsOverrides)
     }
 }
 
@@ -137,10 +153,10 @@ fn tint_mode_name(mode: TintMode) -> &'static str {
 fn ground_tint_status(settings: &Settings) -> CellType {
     use crate::ground_tint;
     match ground_tint::game_dir(settings) {
-        None => CellType::Info("⚠ The game folder wasn't found next to the journal folder — set it above".to_string(), true),
+        None => CellType::Info("⚠ The game folder wasn't found next to the journal folder — set it under Shader Mods, Installation".to_string(), true),
         Some(dir) if !dir.is_dir() => CellType::Info("⚠ That folder doesn't exist".to_string(), true),
         Some(dir) if !ground_tint::installed(&dir) => CellType::Info(
-            "⚠ The shader mods aren't installed in this game folder yet — Install them under Shader Mods above".to_string(),
+            "⚠ The shader mods aren't installed in this game folder yet — Install them under Shader Mods, Installation".to_string(),
             true,
         ),
         Some(_) if settings.game_graphics.ground_tint && settings.game_graphics.ground_tint_mode == TintMode::Fixed => CellType::Info(
@@ -373,10 +389,10 @@ fn offers_new_runtime(g: &crate::settings::game_graphics::GameGraphicsSettings, 
 /// Why Cuppy can't be drawn in the game: nothing it runs on is there. `None` when it can.
 fn cuppy_missing(settings: &Settings) -> Option<&'static str> {
     match crate::ground_tint::game_dir(settings) {
-        Some(dir) if !crate::ground_tint::installed(&dir) => Some("Needs the shader mods: install them in Game Graphics, Shader Mods"),
-        Some(dir) if !live_textures(&dir) => Some("Needs the newer 3DMigoto file: close the game and press Update in Game Graphics, Shader Mods"),
+        Some(dir) if !crate::ground_tint::installed(&dir) => Some("Needs the shader mods: install them in Shader Mods, Installation"),
+        Some(dir) if !live_textures(&dir) => Some("Needs the newer 3DMigoto file: close the game and press Update in Shader Mods, Installation"),
         Some(_) => None,
-        None => Some("Needs the game folder: it wasn't found next to the journal folder, set it in Game Graphics, Shader Mods"),
+        None => Some("Needs the game folder: it wasn't found next to the journal folder, set it in Shader Mods, Installation"),
     }
 }
 
@@ -522,41 +538,38 @@ fn star_class_rank(key: &str) -> usize {
     ORDER.iter().position(|&c| c == key).unwrap_or(usize::MAX)
 }
 
-/// The Game Graphics page's topics, in their order on the page: each a header there and an entry
-/// under Game Graphics in the sidebar that scrolls the page to it (2026-11-19). The override file's
-/// groups (Galaxy Map, Sun Shadows ...) are headers under [`GRAPHICS_OVERRIDES`], not topics.
-pub(super) const GRAPHICS_TOPICS: [&str; 8] = ["Shader Mods (3DMigoto)", "Planet Surface", "Weather", "Lighting", "Cockpit", "HUD", POST_EFFECTS, GRAPHICS_OVERRIDES];
+/// The pages of the Shader Mods section, in the sidebar's order: each is the header that starts its rows in
+/// [`SettingsView::shader_rows`] and an entry under Shader Mods in the sidebar. All but the first act only through
+/// the shader mods: greyed out and locked while the mods are not in the game folder (the owner, 2026-11-19).
+pub(super) const SHADER_PAGES: [&str; 9] = [INSTALLATION, "Planet Surface", CLOUDS_FOG, "Dust", "Light & Cockpit", "HUD", "Info Panel", "Anti-Aliasing", PICTURE_EFFECTS];
+/// The first page: the game folder, Install, Update, Remove, the diagnostics.
+pub(super) const INSTALLATION: &str = "Installation";
+pub(super) const CLOUDS_FOG: &str = "Clouds & Fog";
+/// The page of the picture effects on Elite's tonemapped picture ([`crate::post_effects`]) but the anti-aliasing group.
+pub(super) const PICTURE_EFFECTS: &str = "Picture Effects";
 
-/// The topic of the picture effects on Elite's tonemapped picture ([`crate::post_effects`]).
-pub(super) const POST_EFFECTS: &str = "Post Effects";
+pub(super) const GAME_OPTIMIZATIONS: &str = "Game Optimizations";
+/// The game's own override file.
+pub(super) const GRAPHICS_OVERRIDES: &str = "Graphics Overrides";
+/// The group for the one DXVK setting ([`crate::dxvk_config`]).
+pub(super) const DXVK_GROUP: &str = "Linux (DXVK)";
 
-/// The last topic of the Game Graphics page: the game's own override file.
-const GRAPHICS_OVERRIDES: &str = "Graphics Overrides";
-
-/// The Game Graphics topics that act only through the shader mods: greyed out and locked while the
-/// mods are not in the game folder (the owner, 2026-11-19). Shader Mods itself (Install) and the
-/// game's own override file stay usable.
-pub(super) const MOD_TOPICS: [&str; 6] = ["Planet Surface", "Weather", "Lighting", "Cockpit", "HUD", POST_EFFECTS];
+/// The rows of one page out of all of the Shader Mods section's: from the page's header to the next page's.
+pub(super) fn page_rows(rows: Vec<GridRow>, page: &str) -> Vec<GridRow> {
+    let is_page = |r: &GridRow, of: Option<&str>| matches!(r.cells.first(), Some(CellType::Header(t)) if of.map_or(SHADER_PAGES.contains(t), |p| *t == p));
+    rows.into_iter().skip_while(|r| !is_page(r, Some(page))).enumerate().take_while(|(i, r)| *i == 0 || !is_page(r, None)).map(|(_, r)| r).collect()
+}
 
 /// Whether the shader mods are in the game folder (installed, or by another client version): the
-/// topics of [`MOD_TOPICS`] can be changed only then.
+/// pages of [`SHADER_PAGES`] after the first can be changed only then.
 pub(super) fn mods_installed(settings: &Settings) -> bool {
     crate::ground_tint::game_dir(settings).filter(|d| d.is_dir()).is_some_and(|d| !matches!(shader_mods::status(&d, shader_mods::VERSION), shader_mods::Status::NotInstalled))
 }
 
-/// The Game Graphics topic row `idx` of `grid` stands under: the last of [`GRAPHICS_TOPICS`] whose
-/// header comes before it.
-fn topic_of(grid: &[GridRow], idx: usize) -> Option<&'static str> {
-    grid.iter().take(idx + 1).filter_map(|r| match r.cells.first() {
-        Some(CellType::Header(title)) => GRAPHICS_TOPICS.iter().find(|t| *t == title).copied(),
-        _ => None,
-    }).last()
-}
-
 pub struct SettingsView {
     section: SettingsSection,
-    /// A Game Graphics topic the sidebar asked to scroll to; the page clears it once it has.
-    pub(super) jump_to: Option<&'static str>,
+    /// Which of [`SHADER_PAGES`] the Shader Mods section shows.
+    pub(super) page: usize,
     sidebar_focus: usize,
     row: usize,
     col: usize,
@@ -574,8 +587,12 @@ pub struct SettingsView {
     /// What the model draw distance in the game's Custom file last came to ([`crate::draw_distance`]):
     /// (message, is_warning).
     draw_status: Option<(String, bool)>,
+    /// What `dxvk.conf` in the game folder last came to ([`crate::dxvk_config`]): (message, is_warning).
+    dxvk_status: Option<(String, bool)>,
     /// What the clouds of the planet the commander is at come to, kept by the app.
     pub cloud_status: String,
+    /// The weather at the commander's body ([`crate::ground_tint::GroundTint::weather_status`]); empty for none.
+    pub weather_status: String,
     /// What the black hole effects do where the commander is (`GroundTint::black_hole_status`).
     pub black_hole_status: String,
     /// The shader mods job that is running (install, update, remove), what it is doing now,
@@ -608,7 +625,7 @@ impl SettingsView {
     pub fn new() -> Self {
         Self {
             section: SettingsSection::default(),
-            jump_to: None,
+            page: 0,
             sidebar_focus: 0,
             row: 0,
             col: 0,
@@ -620,7 +637,9 @@ impl SettingsView {
             bulk_upload_progress: None,
             graphics_status: None,
             draw_status: None,
+            dxvk_status: None,
             cloud_status: String::new(),
+            weather_status: String::new(),
             black_hole_status: String::new(),
             shader_rx: None,
             shader_step: String::new(),
@@ -707,14 +726,20 @@ impl SettingsView {
                 let sections = SettingsSection::all();
                 self.sidebar_focus = (self.sidebar_focus + 1) % sections.len();
                 self.section = sections[self.sidebar_focus];
+                self.page = 0;
                 self.reset_content_position(settings);
                 return ViewEvent::Consumed;
             }
             KeyCode::Char('w') | KeyCode::Up => match self.focus {
+                // The Shader Mods section's pages are stops of the sidebar between it and its neighbours.
                 FocusArea::Sidebar => {
-                    if self.sidebar_focus > 0 {
+                    if self.section == SettingsSection::ShaderMods && self.page > 0 {
+                        self.page -= 1;
+                        self.reset_content_position(settings);
+                    } else if self.sidebar_focus > 0 {
                         self.sidebar_focus -= 1;
                         self.section = SettingsSection::all()[self.sidebar_focus];
+                        self.page = if self.section == SettingsSection::ShaderMods { SHADER_PAGES.len() - 1 } else { 0 };
                         self.reset_content_position(settings);
                     }
                 }
@@ -725,9 +750,13 @@ impl SettingsView {
             KeyCode::Char('s') | KeyCode::Down => match self.focus {
                 FocusArea::Sidebar => {
                     let section_count = SettingsSection::all().len();
-                    if self.sidebar_focus + 1 < section_count {
+                    if self.section == SettingsSection::ShaderMods && self.page + 1 < SHADER_PAGES.len() {
+                        self.page += 1;
+                        self.reset_content_position(settings);
+                    } else if self.sidebar_focus + 1 < section_count {
                         self.sidebar_focus += 1;
                         self.section = SettingsSection::all()[self.sidebar_focus];
+                        self.page = 0;
                         self.reset_content_position(settings);
                     }
                 }
@@ -813,11 +842,12 @@ impl SettingsView {
         ViewEvent::None
     }
 
-    fn reset_content_position(&mut self, settings: &Settings) {
-        if self.section == SettingsSection::GameGraphics {
+    pub(super) fn reset_content_position(&mut self, settings: &Settings) {
+        if self.section.is_graphics() {
             self.refresh_graphics_status(settings);
             // The page opened: the game may have put its own draw distance back since.
             self.sync_draw_distance(settings);
+            self.sync_dxvk(settings);
         }
         self.row = 0;
         self.col = 0;
@@ -839,14 +869,14 @@ impl SettingsView {
             Some(CellType::Label(l)) => l.as_str(),
             _ => "",
         };
-        !(self.needs_mods(label, topic_of(&grid, idx)) && !mods_installed(settings))
+        !(self.needs_mods(label) && !mods_installed(settings))
     }
 
-    /// Whether the row `label` (on the Game Graphics page: under `topic`) acts only through the shader mods. On Cuppy's
-    /// page all do but the way to the mods and the memory, which can always be deleted.
-    fn needs_mods(&self, label: &str, topic: Option<&str>) -> bool {
+    /// Whether the row `label` acts only through the shader mods: every row of the Shader Mods section's pages but
+    /// Installation. On Cuppy's page all do but the way to the mods and the memory, which can always be deleted.
+    fn needs_mods(&self, label: &str) -> bool {
         match self.section {
-            SettingsSection::GameGraphics => topic.is_some_and(|t| MOD_TOPICS.contains(&t)),
+            SettingsSection::ShaderMods => self.page != 0,
             SettingsSection::Cuppy => label != CUPPY_MODS && label != CUPPY_MEMORY,
             _ => false,
         }
@@ -931,14 +961,14 @@ impl SettingsView {
 
     fn show(&mut self, section: SettingsSection) {
         self.section = section;
+        self.page = 0;
         self.sidebar_focus = SettingsSection::all().iter().position(|s| *s == section).unwrap_or(0);
     }
 
-    /// Shows the Game Graphics page at its Shader Mods.
+    /// Shows the Shader Mods section at its Installation page.
     fn open_shader_mods(&mut self, settings: &Settings) {
-        self.show(SettingsSection::GameGraphics);
+        self.show(SettingsSection::ShaderMods);
         self.reset_content_position(settings);
-        self.jump_to = Some(GRAPHICS_TOPICS[0]);
     }
 
     /// Shows the Update page.
@@ -1141,6 +1171,32 @@ impl SettingsView {
             }
             Some(_) => ("⚠ That folder doesn't exist".to_string(), true),
             None => ("⚠ The game's Options/Graphics folder wasn't found next to the journal folder — set it above".to_string(), true),
+        });
+    }
+
+    /// Brings `dxvk.conf` in the game folder to the player's choice (EDCAS's line in it, or out of it)
+    /// and says what the file holds.
+    pub(super) fn sync_dxvk(&mut self, settings: &Settings) {
+        let on = settings.game_graphics.dxvk_cached_buffers;
+        let Some(dir) = crate::ground_tint::game_dir(settings) else {
+            self.dxvk_status = Some(if on {
+                ("⚠ The game folder wasn't found — set Game Folder under Shader Mods".to_string(), true)
+            } else {
+                crate::dxvk_config::Outcome::Off.message()
+            });
+            return;
+        };
+        self.dxvk_status = Some(match crate::dxvk_config::sync(&dir, on) {
+            Ok(o) => {
+                if o.changed() {
+                    info!("DXVK setting: {}", o.message().0);
+                }
+                o.message()
+            }
+            Err(e) => {
+                warn!("DXVK setting: {e}");
+                (format!("⚠ {e}"), true)
+            }
         });
     }
 
@@ -1359,11 +1415,11 @@ mod cuppy_tests {
         let labels = |section: SettingsSection, settings: &Settings| {
             let mut view = SettingsView::new();
             view.section = section;
-            let rows = view.build_grid(settings).into_iter();
-            rows.filter_map(|r| if let Some(CellType::Label(l)) = r.cells.into_iter().next() { Some(l) } else { None }).collect::<Vec<_>>()
+            let rows = if section == SettingsSection::ShaderMods { view.shader_rows(settings) } else { view.build_grid(settings) };
+            rows.into_iter().filter_map(|r| if let Some(CellType::Label(l)) = r.cells.into_iter().next() { Some(l) } else { None }).collect::<Vec<_>>()
         };
         let own = labels(SettingsSection::Cuppy, &settings);
-        let graphics = labels(SettingsSection::GameGraphics, &settings);
+        let graphics = labels(SettingsSection::ShaderMods, &settings);
         assert!(own.iter().all(|l| !graphics.contains(l)), "{own:?}");
         assert!(!graphics.iter().any(|l| l.contains("Cuppy")));
         // Its place counts only while it does not stand beside the scanner.
@@ -1383,8 +1439,8 @@ mod cuppy_tests {
         view.focus = FocusArea::Content;
         view.col = 1;
         view.handle_key(&KeyEvent::from(KeyCode::Char(' ')), &mut settings);
-        assert!(view.section == SettingsSection::GameGraphics && view.jump_to == Some(GRAPHICS_TOPICS[0]));
-        assert_eq!(SettingsSection::all()[view.sidebar_focus], SettingsSection::GameGraphics);
+        assert!(view.section == SettingsSection::ShaderMods && view.page == 0);
+        assert_eq!(SettingsSection::all()[view.sidebar_focus], SettingsSection::ShaderMods);
     }
 
     #[test]
@@ -1505,5 +1561,81 @@ mod cuppy_tests {
             let (taken, cuppy) = set(CUPPY_ROWS[3], wrong);
             assert!(!taken && cuppy.size == 150, "{wrong}");
         }
+    }
+}
+
+#[cfg(test)]
+mod graphics_pages_tests {
+    use super::*;
+
+    fn labels(rows: Vec<GridRow>) -> Vec<String> {
+        rows.into_iter().filter_map(|r| if let Some(CellType::Label(l)) = r.cells.into_iter().next() { Some(l) } else { None }).collect()
+    }
+
+    fn at(section: SettingsSection, page: usize) -> SettingsView {
+        let mut view = SettingsView::new();
+        view.show(section);
+        view.page = page;
+        view
+    }
+
+    // The pages are cut out of one list of rows: none may be empty, and together they must hold every row.
+    #[test]
+    fn the_shader_pages_hold_every_row_once() {
+        let settings = Settings::template_defaults();
+        let all = SettingsView::new().shader_rows(&settings).len();
+        let mut sum = 0;
+        for (p, page) in SHADER_PAGES.iter().enumerate() {
+            let rows = at(SettingsSection::ShaderMods, p).build_grid(&settings);
+            assert!(matches!(rows.first().and_then(|r| r.cells.first()), Some(CellType::Header(t)) if t == page), "{page} starts with its header");
+            assert!(rows.len() > 1, "{page} has rows");
+            sum += rows.len();
+        }
+        assert_eq!(sum, all);
+    }
+
+    // The owner, 2026-12-29: Graphics Overrides is for Elite's own graphics values (the override file, and the draw
+    // distance beside it), Game Optimizations for what makes the game faster.
+    #[test]
+    fn the_override_page_holds_elites_own_values_only() {
+        let settings = Settings::template_defaults();
+        let overrides = labels(at(SettingsSection::GraphicsOverrides, 0).build_grid(&settings));
+        let mut expected = vec!["Manage Override File".to_string(), "Graphics Folder".to_string(), "Original File".to_string()];
+        expected.push(game_graphics::DRAW_DISTANCE.label.to_string());
+        expected.extend(game_graphics::OPTIONS.iter().map(|o| o.label.to_string()));
+        assert_eq!(overrides, expected);
+        let optimizations = labels(at(SettingsSection::GameOptimizations, 0).build_grid(&settings));
+        assert_eq!(optimizations, [crate::dxvk_config::LABEL, crate::thread_placement::LABEL]);
+    }
+
+    #[test]
+    fn the_sidebars_keys_walk_the_shader_pages() {
+        let mut settings = Settings::template_defaults();
+        let mut view = at(SettingsSection::ShaderMods, 0);
+        let mut press = |view: &mut SettingsView, code| view.handle_key(&KeyEvent::from(code), &mut settings);
+        for p in 1..SHADER_PAGES.len() {
+            press(&mut view, KeyCode::Char('s'));
+            assert!(view.section == SettingsSection::ShaderMods && view.page == p);
+        }
+        press(&mut view, KeyCode::Char('s'));
+        assert!(view.section == SettingsSection::GameOptimizations);
+        press(&mut view, KeyCode::Char('w'));
+        assert!(view.section == SettingsSection::ShaderMods && view.page == SHADER_PAGES.len() - 1, "back up onto the last page");
+        press(&mut view, KeyCode::Tab);
+        assert!(view.section == SettingsSection::GameOptimizations, "tab goes to the next section, past the pages");
+    }
+
+    // A switch on a page still reaches its setting: the rows are found by their label, whatever page shows them.
+    #[test]
+    fn a_switch_on_a_later_page_changes_its_setting() {
+        let mut settings = Settings::template_defaults();
+        settings.game_graphics.game_folder = std::env::temp_dir().join("edcas-no-such-game").display().to_string();
+        let mut view = at(SettingsSection::GameOptimizations, 0);
+        view.focus = FocusArea::Content;
+        view.row = view.build_grid(&settings).iter().position(|r| matches!(r.cells.first(), Some(CellType::Label(l)) if l == crate::thread_placement::LABEL)).unwrap();
+        view.col = 1;
+        let before = settings.game_graphics.thread_placement;
+        view.handle_key(&KeyEvent::from(KeyCode::Char(' ')), &mut settings);
+        assert_ne!(settings.game_graphics.thread_placement, before);
     }
 }

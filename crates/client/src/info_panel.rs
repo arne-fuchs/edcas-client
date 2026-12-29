@@ -36,6 +36,7 @@ use tracing::warn;
 
 use crate::gui::theme;
 use edcas_common::format::group_thousands as thousands;
+use edcas_common::exploration::FIRST_FOOTFALL;
 use edcas_common::exobiology::{all_species, closest_species, genus_name, possible_species, sort_by_likelihood, BodyFacts, Species};
 
 use crate::body_finds::{BodyFinds, Find, FindKind};
@@ -349,7 +350,8 @@ pub fn planet(place: &Place, body: &BodyScan, found: &[Find], parts: &PanelParts
     Some(Content { title, rows, foot, paint: Paint::plain(ELITE_ORANGE), sample: None })
 }
 
-/// The life rows of [`planet`] and its foot line.
+/// The life rows of [`planet`] and its foot line. The payouts include the first-footfall bonus
+/// ([`footfall_bonus`]), as the system's list does; such a row says so under its value.
 fn life(place: &Place, body: &BodyScan, found: &[Find]) -> (Vec<Row>, String) {
     if !body.landable {
         return (Vec::new(), "No landing here".to_string());
@@ -372,12 +374,15 @@ fn life(place: &Place, body: &BodyScan, found: &[Find]) -> (Vec<Row>, String) {
     let guessed = likely.iter().any(|p| p.outside_known_range);
     let possible: Vec<&'static Species> = likely.into_iter().map(|p| p.species).collect();
 
+    let bonus = footfall_bonus(body);
+    let pays = |credits: i64| millions(credits * bonus);
+    let bonus_note = |paid: bool| if paid && bonus > 1 { format!("First footfall ×{bonus}") } else { String::new() };
     let mut rows: Vec<Row> = Vec::new();
     let mut genera: Vec<String> = Vec::new();
     for f in &found {
         // "Stratum Tectonicas - Green": the colour says nothing a pilot acts on.
         let name = f.name.split(" - ").next().unwrap_or(&f.name).to_string();
-        rows.push(Row { dots: Some(f.samples.min(3)), name, kind: String::new(), value: f.value.map(millions).unwrap_or_default(), distance: String::new() });
+        rows.push(Row { dots: Some(f.samples.min(3)), name, kind: String::new(), value: f.value.map(pays).unwrap_or_default(), distance: bonus_note(f.value.is_some()) });
         genera.extend(f.genus().map(str::to_string));
     }
     // A genus not yet found: the species of it that can grow here, the dearest first.
@@ -385,10 +390,11 @@ fn life(place: &Place, body: &BodyScan, found: &[Find]) -> (Vec<Row>, String) {
         let of: Vec<&&Species> = possible.iter().filter(|s| s.genus == symbol).collect();
         let (name, value, kind) = match of.as_slice() {
             [] => (name.to_string(), String::new(), state.to_string()),
-            [one] => (one.name.clone(), millions(value(one)), state.to_string()),
-            [best, ..] => (name.to_string(), format!("≤ {}", millions(value(best))), format!("{state} · {} species fit", of.len())),
+            [one] => (one.name.clone(), pays(value(one)), state.to_string()),
+            [best, ..] => (name.to_string(), format!("≤ {}", pays(value(best))), format!("{state} · {} species fit", of.len())),
         };
-        Row { dots: None, name, kind, value, distance: String::new() }
+        let distance = bonus_note(!value.is_empty());
+        Row { dots: None, name, kind, value, distance }
     };
     for g in &signs.genuses {
         if !genera.contains(&g.symbol) {
@@ -427,6 +433,12 @@ fn life(place: &Place, body: &BodyScan, found: &[Find]) -> (Vec<Row>, String) {
 /// What a species' samples sell for (0 when the payout table doesn't know it).
 fn value(species: &Species) -> i64 {
     edcas_common::exploration::exobio_value(&species.symbol, &species.genus).unwrap_or(0)
+}
+
+/// What a body's organic data pays times: [`FIRST_FOOTFALL`] when its scan says nobody has
+/// walked there, else 1.
+fn footfall_bonus(body: &BodyScan) -> i64 {
+    if body.discovery.as_ref().is_some_and(|d| d.footfalled == Some(false)) { FIRST_FOOTFALL } else { 1 }
 }
 
 /// The scan's text without its last word ("thin ammonia atmosphere" is "thin ammonia").
@@ -510,7 +522,7 @@ fn life_range(place: &Place, body: &BodyScan, signals: u32) -> Option<(i64, i64)
             }
         }
     }
-    let bonus = if body.discovery.as_ref().is_some_and(|d| d.footfalled == Some(false)) { edcas_common::exploration::FIRST_FOOTFALL } else { 1 };
+    let bonus = footfall_bonus(body);
     let (low, high) = range_of(options.iter().map(|s| (s.genus.as_str(), value(s))), signals as usize)?;
     Some((low * bonus, high * bonus))
 }
@@ -1318,6 +1330,32 @@ mod tests {
         for was in [Some(true), None] {
             assert_eq!(life_range(&place, &BodyScan { discovery: discovery(was), ..body.clone() }, 3), Some((3_483_000, 29_867_800)));
         }
+    }
+
+    /// Froalt XM-W b56-228 A 4: the system's list said 103.5 M, the planet's own
+    /// panel 1.7 M and 19.0 M, without the first-footfall bonus.
+    #[test]
+    fn the_planets_panel_pays_the_footfall_bonus_as_the_systems_list_does() {
+        use crate::journal_follow::feed;
+        use crate::journal_reader::{Discovery, GenusSignal};
+        let (mut place, body) = living_planet();
+        let genus = |symbol: &str, name: &str| GenusSignal { symbol: symbol.to_string(), name: name.to_string() };
+        place.near_signs.as_mut().unwrap().genuses = vec![genus("$Codex_Ent_Bacterial_Genus_Name;", "Bacterium"), genus("$Codex_Ent_Stratum_Genus_Name;", "Stratum")];
+        let mut finds = crate::body_finds::BodyFinds::default();
+        feed(&mut finds, &br#"{ "timestamp":"2026-01-01T00:00:00Z", "event":"ScanOrganic", "ScanType":"Log", "Genus":"$Codex_Ent_Bacterial_Genus_Name;", "Genus_Localised":"Bacterium", "Species":"$Codex_Ent_Bacterial_12_Name;", "Species_Localised":"Bacterium Cerbrus", "Variant":"$Codex_Ent_Bacterial_12_M_Name;", "Variant_Localised":"Bacterium Cerbrus - Teal", "SystemAddress":7, "Body":4 }
+"#[..]);
+        let paid = |footfalled| {
+            let body = BodyScan { discovery: Some(Discovery { discovered: false, mapped: false, footfalled, reported: false }), ..body.clone() };
+            let content = planet(&place, &body, finds.on(7, 4), &PanelParts::default()).unwrap();
+            if let (Some(false), Ok(path)) = (footfalled, std::env::var("EDCAS_FOOTFALL_OUT")) {
+                std::fs::write(path, Painter::default().paint(&content)).unwrap();
+            }
+            content.rows[2..].iter().map(|r| (r.value.trim_start_matches("≤ ").to_string(), r.distance.clone())).collect::<Vec<_>>()
+        };
+        let rows = |cerbrus: &str, stratum: &str, note: &str| vec![(cerbrus.to_string(), note.to_string()), (stratum.to_string(), note.to_string())];
+        assert_eq!(paid(Some(false)), rows("8.4 M", "95.1 M", "First footfall ×5"));
+        assert_eq!(paid(Some(true)), rows("1.7 M", "19.0 M", ""));
+        assert_eq!(paid(None), rows("1.7 M", "19.0 M", ""));
     }
 
     #[test]

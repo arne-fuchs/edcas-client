@@ -20,6 +20,7 @@ fn node(body_id: i32, name: &str, dist: f32, star: bool, children: Vec<TreeNode>
             surface_temperature: 0.0,
             surface_gravity: 0.0,
             tidal_lock: false,
+            rotation_period: 0.0,
             volcanism: String::new(),
             atmosphere: String::new(),
             terraform_state: String::new(),

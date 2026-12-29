@@ -14,7 +14,10 @@
 #include "edcas_fog.hlsl"
 #include "edcas_dust.hlsl"
 #include "edcas_lights.hlsl"
+#include "edcas_aurora.hlsl"
 
+#define DUST_SPLIT_FLOOR 1e-3
+#define DUST_SPLIT_CLOUD 0.1
 void main(float3 v0 : TEXCOORD0, float3 v1 : TEXCOORD1, float3 v2 : TEXCOORD2, float3 v3 : TEXCOORD3,
           out float4 o0 : SV_Target0, out float2 o1 : SV_Target1)
 {
@@ -41,9 +44,31 @@ void main(float3 v0 : TEXCOORD0, float3 v1 : TEXCOORD1, float3 v2 : TEXCOORD2, f
 	// The photochemical haze behind both (closed form, photoHaze).
 	float4 haze = photoHaze(v0, v1, ray);
 	o0 += (1 - o0.a) * haze;
-	// The dust haze (closed form, dustHaze), behind them as well.
+	// The dust haze (closed form, dustHaze). Until client 0.43.510 all of it lay behind the clouds; but the
+	// dust is in the lowest kilometres and a cloud seen from the ground is over it, so the clouds stood clean
+	// and white before a sky full of dust (four raters of four, 2026-12-25). The share of the column under a
+	// layer (dustBefore) now lies in front of that layer, the rest behind; where no cloud is, nothing changes.
 	float4 dusty = dustHaze(ray);
-	o0 += (1 - o0.a) * dusty;
+	float before = 0;
+	if (seen > 1e-4 && dusty.a > 0)
+		before = (slabSeen * max(dustBefore(loadSlab().shellN), dustBeforeAlong(ray, slabAlong)) + highSeen * max(dustBefore(highShell()), dustBeforeAlong(ray, highAlong))) / seen;
+	// What the dust lets through, no less than DUST_SPLIT_FLOOR: along the horizon in a storm it is under a
+	// millionth, where 1 - alpha has a few steps left. Under the floor no cloud shows through anyway.
+	float through = max(1 - dusty.a, DUST_SPLIT_FLOOR);
+	float frontA = 1 - pow(through, before);
+	float backA = 1 - through / (1 - frontA);
+	float4 dustColour = dusty / max(dusty.a, 1e-6);
+	float4 split = o0 + (1 - o0.a) * dustColour * saturate(backA);
+	split = dustColour * frontA + (1 - frontA) * split;
+	// Faded in over the first tenth of cloud: the dust in front also lies before the photochemical haze,
+	// and with a trace of cloud deciding that, the sky's colour stepped at the edge of every faint sheet
+	// (`ed_frame175545` with x531 at 1.5, 2026-12-25).
+	o0 = lerp(o0 + (1 - o0.a) * dusty, split, saturate(seen / DUST_SPLIT_CLOUD));
+	// The aurora (edcas_aurora.hlsl): light without alpha, behind the clouds from below, before them from above its foot.
+	float3 auroraBehind, auroraOnLand;
+	float auroraInFront;
+	auroraNight(ray, normalize(cb1[3].xyz), auroraBehind, auroraInFront, auroraOnLand);
+	o0.rgb += lerp(1 - o0.a, 1, auroraInFront) * auroraBehind;
 	float4 dust = groundDust(v0, v1, ray);
 	o0 = dust + (1 - dust.a) * o0;
 	// Elite's lamps in the cloud and fog, near the camera: in front of both.

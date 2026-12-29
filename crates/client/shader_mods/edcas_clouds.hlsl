@@ -48,7 +48,7 @@
 //   y506 the ceiling, a share of the atmosphere (1; lower ones lay inside Elite's mountains)
 //   z506 flat tops: the share of the slab under its top where tops round off (0.35)
 //   w506 how fast the clouds darken after sunset, the twilight curve's power (4)
-//   x508 soft, frayed edges (0.5; larger = softer)
+//   x508 soft, frayed edges (0.5; larger = softer)   z508 the share of the layer beyond 2.7 km: a deep haze (0 = none)
 //   y508 how far up the bases fade in, a share of the slab (0.35)
 
 // Steps along each ray in thick mode: at least MARCH_STEPS, up to MAX_STEPS along a long path
@@ -116,13 +116,188 @@ float inBand(float alpha, float w)
 // The clouds' motion (2026-11-11, client 0.43.124; CLOUDS-RESEARCH.md §5.5: high clouds drift at 15 to
 // 107 m/s, clouds form and dissolve within hours). Set by loadSlab from the wind z501 and the clock z515
 // (seconds since the game started, as the dust has it). drift: how far the wind has carried the pattern,
-// in the base octave's noise units, along the planet frame's fixed x axis, the axis the streaks are
+// in the base octave's noise units (since 0.43.513 a turn about the spin axis, below; the dust still has the frame's axis nearest east), the axis the streaks are
 // squeezed along and the dust blows along (edcas_dust.hlsl: the same direction). evolve: the clock in
 // units of the clouds' change, run through the warp (shapes change over about EVOLVE_S) and the
 // erosion (wisps, four times as fast), along each point's own up, which changes the pattern in place.
 static float3 drift = 0;
 static float evolve = 0;
 #define EVOLVE_S 1200.0
+
+// The wind (client 0.43.513): a layer turns about the planet's spin axis, the frame's y (README-ELITE.md,
+// cb1[3]), east at `wind` m/s on its equator, so the clouds drift along the circles of latitude as on any
+// turning planet. Before, the pattern slid along the frame's fixed x: all round the planet from one point
+// of the equator to the one opposite, towards a pole for a ship standing between the two. setWind takes the
+// angle the layer has turned by (radians); windShift is how far that has carried the pattern at a noise
+// coordinate (a turn about y of the coordinate, which eastCoord leaves a turn), and
+// goes into `drift` at every sample: the noise at x is read at x turned back, as x minus the shift, on the
+// place in the cell (noiseV). 1 - cos as 2 sin^2 of the half angle: a small angle's own digits.
+//
+// Belts (client 0.43.514): the wind differs by latitude. EDCAS writes up to seven belts between the poles, south
+// first (rows 618 and 619: how fast each turns against the layer's own turn, negative to the west; w619 their
+// count, from the planet's spin, size and wind, crates/client/src/planet_clouds.rs `belts`; nothing written is
+// the one belt of 0.43.513). Inside a belt the pattern turns as one piece, so no wind however long it blows
+// draws a cloud out of shape; where two belts meet that turn differently the pattern is cut, and the cover is
+// taken away over BELT_LANE noise units to either side (cloudRegions), a clear lane the clouds dissolve
+// towards. A wind that changes smoothly with the latitude would shear every cloud into a line within hours;
+// two patterns blended across the edge cost a second read of all the noise there.
+// Cost on ed_frame313612 (passtime.py): one belt 2.858 ms against 2.856 before, six belts 2.984.
+#define BELT_LANE 1.2
+#define BELT_CLEAR 0.16
+static float2 beltTurn[7] = { float2(0, 0), float2(0, 0), float2(0, 0), float2(0, 0), float2(0, 0), float2(0, 0), float2(0, 0) };
+static float beltRate[7] = { 1, 0, 0, 0, 0, 0, 0 };
+static float beltCount = 1;
+static float beltLane = 0;
+// The weather's regions (cloudRegions) go with the wind too (client 0.43.515), each belt's with its belt and
+// REGION_DRIFT as fast: a low or a front travels at about a third of the wind that blows in it (Earth's
+// lows 8 to 15 m/s under a jet of 30 to 50). beltWeather is the sine and cosine of that turn; weatherTurn
+// the angle for a belt of rate 1, from the main layer's wind z501 and the planet's radius for every layer
+// alike: with each layer's own wind the high veil's clear regions left the low deck's.
+#define REGION_DRIFT 0.35
+static float2 beltWeather[7] = { float2(0, 1), float2(0, 1), float2(0, 1), float2(0, 1), float2(0, 1), float2(0, 1), float2(0, 1) };
+float weatherTurn(float clock)
+{
+	return REGION_DRIFT * max(IniParams.Load(int2(501, 0)).z, 0) * clock / max(cb1[31].z * 1000, 1);
+}
+// `angle`: the turn of a layer whose wind blows east at its own speed; K: the layer's radius in noise units;
+// `weather`: weatherTurn.
+void setWind(float angle, float K, float weather)
+{
+	float4 a = IniParams.Load(int2(618, 0)), b = IniParams.Load(int2(619, 0));
+	float rate[7] = { a.x, a.y, a.z, a.w, b.x, b.y, b.z };
+	beltCount = clamp(round(b.w), 1, 7);
+	if (b.w < 0.5)
+		rate[0] = 1;
+	[unroll] for (int i = 0; i < 7; i++) {
+		float h = sin(0.5 * angle * rate[i]);
+		beltTurn[i] = float2(sin(angle * rate[i]), 2 * h * h);
+		beltRate[i] = rate[i];
+		beltWeather[i] = float2(sin(weather * rate[i]), cos(weather * rate[i]));
+	}
+	beltLane = BELT_LANE / max(K, 1e-3);
+}
+// The place of a point of the sphere (unit vector) between the poles in belts, 0 at the south pole to beltCount
+// at the north. The edges meander as jet streams do, by up to BELT_MEANDER of a belt's width in two and in
+// three waves round the planet (cos(3 lon) and sin(2 lon) as polynomials of the point, which fade towards the
+// poles by themselves): an edge along a circle of latitude was a ruler's line from orbit, and a ship looking
+// east or west along one saw nothing but the lane (ed_frame41417, ed_frame164641, 2026-12-25).
+#define BELT_MEANDER 0.3
+float beltPlace(float3 up)
+{
+	float x = (asin(clamp(up.y, -1, 1)) / 3.14159265 + 0.5) * beltCount;
+	if (beltCount < 1.5)
+		return x;
+	return x + BELT_MEANDER * (0.6 * up.x * (up.x * up.x - 3 * up.z * up.z) + 0.8 * up.x * up.z);
+}
+int beltOf(float3 up)
+{
+	if (beltCount < 1.5)
+		return 0;
+	return (int)clamp(floor(beltPlace(up)), 0, beltCount - 1);
+}
+// The shift at a noise coordinate whose point on the sphere is `up` (unit).
+float3 windShift(float3 at, float3 up)
+{
+	float2 t = beltTurn[beltOf(up)];
+	return float3(at.x * t.y - at.z * t.x, 0, at.z * t.y + at.x * t.x);
+}
+// A dust storm has a place (client 0.43.516, crates/client/src/weather.rs `StormPatch`): row 625 its middle
+// (a direction in the planet's frame; the client moves it with its belt's weather) and in w its radius as an
+// angle (radians; 0 = no storm), row 626 what it does inside over outside: x the dust's strength, y the dust
+// haze's depth, z the dust fronts' share of the ground there, w the low clouds' cover. The body's own rows
+// are the weather outside. stormAt is how far the storm is there over the point `up` (unit): all of it
+// within STORM_CORE of the radius, none at the radius (the chord for the angle: 1 % less at 0.5 rad).
+// stormAtRagged frays the rim by STORM_RAGGED of the radius in lobes a third of it wide, which travel with
+// the middle: for what is worked out once a pixel (the haze, the light it takes off the ground). It reaches
+// 1.3 in a thick bank (the banks, below); its callers take it as a share of the storm's depth, not as a mask.
+#define STORM_CORE 0.55
+#define STORM_RAGGED 0.3
+#define STORM_BANKS 0.6
+#define STORM_RIM_K 4.0
+#define STORM_RELIEF 2.5
+float stormAt(float3 up)
+{
+	float4 c = IniParams.Load(int2(625, 0));
+	if (!(c.w > 0))
+		return 0;
+	return 1 - smoothstep(STORM_CORE * c.w, c.w, sqrt(max(2 - 2 * dot(up, c.xyz), 0)));
+}
+// The banks the dust of a storm lies in (0 to 1), at a place in the storm's own frame (stormAtRagged's `at`).
+float stormBank(float3 at)
+{
+	return 0.6 * noise(at * 4.3 + 3.7) + 0.4 * noise(at * 10.1 + 8.1);
+}
+float stormAtRagged(float3 up)
+{
+	float4 c = IniParams.Load(int2(625, 0));
+	if (!(c.w > 0))
+		return 0;
+	float away = sqrt(max(2 - 2 * dot(up, c.xyz), 0));
+	if (away > (1 + STORM_RAGGED) * c.w)
+		return 0;
+	float3 at = (up - c.xyz) * (3 / c.w);
+	// A third, finer octave since client 0.43.550: with lobes a third and a seventh of the radius alone the rim of a
+	// storm 500 km across ran as one smooth line from low orbit, a slab of colour laid on the planet with a ruler
+	// ("I do not know what the orange thing on the right is but it looks misplaced", the owner, `ed_frame349596.rdc`).
+	away += (0.5 * noise(at + 11.3) + 0.3 * noise(at * 2.3 + 5.9) + 0.2 * noise(at * 6.1 + 2.7) - 0.5) * 2 * STORM_RAGGED * c.w;
+	float share = 1 - smoothstep(STORM_CORE * c.w, c.w, away);
+	if (share <= 0)
+		return 0;
+	// The dust thickens towards the middle by a constant factor per step, not by a constant amount: a storm's haze is
+	// hundreds of times the calm air's (y626), and rising evenly it was opaque a twentieth of the way in, so the rim
+	// was a line and all inside it one flat colour. So: (e^(k share) - 1) / (e^k - 1), an eighth at half way.
+	float rim = (exp(STORM_RIM_K * share) - 1) / (exp(STORM_RIM_K) - 1);
+	// And the dust inside lies in banks, not as one even sheet (a regional storm on Mars from orbit: lobes and cells
+	// of thicker dust tens of kilometres across with thinner dust between): STORM_BANKS of it, about the storm's own
+	// depth. Divided by the banks' mean (smoothstep(0.2, 0.7) of the noise averages 0.615), so that the storm as a
+	// whole stays as deep as the weather asks (weather.rs fits y626 to a measured column): 0.52 to 1.3 of it. In
+	// client 0.43.550 the banks were taken off the share before the rim's profile, which made a thin bank 0.07 of the
+	// storm and its middle 0.4 on average (the review of 2026-12-29).
+	return rim * lerp(1, smoothstep(0.2, 0.7, stormBank(at)), STORM_BANKS) / (1 - STORM_BANKS * (1 - 0.615));
+}
+// stormAt at the point cloudRegions was last asked for: the cover's threshold is worked out right after it
+// (slabThreshold), and a storm's warm dust thins the low clouds (w626).
+static float stormHere = 0;
+
+// The arcsine, through 0 at 0. The compiler's `asin` is a fit that jumps by 1.35e-4 radians there: 400 to 800 m of
+// the clouds' pattern along the equator, a possible hairline from close by (the review of 2026-12-28).
+float asinThrough(float y)
+{
+	return atan2(y, sqrt(max(1 - y * y, 0)));
+}
+
+// East at a point (towards rising longitude: cross(up, y)); the frame's x at the poles, where there is none.
+float3 eastAt(float3 up)
+{
+	float3 e = float3(-up.z, 0, up.x);
+	float l = length(e);
+	return l > 1e-4 ? e / l : float3(1, 0, 0);
+}
+// A point of the unit sphere as a noise coordinate, `scale` units to the radius, drawn out along east
+// by 1 / s all the way to the poles, where the streaks circle the axis: a surface of revolution about y
+// whose radius is s times the sphere's (east shrinks by s, the same all round the axis, and a turn about y
+// stays a turn) and whose height runs with the latitude itself, not its sine, so that a step north stays
+// a step (for s 1 the sine, the sphere as it is; between them by s squared, within a tenth of the exact
+// elliptic integral). Squeezing x and z of the sphere alone drew north out too, by the latitude: near a
+// pole the clouds were seven times the size, and with the squeeze let go there they were round puffs
+// where the streaks were (ed_frame175545, 80 degrees south, 2026-12-25).
+float3 eastCoord(float3 up, float scale, float s)
+{
+	float y = clamp(up.y, -1, 1);
+	return float3(up.x * s, lerp(asinThrough(y), y, s * s), up.z * s) * scale;
+}
+// That surface's outward normal at the point: the way a height over the sphere goes in the coordinate
+// (the point's own up for s 1; near a pole the surface stands steep, and a height along up would run
+// along it, north, where it has to leave it).
+float3 eastNormal(float3 up, float s)
+{
+	float y = clamp(up.y, -1, 1);
+	float c = sqrt(1 - y * y);
+	float rise = lerp(1, c, s * s);
+	// (out * rise, s y) times the latitude's cosine, so that no division by it is left; nothing at the pole itself.
+	float3 n = float3(up.x * rise, s * y * c, up.z * rise);
+	return n * rsqrt(max(dot(n, n), 1e-12));
+}
 
 // Value noise at a lattice cell i (whole numbers) and the place f in it (0..1), on the float hash of
 // edcas_noise.hlsl: noise(x) is noiseCellF(floor(x), frac(x)).
@@ -265,6 +440,53 @@ float fbmLod(float3 p, float octaves, float n0, float n1, float foot)
 		cell /= 2.03;
 	}
 	return sum / total;
+}
+
+// The fibres' strength (0 = none: the clouds as before 0.43.508; 1 = a thread's thin places go clear) and how
+// many threads lie across one unit of the base octave.
+#define FIBRES 0.7
+#define FIBRE_SCALE 4.0
+// The threads act on the optical depth, by powers of two (a thread's middle to its gap: 2 ^ FIBRE_DEPTH at
+// FIBRES 1): seen from the ground a layer's slant path is ten times its depth, and anything less than a
+// factor left every cloud an even, solid fill.
+#define FIBRE_DEPTH 6.0
+#define FIBRE_GAIN 4.0
+// The faint sheet around the high layer's streaks: its density against a streak's 1.
+#define HIGH_SHEET 0.05
+// A thread's length over its width, on top of the streaks' squeeze.
+#define FIBRE_ALONG 0.3
+// The threads of ice the wind draws a thin cloud out into: -0.5 to 0.5 around 0, at `at`, a noise coordinate
+// on a sphere (already squeezed along the wind, east, as the streaks are), for a ray `dir` that meets the sphere
+// with the outward `up` there; `foot` the pixel's width there in noise units. Three octaves, each filtered to
+// the pixel's footprint on the sphere: its width, and drawn out along the view where the ray grazes the
+// sphere, counted in the threads' cells. Along the wind a cell is long, so a ray that looks along the threads
+// keeps them where one across them has lost them to the footprint (a plain 1 / sin of the angle, as the
+// octaves have it, takes all detail from every cloud seen from the ground: they lie 5 to 15 degrees up).
+float fibres(float3 at, float3 dir, float3 up, float foot)
+{
+	float sinE = max(abs(dot(dir, up)), 0.03);
+	float3 along = (dir - up * dot(dir, up)) / max(sqrt(1 - sinE * sinE), 1e-3);
+	// Drawn out along east as the streaks are: x and z of the coordinate, whose radius about y is small
+	// against its height (eastCoord). The view's part along east is the part the cells are long in.
+	float fa = FIBRE_ALONG, fa3 = min(2.5 * FIBRE_ALONG, 1);
+	float e = dot(along, eastAt(up));
+	float3 stretch1 = float3(fa, 1, fa) * FIBRE_SCALE, stretch2 = stretch1 * 2.37;
+	float cells = max(foot * FIBRE_SCALE, sqrt(lerp(1, fa * fa, e * e)) * FIBRE_SCALE * foot / sinE);
+	// A cell is half a thread's wavelength: kept in full up to half a cell a footprint, gone at one.
+	float keepA = 1 - smoothstep(0.5, 1.0, cells);
+	float keepB = 1 - smoothstep(0.5, 1.0, cells * 2.37);
+	float keepC = 1 - smoothstep(0.5, 1.0, cells * 5.62);
+	// The finest level is drawn out half as far: a grain across the threads, or a streak reads as motion blur.
+	float3 stretch3 = float3(fa3, 1, fa3) * FIBRE_SCALE * 5.62;
+	float f = 0;
+	[branch] if (keepA > 0)
+		f = 0.5 * keepA * (noiseV(at * stretch1, drift * stretch1) - 0.5);
+	[branch] if (keepB > 0)
+		f += 0.3 * keepB * (noiseV(at * stretch2 + 31.7, drift * stretch2) - 0.5);
+	[branch] if (keepC > 0)
+		f += 0.2 * keepC * (noiseV(at * stretch3 + 57.3, drift * stretch3) - 0.5);
+	// Value noise keeps near its mean (a spread of a tenth here): drawn out to the full range.
+	return clamp(f * FIBRE_GAIN, -0.5, 0.5);
 }
 
 // The spread the footprint takes out of fbmLod (fbmFoot's `lost`), in its units: the same for every
@@ -470,24 +692,45 @@ static float bases = 0.35;
 // half the erosion every cloud was a smooth blob with a clear outline, where clouds in thin air
 // fray out (2026-10-27).
 static float edges = 0.5;
+// A layer deeper than Mars's (z508, from EDCAS: the share of its thickness beyond the 2.7 km a scale height of
+// 11.1 km gives; 0 on Mars, 0.47 at 5.1 km, 0.76 at 11.2 km) is a deep haze of ice, not a taller cloud. On a
+// body of little gravity the air's scale height is 20 to 46 km and a quarter of it is a layer 5 to 11 km
+// deep; drawn with the thin layer's shapes it stood as rounded lumps over the horizon ("a cumulus bank, not a
+// thin ice veil", four raters of four, 2026-12-26), which is the cloud of rising moist air, not of ice
+// forming in place in thin cold air. So with z508 the edge's ramp widens by DEEP_RAMP of it (no outlines: the
+// cover's mean stays, as with the pixel filter's `widen`), and the pattern's height shrinks to the thin
+// layer's (the shapes of a 2.7 km layer drawn out over the deep one: strata, not lobes).
+static float deep = 0;
+#define DEEP_RAMP 0.45
+#define DUSK_GLOW 1.5
 float slabProfile(float h)
 {
 	return smoothstep(0, bases, h) * smoothstep(1, 1 - tops, h);
 }
 
+// The slab's own ends: the density runs out over the top SLAB_TOP_FEATHER and the lowest SLAB_BASE_FEATHER of
+// it. The profile above only takes 0.25 off the noise, so where the noise stood higher over the threshold
+// than that, a cloud reached the slab's top at full density and ended there: seen from inside the layer's
+// height a faint veil with a straight, level upper edge, "a layer cut off at the top" (four raters of four
+// on pictures of the game, Antliae Sector TY-S b3-3 1 from 3 km up, 2026-12-26).
+#define SLAB_TOP_FEATHER 0.3
+#define SLAB_BASE_FEATHER 0.1
+float slabRim(float h)
+{
+	return smoothstep(0, SLAB_BASE_FEATHER, h) * smoothstep(1, 1 - SLAB_TOP_FEATHER, h);
+}
+
 // The 3D noise coordinate at a point: the shell's coordinate (up * shell / layer * scale / 4)
-// extended to any radius, squeezed along east (x) into streaks, then bent by the sample's warp.
+// extended to any radius, squeezed along east (eastCoord) into streaks, then bent by the sample's warp.
 // Only the point's spot on the shell is squeezed; its height above or below the shell is added
-// along its own up afterwards. Squeezing the whole point along x tilted every cloud the same way
+// along the squeezed surface's normal afterwards (eastNormal). Squeezing the whole point along x tilted every cloud the same way
 // wherever x is not level, which is most of the planet: all of them leaned like flames on the
 // horizon seen from orbit (2026-10-26).
 float3 cloudCoord(float3 p, float k, float shellN, float squeeze, float3 warp)
 {
 	float r = length(p);
 	float3 up = p / r;
-	float3 at = up * (shellN * k);
-	at.x *= squeeze;
-	return at + up * ((r - shellN) * k) + warp;
+	return eastCoord(up, shellN * k, squeeze) + eastNormal(up, squeeze) * ((r - shellN) * k * (1 - deep)) + warp;
 }
 
 // Cloud density 0..1 at a noise coordinate and a height in the slab. The profile is subtracted
@@ -495,7 +738,7 @@ float3 cloudCoord(float3 p, float k, float shellN, float squeeze, float3 warp)
 float slabDensity(float3 at, float h, float threshold, const int octaves)
 {
 	float f = fbmD(at, octaves, 1) - 0.25 * (1 - slabProfile(h));
-	return smoothstep(threshold - 0.03, threshold + 0.12 + 0.3 * edges, f);
+	return smoothstep(threshold - 0.03 - DEEP_RAMP * deep, threshold + 0.12 + 0.3 * edges + DEEP_RAMP * deep, f) * slabRim(h);
 }
 
 // `widen`: the spread a pixel's footprint took out of the noise (the march's pixel filter), which the edge
@@ -503,7 +746,8 @@ float slabDensity(float3 at, float h, float threshold, const int octaves)
 float slabDensityLod(float3 at, float h, float threshold, float octaves, float n0, float n1, float foot, float widen)
 {
 	float f = fbmLod(at, octaves, n0, n1, foot) - 0.25 * (1 - slabProfile(h));
-	return smoothstep(threshold - 0.03 - widen, threshold + 0.12 + 0.3 * edges + widen, f);
+	// The rim as slabDensity's: until the review of 2026-12-28 only the canopy's and the lamps' cloud had it, not the drawn one.
+	return smoothstep(threshold - 0.03 - widen - DEEP_RAMP * deep, threshold + 0.12 + 0.3 * edges + widen + DEEP_RAMP * deep, f) * slabRim(h);
 }
 
 // The cheap density of the sun-shadow taps: two octaves at most, the second faded in by the
@@ -518,7 +762,7 @@ float slabDensityShadow(float3 at, float h, float threshold, float octaves)
 	[branch] if (w > 0)
 		second = noiseV(octaveNext(at), octaveDrift(drift));
 	float f = (0.5 * noiseD(at, 1) + 0.25 * w * second) / (0.5 + 0.25 * w) - 0.25 * (1 - slabProfile(h));
-	return smoothstep(threshold - 0.03, threshold + 0.12 + 0.3 * edges, f);
+	return smoothstep(threshold - 0.03 - DEEP_RAMP * deep, threshold + 0.12 + 0.3 * edges + DEEP_RAMP * deep, f) * slabRim(h);
 }
 
 // A pixel's offset of the march's samples along its ray (0..1), an ordered 4 x 4 pattern (Bayer),
@@ -555,13 +799,13 @@ float3 slabWarp(float3 atPlain, float3 up)
 // y504, z505 and the ceiling y506); also sets the look the slab shares (z506, x508, y508 into tops, edges,
 // bases). For main's thick mode and the canopy's cloudAt (edcas_canopy_contact.hlsl).
 struct Slab {
-	float rPlanet, shellN, thickN, bottom, top, span, k, squeeze, threshold, coverage, localTime, groundN, wave, driftU, cells, rows, tail, smooth, halo, droplets;
+	float rPlanet, shellN, thickN, bottom, top, span, k, squeeze, threshold, coverage, localTime, groundN, wave, turn, cells, rows, tail, smooth, halo, droplets;
 };
 
 // ---- Waves in the high layers (since 0.43.131; CLOUD-TYPES-PLAN.md phase 2) ----
 //
 // Undulatus, and the noctilucent forms' bands (type 2) and billows (type 3): crests across the wind,
-// whose axis is the planet frame's x, the one the layers drift along and their streaks are squeezed
+// which blows round the spin axis (waveLift), the way the layers drift and their streaks are squeezed
 // along. Two scales in the noise's unit (half the layer's height over the atmosphere's base at the
 // default size y503 8): bands a unit apart (20 to 25 km for a layer at 40 km; Earth's noctilucent
 // bands are tens of km apart, Mars's wave clouds 30 to 40 km, CLOUDS-RESEARCH.md S17), billows a fifth
@@ -589,14 +833,22 @@ float waveKeep(float lambda, float foot)
 	return 1 - smoothstep(0.25 * lambda, 0.5 * lambda, foot);
 }
 
-// The noise's lift by the waves at the unsqueezed coordinate xU along the wind (noise units), the
-// layer's drift dU along it, a bend (noise units), a footprint and the threshold it lowers.
-float waveLift(float amp, float xU, float dU, float bend, float foot, float threshold, float keep)
+// The noise's lift by the waves at `up` on a layer whose radius is K noise units and which the wind has
+// turned by `turn` (radians), a bend (noise units), a footprint and the threshold it lowers. The crests lie
+// across the wind, along the meridians (client 0.43.513; across the frame's x before): a whole number of
+// them round the axis, WAVE_BAND apart on the equator and closer by the latitude's cosine, where the
+// footprint takes them as it takes any wave too fine for it. The phase is split into the place in the
+// wavelength and the turn's.
+float waveLift(float amp, float3 up, float K, float turn, float bend, float foot, float threshold, float keep)
 {
-	float pb = frac(xU / WAVE_BAND) - frac(dU / WAVE_BAND) + bend / WAVE_BAND;
-	float ps = frac(xU / WAVE_BILLOW) - frac(dU / WAVE_BILLOW) + bend / WAVE_BILLOW;
+	turn *= beltRate[beltOf(up)];
+	float cosLat = max(sqrt(saturate(1 - up.y * up.y)), 0.02);
+	float round_ = atan2(up.z, up.x) / 6.2831853, turned = turn / 6.2831853;
+	float nb = max(round(6.2831853 * K / WAVE_BAND), 1), ns = max(round(6.2831853 * K / WAVE_BILLOW), 1);
+	float pb = frac(nb * round_) - frac(nb * turned) + bend / (WAVE_BAND * cosLat);
+	float ps = frac(ns * round_) - frac(ns * turned) + bend / (WAVE_BILLOW * cosLat);
 	float band = cos(6.2831853 * pb);
-	float w = 0.7 * band * waveKeep(WAVE_BAND, foot) + 0.45 * max(band, 0) * cos(6.2831853 * ps) * waveKeep(WAVE_BILLOW, foot);
+	float w = 0.7 * band * waveKeep(WAVE_BAND * cosLat, foot) + 0.45 * max(band, 0) * cos(6.2831853 * ps) * waveKeep(WAVE_BILLOW * cosLat, foot);
 	return amp * (WAVE_LIFT * w - keep * amp * max(threshold - 0.5, 0));
 }
 
@@ -613,7 +865,7 @@ float waveLift(float amp, float xU, float dU, float bend, float foot, float thre
 //
 // Cells: one value noise at 2.5 slab thicknesses, its mid-level contour as the gaps (the distance to
 // the noise's mid-level, under DECK_GAP, is clear): closed cells with thin gaps from the noise there
-// is, no cellular noise. Rows: cos(N phi) about the wind's axis (the planet frame's x), N whole so the
+// is, no cellular noise. Rows (before 0.43.513, see deckLift for now): cos(N phi) about the wind's axis (the planet frame's x), N whole so the
 // rows close round it, about 3 slab thicknesses apart where the wind lies flat; they converge towards
 // the axis's two poles as the streaks do, and are filtered by their spacing there (0.43.140: by the
 // spacing at the axis's equator they stood as thin spokes over the horizon near a pole). Both bent by the warp, the cells drifting with the deck; both
@@ -629,12 +881,12 @@ float waveLift(float amp, float xU, float dU, float bend, float foot, float thre
 #define DECK_KEEP_CELLS 1.55
 #define DECK_KEEP_ROWS 1.85
 
-// The value noise at x (x = coordinate * scale) shifted by `shift` along x, split as noiseD splits its
+// The value noise at x (x = coordinate * scale) shifted by `shift`, split as noiseD splits its
 // cells (the drift onto the place in the cell).
-float noiseShift(float3 x, float shift)
+float noiseShift(float3 x, float3 shift)
 {
 	float3 i = floor(x);
-	float3 f = (x - i) - float3(shift, 0, 0);
+	float3 f = (x - i) - shift;
 	float3 whole = floor(f);
 	return noiseCellF(i + whole, f - whole);
 }
@@ -650,21 +902,18 @@ float deckLift(Slab s, float3 up, float3 warp, float day, float foot, float thre
 	float keep = 0;
 	[branch] if (night > 0) {
 		float size = DECK_CELL * thickU;
-		float3 c = up * (s.shellN * s.k) / size + warp * 0.25;
-		float m = smoothstep(0, DECK_GAP, abs(noiseShift(c, s.driftU / size) - 0.5));
+		float3 c = up * (s.shellN * s.k) / size;
+		float m = smoothstep(0, DECK_GAP, abs(noiseShift(c + warp * 0.25, windShift(c, up)) - 0.5));
 		float a = night * waveKeep(size, foot);
 		w += a * (m - DECK_CELL_MEAN) / (1 - DECK_CELL_MEAN) * 0.5;
 		keep += DECK_KEEP_CELLS * a * a;
 	}
 	[branch] if (sunny > 0) {
 		float spacing = DECK_ROW * thickU;
-		float n = max(round(6.2831853 * s.shellN * s.k / spacing), 1);
-		// The rows' spacing on the sky shrinks with the distance from the wind's axis, to nothing at its
-		// two poles: filter by the spacing here, so they go to their mean where they converge.
-		float spacingHere = spacing * max(length(up.yz), 1e-4);
-		float phi = atan2(up.z, up.y);
-		float rows = cos(n * phi + warp.y * 3.27);
-		float a = sunny * waveKeep(spacingHere, foot);
+		// Along the wind, which blows round the spin axis (client 0.43.513): the circles of latitude, the same
+		// distance apart everywhere (about the frame's x before, converging at its two poles).
+		float rows = cos(6.2831853 * asinThrough(clamp(up.y, -1, 1)) * s.shellN * s.k / spacing + warp.y * 3.27);
+		float a = sunny * waveKeep(spacing, foot);
 		w += a * rows;
 		keep += DECK_KEEP_ROWS * a * a;
 	}
@@ -672,7 +921,7 @@ float deckLift(Slab s, float3 up, float3 warp, float day, float foot, float thre
 }
 
 // Weather comes in regions: the cover is not the same all round a planet. Over `up` (the point's direction
-// from the planet's centre, in the planet's frame, so the regions turn with the ground) this is what the
+// from the planet's centre, in the planet's frame; the regions travel with their belt's wind, regionField) this is what the
 // cover's threshold moves by: up by REGION_CLEAR in the clear regions, down by REGION_CLOUDY in the cloudy
 // ones (two octaves of value noise, mean 0.5, through an even ramp). In the noise's spread (sd 0.11) a cover
 // of 14 % becomes 1.5 % here and 30 % there, and about the same over the whole planet: the threshold, not
@@ -683,10 +932,42 @@ float deckLift(Slab s, float3 up, float3 warp, float day, float foot, float thre
 #define REGION_SCALE 3.0
 #define REGION_CLEAR 0.12
 #define REGION_CLOUDY 0.06
+// The regions of one belt at `up`: the field turned back by as far as the belt's weather has come.
+float regionField(float3 up, int belt)
+{
+	float2 t = beltWeather[belt];
+	float3 q = float3(up.x * t.y + up.z * t.x, up.y, up.z * t.y - up.x * t.x);
+	float n = 0.6 * noiseV(q * REGION_SCALE + 31.7, 0) + 0.4 * noise(q * (2.1 * REGION_SCALE) + 7.3);
+	return lerp(REGION_CLEAR, -REGION_CLOUDY, smoothstep(0.3, 0.7, n));
+}
+// Near an edge between two belts that turn differently the threshold goes over to BELT_CLEAR above the plain
+// one (the clear lane the cut of the pattern lies in), and the regions with it: the two belts' regions have
+// turned apart, and both end in the lane's own value at the edge, so the cover has no step along it. (Both
+// belts' regions blended across the lane cost 0.21 ms more with five belts, ed_frame313612: the compiler
+// reads both fields at every sample.)
+float regionsOf(float3 up)
+{
+	if (beltCount < 1.5)
+		return regionField(up, 0);
+	float x = beltPlace(up);
+	float e = clamp(round(x), 1, beltCount - 1);
+	float regions = regionField(up, (int)clamp(floor(x), 0, beltCount - 1));
+	if (beltRate[(int)e - 1] == beltRate[(int)e])
+		return regions;
+	// In a deep haze the density's ramp starts DEEP_RAMP * deep lower, so the lane is raised by as much to stay clear
+	// (the review of 2026-12-28: at a deep of 0.76 the two belts' patterns met in the lane at a density of 0.06 to 0.17).
+	return lerp(BELT_CLEAR + DEEP_RAMP * deep, regions, smoothstep(0.2 * beltLane, beltLane, abs(x - e) * 3.14159265 / beltCount));
+}
+
 float cloudRegions(float3 up)
 {
-	float n = 0.6 * noiseV(up * REGION_SCALE + 31.7, 0) + 0.4 * noise(up * (2.1 * REGION_SCALE) + 7.3);
-	return lerp(REGION_CLEAR, -REGION_CLOUDY, smoothstep(0.3, 0.7, n));
+	stormHere = stormAt(up);
+	return regionsOf(up);
+}
+// The cover x503 at the point cloudRegions was last asked for: less inside a storm.
+float coverHere(Slab s)
+{
+	return stormHere > 0 ? s.coverage * lerp(1, IniParams.Load(int2(626, 0)).w, stormHere) : s.coverage;
 }
 
 // The noise threshold for the cover x503 (from the noise's spread, mean 0.5, sd 0.11 after the warp,
@@ -703,7 +984,7 @@ float cloudRegions(float3 up)
 float slabThreshold(Slab s, float day, float regions)
 {
 	float local = 1 + s.localTime * ((1.5 - 0.9 * saturate(day)) / 1.05 - 1);
-	return 0.5 + 0.3 * (0.5 - s.coverage * max(local, 0)) + regions;
+	return 0.5 + 0.3 * (0.5 - coverHere(s) * max(local, 0)) + regions;
 }
 
 // The same with a share of cover added where the waves lift the noise (waveLift / 0.3): written so that
@@ -711,7 +992,7 @@ float slabThreshold(Slab s, float day, float regions)
 float slabThresholdWaved(Slab s, float day, float cover, float regions)
 {
 	float local = 1 + s.localTime * ((1.5 - 0.9 * saturate(day)) / 1.05 - 1);
-	return 0.5 + 0.3 * (0.5 - (s.coverage * max(local, 0) + cover)) + regions;
+	return 0.5 + 0.3 * (0.5 - (coverHere(s) * max(local, 0) + cover)) + regions;
 }
 
 
@@ -747,9 +1028,10 @@ float slabThresholdWaved(Slab s, float day, float cover, float regions)
 float virgaDensity(Slab s, float3 p, float below, float length_, float3 sun, out float head)
 {
 	float share = below / length_;
-	float3 ph = normalize(p + float3(VIRGA_SLANT * below, 0, 0)) * (s.bottom + s.span / 3);
+	float3 ph = normalize(p + eastAt(normalize(p)) * (VIRGA_SLANT * below)) * (s.bottom + s.span / 3);
 	float3 atPlain = cloudCoord(ph, s.k, s.shellN, s.squeeze, 0);
 	float3 up = normalize(ph);
+	drift = windShift(atPlain, up);
 	// The head's cloud: three octaves over the threshold, a linear ramp of 0.25 from 0.1 over it, where
 	// the slab's erosion leaves cloud (slabDensity's own ramp here changed the compiled march's rounding
 	// with no tails).
@@ -840,6 +1122,7 @@ Slab loadSlab()
 		edges = params8.x;
 	if (params8.y > 0)
 		bases = saturate(params8.y);
+	deep = saturate(params8.z);
 	// The clouds keep to the lowest y506 of the atmosphere (0 = 1, all of it): z503 = 1 is that
 	// ceiling, and the slab's thickness (z505) is a share of it too. Lowering it did not work: at
 	// 0.25 and at 0.5 the clouds on 6 e lay inside its mountains and were gone, from 15 km up and
@@ -893,12 +1176,13 @@ Slab loadSlab()
 	s.squeeze = 1 / (1 + 6 * saturate(IniParams.Load(int2(504, 0)).y));
 	if (s.smooth > 0)
 		s.squeeze = 1 / (1 + 6 * saturate(IniParams.Load(int2(504, 0)).y) * (1 - s.smooth));
-	// The wind z501 (m/s) over the clock z515 (s): a displacement d along x at the layer moves the
-	// coordinate (up * shellN * k) by d k, squeezed as the coordinate is.
+	// The wind z501 (m/s) over the clock z515 (s), as the angle it has turned the layer by about the spin
+	// axis (setWind); each sample then takes its own shift (windShift).
 	float wind = max(params1.z, 0);
 	float clock = IniParams.Load(int2(515, 0)).z;
-	s.driftU = wind * clock / (cb1[31].w * 1000) * s.k;
-	drift = float3(s.driftU * s.squeeze, 0, 0);
+	s.turn = wind * clock / (max(s.shellN, 1e-4) * cb1[31].w * 1000);
+	setWind(s.turn, s.shellN * s.k, weatherTurn(clock));
+	drift = 0;
 	evolve = wind > 0 ? clock / EVOLVE_S : 0;
 	float4 params29 = IniParams.Load(int2(529, 0));
 	s.wave = max(params29.x, 0);
@@ -929,10 +1213,11 @@ float slabAt(float3 p, out float sigma)
 		return 0;
 	sigma = -log(1 - min(opacity, 0.999)) / slab.span;
 	float3 atPlain = cloudCoord(p, slab.k, slab.shellN, slab.squeeze, 0);
+	drift = windShift(atPlain, p / r);
 	float3 warp = slabWarp(atPlain, p / r);
 	float threshold = slabThreshold(slab, dot(p / r, -cb1[4].xyz), cloudRegions(p / r));
 	if (slab.wave > 0)
-		threshold -= waveLift(slab.wave, p.x / r * slab.shellN * slab.k, slab.driftU, warp.x * 0.375, 0, threshold, WAVE_KEEP_SLAB);
+		threshold -= waveLift(slab.wave, p / r, slab.shellN * slab.k, slab.turn, warp.x * 0.375, 0, threshold, WAVE_KEEP_SLAB);
 	if (slab.cells > 0 || slab.rows > 0)
 		threshold -= deckLift(slab, p / r, warp, dot(p / r, -cb1[4].xyz), 0, threshold);
 	// The smooth veil's spread and its thinner extinction, the droplets' thinner density (0.43.143: the
@@ -967,6 +1252,7 @@ float slabAt(float3 p, out float sigma)
 // 0.7 * 0.75^2 + 0.3 * 0.2^2 = 0.41. Without it a thin veil's shadow came out as dark as a thundercloud's:
 // 31 % of the sun left under a cloud of optical depth 0.25 with the sun 12 degrees up, where 50 % is.
 #define SHADOW_TAPS 4
+#define SUN_PATH_MAX 4.0
 #define SHADOW_FORWARD 0.41
 float slabShadow(float3 p, float3 sun)
 {
@@ -1002,11 +1288,12 @@ float slabShadow(float3 p, float3 sun)
 			continue;
 		float3 up = ps / r;
 		float3 atPlain = cloudCoord(ps, slab.k, slab.shellN, slab.squeeze, 0);
+		drift = windShift(atPlain, up);
 		float3 warp = slabWarp(atPlain, up);
 		float day = dot(up, sun);
 		float threshold = slabThreshold(slab, day, cloudRegions(up));
 		if (slab.wave > 0)
-			threshold -= waveLift(slab.wave, ps.x / r * slab.shellN * slab.k, slab.driftU, warp.x * 0.375, 0, threshold, WAVE_KEEP_SLAB);
+			threshold -= waveLift(slab.wave, up, slab.shellN * slab.k, slab.turn, warp.x * 0.375, 0, threshold, WAVE_KEEP_SLAB);
 		if (slab.cells > 0 || slab.rows > 0)
 			threshold -= deckLift(slab, up, warp, day, 0, threshold);
 		if (slab.smooth > 0)
@@ -1358,6 +1645,9 @@ void CLOUDS_MAIN(float3 v0, float3 v1, float3 v2, float3 v3, Ray ray, out float4
 #endif
 
 		AirColumn air = loadAirColumn();
+		// The sky's light on the layer at dusk, in the colour the air leaves of a sun on the horizon at the layer's
+		// middle (below): once a ray, the march's samples share it.
+		float3 duskTint = airTintOf(air, 0, (bottom + 0.5 * span - slab.groundN) * cb1[31].w * 1000, float3(1.0, 0.55, 0.35));
 		float3 col = 0;
 		float T = 1;
 		float dayWeighed = 0;  // the sun's height where the cloud is seen, weighed as the colour (iridescence)
@@ -1376,6 +1666,7 @@ void CLOUDS_MAIN(float3 v0, float3 v1, float3 v2, float3 v3, Ray ray, out float4
 			// straight lines there; three noises per step were a large part of the cost once the
 			// clouds covered the whole picture at full size, 200 -> 50 FPS (2026-10-26).
 			float3 atPlain = cloudCoord(p, k, shellN, squeeze, 0);
+			drift = windShift(atPlain, p / r);
 			float3 warp = slabWarp(atPlain, p / r);
 			float3 at = atPlain + warp;
 			// The sun's height at this sample: the cover follows the local time (slabThreshold).
@@ -1384,7 +1675,7 @@ void CLOUDS_MAIN(float3 v0, float3 v1, float3 v2, float3 v3, Ray ray, out float4
 			// The waves, filtered to the step along the ray and to the pixel.
 			float waveCover = 0;
 			if (slab.wave > 0)
-				waveCover = waveLift(slab.wave, p.x / r * shellN * k, slab.driftU, warp.x * 0.375, waveFoot, slabThreshold(slab, day, regions), WAVE_KEEP_SLAB) / 0.3;
+				waveCover = waveLift(slab.wave, p / r, shellN * k, slab.turn, warp.x * 0.375, waveFoot, slabThreshold(slab, day, regions), WAVE_KEEP_SLAB) / 0.3;
 			// The deck's cells by night and rows by day. The cheap skip below takes the threshold without
 			// them: they shape the cloud the skip lets through and never wake empty space (with them in
 			// it, the rows let 0.5 ms more samples through on ed_frame511315).
@@ -1439,14 +1730,27 @@ void CLOUDS_MAIN(float3 v0, float3 v1, float3 v2, float3 v3, Ray ray, out float4
 			// Skipping them without sunlight (`light` 0) saved nothing measurable (PERFORMANCE.md C5).
 			// None in a smooth veil: a sheet with a sixth of the extinction barely shades itself, and its
 			// twice the cloud cost 0.3 ms more in taps on ed_frame511315.
+			// Under a low sun the way out of the layer is its thickness over the sun's height, not the thickness
+			// (the taps reached one thickness whatever the sun, so a bank's far side was lit like its near one:
+			// "a soft blob without a sunlit and a shaded side", four raters on the owner's ed_frame247526). The
+			// taps stretch to that way from the sample, (1 - h) / the sun's height, four thicknesses at most, and are
+			// then read in the middle of their stretch; while the way is under one thickness (a high sun) they are as
+			// they were, read at their far end. In client 0.43.551 they stretched by the sun's height alone and kept
+			// the far ends: the third tap, over half of the reach, then lay beyond the layer's top whatever the sample's
+			// height, and most of a bank came out brighter, not darker (the second review of 2026-12-29).
+			float sunPath = clamp(day > 0 ? (1 - h) / day : SUN_PATH_MAX, 1, SUN_PATH_MAX);
+			float tapBack = 0.5 * saturate(sunPath - 1);
 			[unroll] for (int s = 0; s < 3; s++) {
-				float len = (s == 0 ? 0.15 : s == 1 ? 0.3 : 0.55) * thickN;
+				float len = (s == 0 ? 0.15 : s == 1 ? 0.3 : 0.55) * thickN * sunPath;
 				travel += len;
-				float3 ps = p + sun * travel;
+				float3 ps = p + sun * (travel - tapBack * len);
 				float hs = (length(ps) - bottom) / span;
 				if (hs > 0 && hs < 1 && slab.smooth <= 0) {
 					float lodS = clamp(1 + log2(1 / max(2 * len * k, 1e-6)), 1, 2);
-					tau += slabDensityShadow(cloudCoord(ps, k, shellN, squeeze, warp), hs, threshold, lodS) * len;
+					// The tap's own shift: a turn of the sample's would read the shade a cloud off after hours.
+					float3 atS = cloudCoord(ps, k, shellN, squeeze, 0);
+					drift = windShift(atS, normalize(ps));
+					tau += slabDensityShadow(atS + warp, hs, threshold, lodS) * len;
 				}
 			}
 			// Powder: the inside of a thick cloud looks darker than its rim, the sun reaches less
@@ -1455,6 +1759,20 @@ void CLOUDS_MAIN(float3 v0, float3 v1, float3 v2, float3 v3, Ray ray, out float4
 			// So that the undersides are not black: sky light, more at the top.
 			float ambient = 0.25 * sky * (0.4 + 0.6 * h);
 			float3 radiance = sunColour * (0.5 * brightness) * (sunlit * light * phase + ambient) * tint;
+			// Dusk glow (client 0.43.527). Under a low sun `tint` is what the air leaves of the sun's own beam, next
+			// to nothing along the ground, and `sky` falls with the beam (the twilight's power). Both took the sky's
+			// light away with the sun's: the end of a layer towards the night stood as a near-black smudge, darker
+			// than Elite's sky behind it, which glows on long after ("smoke, not ice", four raters of four on
+			// pictures of the game, 2026-12-27). The sky over a place stays bright while the air above it is lit:
+			// `late` falls with the sun's height alone, down to 6 degrees under the place's horizon, and what it
+			// holds over `sky` lights the layer in the horizon ray's colour. In the running game (Antliae Sector TY-S b3-3 1 at its
+			// dawn line, from 3 and 8 km) DUSK_GLOW 1 left the smudge dark, 2 turned the dark band over the horizon
+			// into a bank a little brighter than the sky over it (225 161 81 of 255 against 188 89 35; without the
+			// glow 204 117 50 with the band under it) and 4 made it glow: 1.5, between the two. By day `late` and
+			// `sky` are both 1: nothing changes.
+			float limitD = sqrt(max(1 - rPlanet * rPlanet / (r * r), 0));
+			float late = smoothstep(-limitD - 0.10, -limitD + 0.03, day);
+			radiance += sunColour * (0.5 * brightness) * (0.25 * DUSK_GLOW * max(late - sky, 0) * (0.4 + 0.6 * h)) * duskTint;
 			if (haloOn)
 				radiance += sunColour * (0.5 * brightness) * (sunlit * light * phase) * haloExtra * tint;
 
@@ -1468,6 +1786,36 @@ void CLOUDS_MAIN(float3 v0, float3 v1, float3 v2, float3 v3, Ray ray, out float4
 		}
 
 		slabAlong /= max(1 - T, 1e-6);
+
+		// Fibres (client 0.43.508): the march cannot hold detail finer than two of its steps (`lod`), and from
+		// the ground a ray lies in the slab for tens of kilometres, so every cloud there came out as a smooth
+		// smear with blunt ends ("airbrushed", sixteen raters of sixteen, 2026-12-25). Ice in thin air is drawn
+		// out by the wind into threads. They are no volume here: one pattern on the sphere through the slab's
+		// middle, stretched along the wind (east, as the streaks are), read once a ray where it crosses that
+		// sphere, so no step slides over it. It thins and thickens what the march found (the mean stays) and
+		// is filtered to the pixel's footprint on the sphere as the octaves are. None from inside the slab
+		// (the sphere is no place for a cloud around the ship), in a smooth veil or among droplets.
+		[branch] if (T < 0.995 && FIBRES > 0) {
+			float rMid = bottom + 0.6 * span;
+			float dMid = cb * cb - (cc - rMid * rMid);
+			float outside = saturate((abs(cameraR - rMid) - 0.6 * span) / span);
+			float amount = FIBRES * outside * (1 - slab.smooth) * (1 - 0.7 * slab.droplets);
+			[branch] if (dMid > 0 && amount > 0) {
+				float tMid = cameraR < rMid ? -cb + sqrt(dMid) : -cb - sqrt(dMid);
+				if (tMid > 0 && tMid <= t1) {
+					float3 pMid = p0 + dir * tMid;
+					float3 upMid = pMid / rMid;
+					float3 atMid = cloudCoord(pMid, k, shellN, squeeze, 0);
+					drift = windShift(atMid, upMid);
+					atMid += slabWarp(atMid, upMid);
+					float f = fibres(atMid, dir, upMid, tMid * pixelAngle * k);
+					float alpha = 1 - T;
+					float alphaNew = 1 - pow(max(T, 1e-6), exp2(FIBRE_DEPTH * amount * f));
+					col *= alphaNew / max(alpha, 1e-6);
+					T = 1 - alphaNew;
+				}
+			}
+		}
 
 		// Fall streaks (x530) hang under the base, in the shell between it and the tails' bottom: their
 		// own VIRGA_SAMPLES samples, jittered as the march's, over the ray's stretch in that shell (one
@@ -1563,16 +1911,13 @@ void CLOUDS_MAIN(float3 v0, float3 v1, float3 v2, float3 v3, Ray ray, out float4
 	if (fade <= 0)
 		DISCARD;
 
-	// Wind along one axis fixed to the planet: squeezing the noise coordinate along it stretches
-	// the features into streaks where it lies flat (most of the sky), not near its two poles.
-	// The axis must not depend on the camera: taken from the camera's position, the pattern slid
-	// across the sky as fast as the ship moved over the planet (2026-10-26). (East at each hit
-	// point stretched nothing: the coordinate there is the hit point's own up.)
-	float3 east = float3(1, 0, 0);
-
+	// The wind blows round the spin axis: squeezing the noise coordinate's x and z stretches the features
+	// into streaks along east (eastCoord; along the frame's fixed x before 0.43.513). Nothing here may
+	// depend on the camera: with an axis taken from the camera's position the pattern slid across the sky
+	// as fast as the ship moved over the planet (2026-10-26).
 	// Noise in layer heights, as the slab's (loadSlab).
-	float3 at = up * (slab.shellN * slab.k);
-	at += east * (dot(at, east) * (slab.squeeze - 1));
+	float3 at = eastCoord(up, slab.shellN * slab.k, slab.squeeze);
+	drift = windShift(at, up);
 
 	// Domain warp: a low-frequency vector bends the streaks. One fbm and two plain noises.
 	float3 warp = float3(fbmD(at * 0.5 + 3.7 + up * evolve, 3, 0.5), noiseD(at * 0.5 + 31.7 + up * evolve, 0.5), noiseD(at * 0.5 + 57.3 + up * evolve, 0.5)) - 0.5;
@@ -1583,7 +1928,7 @@ void CLOUDS_MAIN(float3 v0, float3 v1, float3 v2, float3 v3, Ray ray, out float4
 	if (slab.smooth > 0)
 		threshold = slabThresholdWaved(slab, dot(up, -cb1[4].xyz), smoothSpread(slab, dot(up, -cb1[4].xyz)), cloudRegions(up));
 	if (slab.wave > 0)
-		threshold -= waveLift(slab.wave, up.x * slab.shellN * slab.k, slab.driftU, warp.x * 1.6 * 0.375,
+		threshold -= waveLift(slab.wave, up, slab.shellN * slab.k, slab.turn, warp.x * 1.6 * 0.375,
 		                      t / top * pixelAngle * slab.k / max(abs(dot(dir, up)), 0.05), threshold, WAVE_KEEP_SHELL);
 	float base = smoothstep(threshold - 0.03, threshold + 0.12, f);
 	if (base <= 0)
@@ -1695,10 +2040,11 @@ float4 highClouds(float3 v0, float3 v1, Ray ray, out bool inFront)
 	float k = IniParams.Load(int2(503, 0)).y / 4 / max(shellN - rPlanet, 1e-4 * rPlanet);
 	float squeeze = 1.0 / 7.0;
 	float clock = IniParams.Load(int2(515, 0)).z;
-	drift = float3(max(p21.w, 0) * clock / mPerUnit * k * squeeze, 0, 0);
+	float turn = max(p21.w, 0) * clock / (shellN * mPerUnit);
+	setWind(turn, shellN * k, weatherTurn(clock));
 	evolve = p21.w > 0 ? clock / EVOLVE_S : 0;
-	float3 at = up * (shellN * k);
-	at.x *= squeeze;
+	float3 at = eastCoord(up, shellN * k, squeeze);
+	drift = windShift(at, up);
 	float3 warp = float3(fbmD(at * 0.5 + 3.7 + up * evolve, 3, 0.5), noiseD(at * 0.5 + 31.7 + up * evolve, 0.5), noiseD(at * 0.5 + 57.3 + up * evolve, 0.5)) - 0.5;
 	at += warp * 1.6;
 	float3 sun = -cb1[4].xyz;
@@ -1710,17 +2056,23 @@ float4 highClouds(float3 v0, float3 v1, Ray ray, out bool inFront)
 	// Their waves (y529), as the main layer's.
 	float wave = IniParams.Load(int2(529, 0)).y;
 	if (wave > 0)
-		threshold -= waveLift(wave, up.x * shellN * k, max(p21.w, 0) * clock / mPerUnit * k, warp.x * 1.6 * 0.375,
+		threshold -= waveLift(wave, up, shellN * k, turn, warp.x * 1.6 * 0.375,
 		                      foot, threshold, WAVE_KEEP_SHELL);
 	// The noise filtered to the footprint, the edge widened by the spread that took away (fbmFoot).
 	float lost;
 	float f = fbmFoot(at, 5, 1, foot, lost);
 	float base = smoothstep(threshold - 0.03 - 2 * lost, threshold + 0.12 + 2 * lost, f);
-	if (base <= 0)
+	// A faint sheet around the streaks (client 0.43.508): high ice lies in fields, and streaks that ended in
+	// clear sky on every side read as single brush strokes with blunt tips (raters, 2026-12-25).
+	float sheet = HIGH_SHEET * smoothstep(threshold - 0.13 - 2 * lost, threshold + 0.02 + 2 * lost, f);
+	if (base <= 0 && sheet <= 0)
 		return 0;
 	float lostErosion;
 	float erosion = fbmFoot(at * 4.1 + float3(5.2, 1.3, 8.7) + up * (4 * evolve), 3, 4.1, foot * 4.1, lostErosion);
-	float density = saturate(base - (1 - base) * erosion * 0.5);
+	float density = max(saturate(base - (1 - base) * erosion * 0.5), sheet);
+	// Threads (client 0.43.508), as the slab's.
+	if (FIBRES > 0)
+		density *= exp2(FIBRE_DEPTH * FIBRES * fibres(at, dir, up, t * pixelAngle * k));
 	// Slant path: the vertical optical depth over the cosine of the angle the ray meets the shell at.
 	float mu = max(abs(dot(dir, up)), 0.1);
 	float a = (1 - exp(log(1 - min(p21.z, 0.999)) * density / mu)) * fade * away;
@@ -1884,10 +2236,43 @@ float hazeInShell(float3 cam, float3 dir, float end, float rG, float H)
 	return lerp(summed, closed, deep) / whole;
 }
 
+// How far a dust storm is there along a ray's haze (0 to 1.3, see stormAtRagged): stormAtRagged at STORM_RAY_STEPS places on the
+// ray's stretch under STORM_RAY_TOP scale heights (above it 1 % of the dust is left), each weighted with the
+// density exp(-h / H) there. `end`: where the ray meets the ground, under 0 if nowhere.
+#define STORM_RAY_STEPS 8
+#define STORM_GLOW 0.2
+#define AUREOLE 0.12
+#define AUREOLE_DEEP 2.0
+#define STORM_DEEPEN 0.3
+#define STORM_RAY_TOP 4.6
+float stormAlong(float3 cam, float3 dir, float end, float rG, float H)
+{
+	float rTop = min(rG + STORM_RAY_TOP * H, 1);
+	float b = dot(cam, dir), c = dot(cam, cam) - rTop * rTop, disc = b * b - c;
+	if (disc <= 0)
+		return 0;
+	float root = sqrt(disc);
+	float s0 = max(-b - root, 0), s1 = -b + root;
+	if (end >= 0)
+		s1 = min(s1, end);
+	if (s1 <= s0)
+		return stormAtRagged(normalize(cam + dir * s0));
+	float dt = (s1 - s0) / STORM_RAY_STEPS, sum = 0, weight = 0;
+	for (int i = 0; i < STORM_RAY_STEPS; i++) {
+		float3 at = cam + dir * (s0 + (i + 0.5) * dt);
+		float r = length(at);
+		float w = exp(-max(r - rG, 0) / H);
+		sum += w * stormAtRagged(at / r);
+		weight += w;
+	}
+	return sum / max(weight, 1e-9);
+}
+
 // A haze mixed through the air, thinning with the height by the scale height, along a pixel's view ray
 // in front of the ground (or out to space), premultiplied. `p`: its vertical optical depth, its scale
-// height (m), the ground's radius (m), how blue it turns in forward scatter; `colour`: its own.
-float4 columnHaze(Ray ray, float4 p22, float3 colour)
+// height (m), the ground's radius (m), how blue it turns in forward scatter; `colour`: its own; `storm`: its
+// depth inside a dust storm's patch over outside (1: the same everywhere).
+float4 columnHaze(Ray ray, float4 p22, float3 colour, float storm)
 {
 	if (p22.x <= 0 || p22.y <= 0 || p22.z <= 0)
 		return 0;
@@ -1933,9 +2318,33 @@ float4 columnHaze(Ray ray, float4 p22, float3 colour)
 	// client 0.43.200 a ray that ended on the ground took the camera from eye level up and the ground
 	// under it: the light stepped at eye level (the ground 120 km off has another sun height and lies
 	// 8 km lower), a faint straight line across the far wall (ed_frame347774).
-	float3 mid = cam + dir * clamp(-dot(cam, dir), 0, groundN >= 0 ? groundN : 1e30);
+	float low = clamp(-dot(cam, dir), 0, groundN >= 0 ? groundN : 1e30);
 	float tau = p22.x * column;
+	// A storm's haze where the ray's column lies: the storm's share at STORM_RAY_STEPS places along the ray, each
+	// weighted with the dust's density there (stormAlong). Until client 0.43.519 it was the storm at the camera's
+	// own place for every ray (from high up at the ray's lowest point): right inside, but a storm ahead could not
+	// be seen at all, from its rim or from outside it the sky stood as clear as on the far side (four raters of
+	// four on pictures of the game, 2026-12-26). A ray along the ground gathers its dust over sqrt(2 R H), some
+	// 150 km and more: a storm 200 km ahead now stands as a bank low over the horizon. The ground beyond a
+	// storm's rim still lies behind the dust round the camera, which was why the camera's place was taken.
+	float deeper = 1;
+	if (storm != 1 && storm > 0)
+		deeper = lerp(1, storm, stormAlong(cam, dir, groundN, rGround, H));
+	tau *= deeper;
 	float a = 1 - exp(-tau);
+	// In a deep haze the eye does not reach that point: what it sees is the dust within about one optical depth of
+	// the camera, and the light is taken there, the share (1 - e^-tau) / tau of the way (all of it for a thin haze,
+	// a fourteenth in a storm along the ground). With the far point's light a storm towards the night stood as a
+	// dark band under the horizon: those rays end 100 km and more nearer the night, where the sun is lower, and
+	// the rays over the horizon take the camera's light (the running game on TY-S b3-3 1, 2026-12-27:
+	// ed-captures/testgame/veil/band-cmp.jpg, the light at the camera for every ray and the band is gone).
+	// Counted from where the ray comes into the dust (4.6 scale heights up, a hundredth of the ground's density), not
+	// from the camera: from orbit over a storm the share of the whole way lay in empty space, so the storm's dimming
+	// and browning, taken there, switched off (the review of 2026-12-28). For a camera in the dust the two are one.
+	float rIn = rGround + 4.6 * H;
+	float bIn = dot(cam, dir), cIn = dot(cam, cam) - rIn * rIn, dIn = bIn * bIn - cIn;
+	float enter = cIn > 0 && dIn > 0 ? clamp(-bIn - sqrt(dIn), 0, low) : 0;
+	float3 mid = cam + dir * (enter + (low - enter) * a / max(tau, 1e-4));
 	// Faded out from far off, as the clouds (y505).
 	float reach = IniParams.Load(int2(505, 0)).y;
 	reach = reach > 0 ? reach : 20;
@@ -1953,12 +2362,62 @@ float4 columnHaze(Ray ray, float4 p22, float3 colour)
 	// Small particles: a forward lobe (g 0.6) and some back light, normalised and capped as the clouds'.
 	float hg = 0.8 * (1 - 0.36) / pow(max(1 + 0.36 - 1.2 * cosSun, 1e-4), 1.5) + 0.2;
 	hg = min(hg, 4);
+	// A deep haze shades itself. The light below is a thin layer's: every grain in full sun, and four times that
+	// towards the sun. Inside a storm of the measured depth (a column of 3) the sky stood brighter and whiter than
+	// the calm one (244 218 166 of 255 towards the sun against 195 121 57, the running game on Antliae Sector
+	// TY-S b3-3 1, 2026-12-26), where dust takes light away. With the haze's own column over the place the light
+	// is taken at (`over`), the sun's light falls as the ground's does under it (edcas_cloud_shade.hlsl: 1 / (1 +
+	// 0.225 tau / mu), the two-stream share that comes through), and the lobe towards the sun flattens, as light
+	// scattered many times comes from all sides. A calm haze (a column of 0.04) loses 1 to 2 % by it.
+	float over = p22.x * deeper * exp(-max(rm - rGround, 0) / H);
+	float dim = 1 / (1 + 0.225 * over / max(day, 0.15));
+	light *= dim;
+	sky *= dim;
+	// Not all of the lobe goes: light scattered forward a few times still comes mostly from the sun's side, a broad
+	// glow round it (STORM_GLOW of the lobe stays). And every scattering takes the dust's colour once more: the
+	// deeper, the darker and browner (to the power 1 + STORM_DEEPEN per unit of the column, up to a column of 3).
+	// With the lobe gone altogether and the colour as it was, the four raters' round 5 (6 4 5 5, the running game
+	// from 3 km up) saw "a flat colour filter", the same in every direction and as bright as the calm sky.
+	hg = lerp(1, hg, lerp(STORM_GLOW, 1, exp(-over)));
+	// Seen from above, a storm's top has relief: the banks stand higher, and a slope towards the sun is brighter than one
+	// away from it. By the banks' difference a fiftieth of the storm's radius towards the sun and away from it, where
+	// the eye meets the dust; only from over the dust (3 to 6 scale heights up), and only inside the storm.
+	float4 patch = IniParams.Load(int2(625, 0));
+	float fromAbove = smoothstep(3, 6, (r0 - rGround) / H);
+	[branch] if (storm != 1 && storm > 0 && patch.w > 0 && fromAbove > 0 && deeper > 1) {
+		float3 upMid = mid / rm;
+		float3 sunFlat = sun - upMid * dot(sun, upMid);
+		float flatLen = length(sunFlat);
+		if (flatLen > 1e-3) {
+			float3 at = (upMid - patch.xyz) * (3 / patch.w), step = sunFlat / flatLen * 0.06;
+			float rise = stormBank(at + step) - stormBank(at - step);
+			light *= clamp(1 - STORM_RELIEF * rise * flatLen * fromAbove * saturate((deeper - 1) / max(storm - 1, 1e-6) * 4), 0, 1.5);
+		}
+	}
+	colour = pow(colour, 1 + STORM_DEEPEN * min(over, 3));
 	// Tholins scatter blue forwards (Pluto's blue limb).
 	colour = lerp(colour, float3(0.55, 0.7, 1.0), saturate(p22.w) * saturate((hg - 1) / 3));
 	float3 sunColour = starLightTint() * cb1[8].xyz / max(max(cb1[8].x, cb1[8].y), max(cb1[8].z, 1e-30));
 	// A thin layer's single scattering: omega P tau / 4 of a sunlit white surface (P averaging 1 over
 	// all directions, omega near 1 for haze): 0.25 on the pass's scale, where 1 is white.
-	float3 radiance = sunColour * 0.25 * colour * (light * hg + 0.25 * sky) * airTint(day, max(rm - rGround, 0) * mPerUnit, float3(1.0, 0.55, 0.35));
+	// The aureole: dust grains are larger than the light's waves and throw most of it a few degrees past the sun,
+	// a bright glow round the disc that fades over some 20 degrees (Mars's sky; HG with g 0.8, 45 at the sun, 22
+	// at 10 degrees, 7 at 20). The storm's flattening above leaves it: light scattered a few times by such grains
+	// still comes from round the sun. Without it the sun stood in the dust as a hard white dot (four raters of
+	// four, 2026-12-27). It grows with the haze's column (AUREOLE_DEEP per unit): the self-shading above counts
+	// every scattering as light lost, but what such grains throw forward goes on towards the eye, so a deeper
+	// haze has a brighter aureole, not a fainter. Without that it was all but gone in a full storm (a column of
+	// 1.6) and the sun a plain dot again.
+	// Since client 0.43.550 the growth ends: by the column on the way to the sun (`slant`), slant * exp(-0.36 slant), what
+	// grains of g 0.8 pass on forwards of the light less what the further dust takes of it again (the delta-Eddington
+	// share 1 - g * g = 0.36 that counts as scattered): it peaks at a slant column of 2.8 and falls beyond. Never over
+	// the growth before (the column itself), so a calm haze and a body without a storm keep their aureole whatever the
+	// sun's height; in 0.43.550 a thin haze under a low sun had one up to 2.6 times as bright (the review of 2026-12-29).
+	// Growing without end (1 + 2 * column), a storm of a column of 2.9 stood white over 40 degrees round the star
+	// (the owner's `ed_frame140147.rdc`).
+	float slant = over / max(day, 0.15);
+	float aureole = AUREOLE * (1 + AUREOLE_DEEP * min(over, 1.6 * slant * exp(-0.36 * slant))) * 0.36 / pow(max(1.64 - 1.6 * cosSun, 1e-4), 1.5);
+	float3 radiance = sunColour * 0.25 * colour * (light * (hg + aureole) + 0.25 * sky) * airTint(day, max(rm - rGround, 0) * mPerUnit, float3(1.0, 0.55, 0.35));
 	return float4(radiance * a, a);
 }
 
@@ -1966,7 +2425,7 @@ float4 columnHaze(Ray ray, float4 p22, float3 colour)
 float4 photoHaze(float3 v0, float3 v1, Ray ray)
 {
 	float3 colour = float3(IniParams.Load(int2(528, 0)).xyz);
-	return columnHaze(ray, IniParams.Load(int2(522, 0)), any(colour > 0) ? colour : float3(0.8, 0.6, 0.4));
+	return columnHaze(ray, IniParams.Load(int2(522, 0)), any(colour > 0) ? colour : float3(0.8, 0.6, 0.4), 1);
 }
 
 // The dust haze: the fine dust the wind has lifted stays up for days to months and is mixed through
@@ -1993,5 +2452,47 @@ float4 dustHaze(Ray ray)
 {
 	float4 p31 = IniParams.Load(int2(531, 0));
 	float3 colour = float3(IniParams.Load(int2(516, 0)).xyz);
-	return columnHaze(ray, float4(p31.x, min(p31.y, ELITE_AIR_M), IniParams.Load(int2(515, 0)).w, 0), any(colour > 0) ? colour : float3(0.62, 0.45, 0.32));
+	return columnHaze(ray, float4(p31.x, min(p31.y, ELITE_AIR_M), IniParams.Load(int2(515, 0)).w, 0), any(colour > 0) ? colour : float3(0.62, 0.45, 0.32), IniParams.Load(int2(625, 0)).w > 0 ? IniParams.Load(int2(626, 0)).y : 1);
+}
+
+// The share of the dust haze's column that lies between the camera and a cloud layer at the radius rLayer
+// (atmosphere radii) over it: 1 - e ^ -(the layer's height over the camera / the scale height), the same for
+// every slant of the ray while the air is a flat sheet. 0 from above the layer and without dust.
+float dustBefore(float rLayer)
+{
+	float4 p31 = IniParams.Load(int2(531, 0));
+	if (p31.x <= 0 || p31.y <= 0)
+		return 0;
+	float rise = (rLayer - length(cb1[3].xyz)) * cb1[31].w * 1000;
+	return rise > 0 ? 1 - exp(-rise / min(p31.y, ELITE_AIR_M)) : 0;
+}
+
+// The same share along a pixel's ray up to a cloud `along` away (atmosphere radii): the column to there over the
+// whole one. From under a layer the two agree; but from level with a layer or above it the height gives none, where
+// a ray along the planet's curve runs tens of kilometres through the dust before it meets the cloud: from 3 km up
+// inside a storm the far ground was gone and the clouds over it stood bright and crisp (four raters of four on
+// pictures of the running game, 2026-12-26). The ground's level drops out of the ratio.
+float dustBeforeAlong(Ray ray, float along)
+{
+	float4 p31 = IniParams.Load(int2(531, 0));
+	float mPerUnit = cb1[31].w * 1000;
+	float radiusM = IniParams.Load(int2(515, 0)).w;
+	if (p31.x <= 0 || p31.y <= 0 || radiusM <= 0 || along <= 0)
+		return 0;
+	float3 cam = cb1[3].xyz;
+	float H = min(p31.y, ELITE_AIR_M) / mPerUnit, rG = min(radiusM / mPerUnit, length(cam));
+	float whole = hazeInShell(cam, ray.dir, ray.ground, rG, H);
+	float part = hazeInShell(cam, ray.dir, ray.ground >= 0 ? min(along, ray.ground) : along, rG, H);
+	return whole > 1e-9 ? saturate(part / whole) : 0;
+}
+
+// The high layer's radius (atmosphere radii), as highClouds places it; 0 = none.
+float highShell()
+{
+	float4 p21 = IniParams.Load(int2(521, 0));
+	float radiusM = IniParams.Load(int2(507, 0)).w;
+	if (p21.x <= 0 || p21.z <= 0 || radiusM <= 0)
+		return 0;
+	float mPerUnit = cb1[31].w * 1000;
+	return min(radiusM / mPerUnit + min(max(p21.y, 0), CLOUD_TOP_M) / mPerUnit, 0.98);
 }

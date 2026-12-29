@@ -23,7 +23,13 @@ pub const HUD_PANEL_SHADERS: [&str; 2] = [HUD_SHADER, "5f6c54ac955ba85a"];
 /// shadow maps with a ghost trail of 2 samples instead of 8 (`e32e69ee30c36af6`), which drew every
 /// panel of the RX 5700 XT test game on 2026-12-07 (a lower graphics setting). `HUD_PANEL_EXTRA` in
 /// `hud.py`.
-pub const HUD_PANEL_EXTRA: [&str; 3] = ["d342807ea4fbaa15", "b658b568d7f0c055", "e32e69ee30c36af6"];
+///
+/// Each of the four has a sister for every quality of the trail (2, 4 or 8 samples); the last seven
+/// here are those that were missing until 0.43.563, six of them computed, not seen (`hud.py`).
+pub const HUD_PANEL_EXTRA: [&str; 10] = [
+    "d342807ea4fbaa15", "b658b568d7f0c055", "e32e69ee30c36af6", "f2ce89f2c5d390ce", "ebed67c312fe5192", "f39f4dd04a52b795", "4944713475d87cdb", "d9ebd1a2719aac4a",
+    "6295f0aa91b880ab", "2829a590178d5e8e",
+];
 
 /// Whether `hash` is one of the panel shaders ([`HUD_PANEL_SHADERS`], [`HUD_PANEL_EXTRA`]).
 pub(super) fn is_panel_shader(hash: &str) -> bool {

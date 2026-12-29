@@ -85,7 +85,7 @@ const SUMS_NAME: &str = "SHA256SUMS";
 const SIG_NAME: &str = "SHA256SUMS.sig";
 
 /// The game folder holds this when it is Elite's.
-const GAME_EXE: &str = "EliteDangerous64.exe";
+pub(crate) const GAME_EXE: &str = "EliteDangerous64.exe";
 pub(crate) const FIXES: &str = "ShaderFixes";
 pub(crate) const VERSION_FILE: &str = "edcas_version.txt";
 pub(crate) const PARAMS_FILE: &str = "edcas_params.txt";
@@ -290,6 +290,98 @@ pub fn star_lens(asm: &str) -> Result<String, String> {
         }
     }
     Ok(lines.join("\n") + "\n")
+}
+
+/// Elite's pixel shader of the sky's stars (README-ELITE.md, "Black holes"). On a planet the stars are drawn after
+/// EDCAS's clouds and dust are laid over the picture, so those could not dim a star: in a dust storm every star
+/// stood as sharp as in space (four raters of four, 2026-12-27). A sun's disc is drawn before them and is dimmed
+/// already (`hr_frame27078`: event 3913 before the composite).
+pub const SKY_STARS_PS: &str = "8697e3cc4cc6991c";
+/// What marks EDCAS's copy of [`SKY_STARS_PS`].
+pub(crate) const STAR_VEIL_MARK: &str = "// EDCAS star veil";
+/// Where the star's light is written in [`SKY_STARS_PS`]: the veil goes right before it.
+const STAR_VEIL_ANCHOR: &str = "mul o0.xyz, r0.xyzx, cb1[90].yyyy";
+/// The slot `[ShaderOverrideEdcasSkyStars]` binds the frame's cloud and dust picture to (unbound it reads 0: no veil).
+const STAR_VEIL_SLOT: &str = "t110";
+
+/// Elite's star pixel shader with the star veil (`star_veil.py --patch`, its twin): the star's light times what
+/// EDCAS's clouds, fog and dust let through at its pixel, 1 less the opacity of the half-size picture they were
+/// drawn into this frame (`ResourceEdcasCloudHalf`, the texel under the pixel). The pixel's place is one more
+/// input, in the register after the last, where Elite's vertex shaders put `SV_Position`.
+pub fn star_veil(asm: &str) -> Result<String, String> {
+    if asm.contains(STAR_VEIL_MARK) {
+        return Err("already has the star veil".into());
+    }
+    let mut lines: Vec<String> = asm.lines().map(str::to_string).collect();
+    let find = |lines: &[String], f: &dyn Fn(&str) -> bool| -> Vec<usize> { lines.iter().enumerate().filter(|(_, l)| f(l.trim())).map(|(i, _)| i).collect() };
+    let temps = find(&lines, &|l| l.starts_with("dcl_temps "));
+    let anchors = find(&lines, &|l| l == STAR_VEIL_ANCHOR);
+    let inputs = find(&lines, &|l| l.starts_with("dcl_input_ps"));
+    let resources = find(&lines, &|l| l.starts_with("dcl_resource_"));
+    let ([t], [a], Some(&last_input), Some(&last_resource)) = (temps.as_slice(), anchors.as_slice(), inputs.last(), resources.last()) else {
+        return Err("not the star pixel shader EDCAS knows (dcl_temps, the inputs or the anchor)".into());
+    };
+    if inputs.iter().any(|&i| lines[i].contains(", position")) || lines.iter().any(|l| l.contains(&format!(" {STAR_VEIL_SLOT}"))) {
+        return Err("the star pixel shader takes the pixel's place or the veil's slot already".into());
+    }
+    let n: u32 = lines[*t].trim()["dcl_temps ".len()..].trim().parse().map_err(|_| "bad dcl_temps".to_string())?;
+    let registers: Vec<u32> = inputs.iter().filter_map(|&i| lines[i].split(" v").nth(1)?.split('.').next()?.parse().ok()).collect();
+    let v = registers.iter().max().ok_or("no input register")? + 1;
+    let r = format!("r{n}");
+    let block = [
+        format!("{STAR_VEIL_MARK}: what EDCAS's clouds and dust let through at the star's pixel"),
+        format!("mul {r}.xy, v{v}.xyxx, l(0.500000, 0.500000, 0.000000, 0.000000)"),
+        format!("ftoi {r}.xy, {r}.xyxx"),
+        format!("mov {r}.zw, l(0,0,0,0)"),
+        format!("ld_indexable(texture2d)(float,float,float,float) {r}.x, {r}.xyzw, {STAR_VEIL_SLOT}.wxyz"),
+        format!("add_sat {r}.x, -{r}.x, l(1.000000)"),
+        format!("mul r0.xyz, r0.xyzx, {r}.xxxx"),
+    ];
+    // From the bottom up, so the places above stay right.
+    lines.splice(*a..*a, block);
+    lines[*t] = format!("dcl_temps {}", n + 1);
+    lines.insert(last_input + 1, format!("dcl_input_ps_siv linear noperspective v{v}.xy, position"));
+    lines.insert(last_resource + 1, format!("dcl_resource_texture2d (float,float,float,float) {STAR_VEIL_SLOT}"));
+    Ok(lines.join("\n") + "\n")
+}
+
+fn star_veil_path(dir: &Path) -> PathBuf {
+    dir.join(FIXES).join(format!("{SKY_STARS_PS}-ps.txt"))
+}
+
+/// Whether EDCAS's copy of [`SKY_STARS_PS`], the star veil, is in `ShaderFixes`.
+pub fn star_veil_installed(dir: &Path) -> bool {
+    fs::read_to_string(star_veil_path(dir)).is_ok_and(|t| t.contains(STAR_VEIL_MARK))
+}
+
+/// Writes the star veil's copy of [`SKY_STARS_PS`] from its export, anew whenever the export gives another text.
+/// Whether nothing is left to wait for: the copy is there, or it cannot be made (a file of that name that is not
+/// EDCAS's, another mod's, is left alone; a text EDCAS does not know stays Elite's).
+fn make_star_veil(dir: &Path) -> bool {
+    let out = star_veil_path(dir);
+    let export = exported_path(dir, SKY_STARS_PS);
+    if out.is_file() && !star_veil_installed(dir) {
+        warn!("Shader mods: {} is another mod's: the stars stay undimmed behind EDCAS's dust", out.display());
+        return true;
+    }
+    if !export.is_file() {
+        return out.is_file();
+    }
+    let text = match fs::read_to_string(&export).map_err(|e| io_error("read", &export, &e)).and_then(|asm| star_veil(&asm)) {
+        Ok(text) => text,
+        Err(e) => {
+            warn!("Shader mods: the copy of the game's star shader {SKY_STARS_PS} failed: {e}");
+            return true;
+        }
+    };
+    if fs::read_to_string(&out).is_ok_and(|now| now == text) {
+        return true;
+    }
+    let tmp = out.with_extension("txt.tmp");
+    if let Err(e) = fs::write(&tmp, text).and_then(|()| fs::rename(&tmp, &out)) {
+        warn!("Shader mods: {}", io_error("write", &out, &e));
+    }
+    true
 }
 
 /// How the copy of [`STAR_VS`] stands after [`finish_game_shaders`]. Its export is never waited for there: the game
@@ -555,8 +647,10 @@ fn star_lens_pending(dir: &Path) -> bool {
 }
 
 /// Scratch registers the detail block uses, by their names in the template, in register order
-/// (`ground_tint.py` `DETAIL_TEMPS`; `{m}` holds the snow's mask, `{n}` to `{z}` are the hex-tiling's).
-const DETAIL_NAMES: &str = "abcdefghijkqmnoprstuvwz";
+/// (`ground_tint.py` `DETAIL_TEMPS`; `{m}` holds the snow's mask, `{n}` to `{z}` are the hex-tiling's and the
+/// parallax's, `{x}` the surface's: the occlusion's and the roughness's factors for the gloss, `{y}` and `{l}` the
+/// relief shadows').
+const DETAIL_NAMES: &str = "abcdefghijkqmnoprstuvwzxylA";
 const DETAIL_TEMPS: u32 = DETAIL_NAMES.len() as u32;
 
 /// The size of the ground textures' colour and relief layers and of the stones (pixels):
@@ -572,7 +666,7 @@ const OLD_TEXTURES: [&str; 4] = ["edcas_ground_detail.dds", "edcas_ground_relief
 
 /// Every shader `edcas.ini` runs or they include, as `SKY_SHADERS` in `install.py` (a test
 /// checks they are the same list).
-pub const SKY_SHADERS: [(&str, &str); 63] = [
+pub const SKY_SHADERS: [(&str, &str); 65] = [
     ("edcas_noise.hlsl", include_str!("../shader_mods/edcas_noise.hlsl")),
     ("edcas_clouds.hlsl", include_str!("../shader_mods/edcas_clouds.hlsl")),
     ("edcas_clouds_final.hlsl", include_str!("../shader_mods/edcas_clouds_final.hlsl")),
@@ -584,10 +678,12 @@ pub const SKY_SHADERS: [(&str, &str); 63] = [
     ("edcas_ground_ref.hlsl", include_str!("../shader_mods/edcas_ground_ref.hlsl")),
     ("edcas_sun_ref.hlsl", include_str!("../shader_mods/edcas_sun_ref.hlsl")),
     ("edcas_memory.hlsl", include_str!("../shader_mods/edcas_memory.hlsl")),
+    ("edcas_air_way.hlsl", include_str!("../shader_mods/edcas_air_way.hlsl")),
     ("edcas_canopy_contact.hlsl", include_str!("../shader_mods/edcas_canopy_contact.hlsl")),
     ("edcas_canopy_frost.hlsl", include_str!("../shader_mods/edcas_canopy_frost.hlsl")),
     ("edcas_canopy_ice.hlsl", include_str!("../shader_mods/edcas_canopy_ice.hlsl")),
     ("edcas_lights.hlsl", include_str!("../shader_mods/edcas_lights.hlsl")),
+    ("edcas_aurora.hlsl", include_str!("../shader_mods/edcas_aurora.hlsl")),
     ("edcas_lamps.hlsl", include_str!("../shader_mods/edcas_lamps.hlsl")),
     ("edcas_cockpit_light.hlsl", include_str!("../shader_mods/edcas_cockpit_light.hlsl")),
     ("edcas_fullscreen_vs.hlsl", include_str!("../shader_mods/edcas_fullscreen_vs.hlsl")),
@@ -650,7 +746,7 @@ pub const SMAA_TEXTURES: [(&str, &[u8]); 2] = [
 /// after an install or update compiles nothing. The cloud pass alone took 87 s there (the owner, 2026-12-02).
 /// 3DMigoto loads one only when its key is that of the text beside it ([`cache_key`]), so a wrong one costs a
 /// compile and nothing else; a test holds each to the embedded text.
-pub const SHADER_CACHES: [(&str, &[u8]); 50] = [
+pub const SHADER_CACHES: [(&str, &[u8]); 51] = [
     ("edcas_black_hole.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_black_hole.ps_5_0.8000.cache")),
     ("edcas_canopy_contact.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_canopy_contact.ps_5_0.8000.cache")),
     ("edcas_canopy_frost.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_canopy_frost.ps_5_0.8000.cache")),
@@ -691,6 +787,7 @@ pub const SHADER_CACHES: [(&str, &[u8]); 50] = [
     ("edcas_sky_vs.vs_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_sky_vs.vs_5_0.8000.cache")),
     ("edcas_star_mask.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_star_mask.ps_5_0.8000.cache")),
     ("edcas_disc_over.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_disc_over.ps_5_0.8000.cache")),
+    ("edcas_air_way.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_air_way.ps_5_0.8000.cache")),
     ("edcas_sun_ref.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_sun_ref.ps_5_0.8000.cache")),
     ("edcas_taa.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_taa.ps_5_0.8000.cache")),
     ("edcas_taa_move.ps_5_0.8000.cache", include_bytes!("../shader_mods/cache/edcas_taa_move.ps_5_0.8000.cache")),
@@ -850,7 +947,7 @@ impl Wanted {
         let colour = if g.hud_colour { g.hud_parts.list().map(|(_, part)| part.look != crate::settings::game_graphics::PartLook::Elite) } else { [false; 3] };
         let fade = if g.hud_colour { g.hud_parts.list().map(|(_, part)| part.fades()) } else { [false; 3] };
         let hud = HudWanted { colour, fade, gauges: g.hud_gauges.any(), holograms: [g.hud_hologram, g.hud_target_hologram] };
-        Wanted { ground: g.ground_tint || g.ground_detail || g.planet_dust, star_light: g.star_light, hud }
+        Wanted { ground: g.ground_tint || g.ground_detail || g.planet_dust, star_light: g.star_light || g.analysis_air, hud }
     }
 }
 
@@ -889,14 +986,16 @@ pub fn finish_game_shaders(dir: &Path, want: Wanted) -> Result<Patched, String> 
     let star_light = make_star_light(dir);
     let hud = make_hud(dir, want.hud);
     let star_lens = make_star_lens(dir);
-    let export = (want.ground && ground_tint == GroundTint::NeedsLanding) || (want.star_light && !star_light.done()) || hud == Hud::NeedsExport;
+    // The star veil belongs to the dust and clouds: its export is waited for with the ground's.
+    let star_veil = make_star_veil(dir);
+    let export = (want.ground && (ground_tint == GroundTint::NeedsLanding || !star_veil)) || (want.star_light && !star_light.done()) || hud == Hud::NeedsExport;
     set_export(dir, export)?;
     Ok(Patched { ground_tint, star_light, hud, star_lens })
 }
 
 /// Whether the game has to export its shaders for `want`: a copy asked for is not in `ShaderFixes`.
 fn export_needed(dir: &Path, want: Wanted) -> bool {
-    (want.ground && !ground_tint_done(dir)) || (want.star_light && star_light_made(dir) < StarLightShaders::TOTAL) || hud_state(dir, want.hud) == Hud::NeedsExport
+    (want.ground && (!ground_tint_done(dir) || !star_veil_path(dir).is_file())) || (want.star_light && star_light_made(dir) < StarLightShaders::TOTAL) || hud_state(dir, want.hud) == Hud::NeedsExport
 }
 
 /// Writes `export_shaders` in `d3dx.ini`, only when it says something else. Returns whether it changed.
@@ -1181,7 +1280,7 @@ pub fn star_light_message(star_light: &StarLightShaders, wanted: bool) -> String
     let base = if star_light.done() {
         "Star light: ready, every game shader it needs is copied.".to_string()
     } else if !wanted {
-        format!("Star light: {} of {total} game shaders copied. Star Light Colour is off, so the game is not asked for the rest.", star_light.made)
+        format!("Star light: {} of {total} game shaders copied. Star Light Colour and Atmosphere in Analysis Mode are off, so the game is not asked for the rest.", star_light.made)
     } else {
         format!(
             "Star light: {} of {total} game shaders copied; the game exports the rest as it runs (space, a planet with an atmosphere, rings, settlements), \

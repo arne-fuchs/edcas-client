@@ -18,6 +18,20 @@ Only what the public client does belongs here.
 - The owner agrees to the exact text before every push: `scripts/whats-new.sh agree` (the
   pre-push hook runs `scripts/whats-new.sh check`).
 
+## 0.43.571 (2026-12-29)
+- Do once: close Elite, then press Update in Settings, Shader Mods, Installation.
+- New: auroras over planets' night sides; planets keep their atmosphere in analysis mode.
+- New: planets have weather: calm, windy, and dust storms over one region. Settings shows where.
+- New: Settings is tidier: Shader Mods in short pages, Game Optimizations, Graphics Overrides.
+- New: Settings, Game Optimizations: Faster Buffer Reads (Linux), Place The Game's Threads (beta).
+- Improved: ground has fine grit, stones cast shadows at a low sun; snow has wind ridges, bluer ice.
+- Improved: thin clouds fray into fine threads and drift with the wind, in belts on fast planets.
+- Improved: dust hangs in the air; sand flies past you on foot and past your canopy when flying low.
+- Improved: deep cloud layers on low-gravity planets are a soft haze of ice that glows at dusk.
+- Fixed: Cuppy and HUD colours work on Medium and High graphics; no false hull alarm in the Nomad.
+- Fixed: first-footfall bonus; no day frost glare; hologram: whole Mandalay kits, no landing pad.
+- Fixed: Temporal Anti-Aliasing: the ground stays sharp in low turns, and it costs fewer frames.
+
 ## 0.43.503 (2026-12-23)
 - Do once: close Elite, then press Update in Settings, Game Graphics, Shader Mods.
 - New: Cuppy, a cockpit companion that reacts to your gameplay. Switch it on in Settings, Cuppy.

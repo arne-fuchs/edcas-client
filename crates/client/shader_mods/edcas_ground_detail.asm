@@ -360,6 +360,148 @@ mad {m}.x, {j}.x, {n}.x, {m}.x
 mad_sat {n}.x, {m}.y, l(-1.600000000), l(2.000000)
 mul {n}.x, {n}.x, l(2.800000)
 mad {m}.x, {j}.y, {n}.x, {m}.x
+mov {A}.x, l(0.000000)
+lt {A}.y, {m}.y, l(3.850000)
+if_nz {A}.y
+dp3 {n}.x, {w}.xyzx, l(0.012723127, -0.001293985, 0.018173465, 0.000000)
+dp3 {n}.y, {w}.xyzx, l(0.016033152, 0.011323470, -0.010418456, 0.000000)
+dp3 {n}.z, {w}.xyzx, l(-0.002995526, 0.006603576, 0.002567335, 0.000000)
+dp3 {o}.x, {d}.xyzx, l(0.012723127, -0.001293985, 0.018173465, 0.000000)
+dp3 {o}.y, {d}.xyzx, l(0.016033152, 0.011323470, -0.010418456, 0.000000)
+dp3 {o}.z, {d}.xyzx, l(-0.002995526, 0.006603576, 0.002567335, 0.000000)
+round_ni {p}.xyz, {o}.xyzx
+add {o}.xyz, {o}.xyzx, -{p}.xyzx
+add {n}.xyz, {n}.xyzx, {o}.xyzx
+round_ni {o}.xyz, {n}.xyzx
+add {n}.xyz, {n}.xyzx, -{o}.xyzx
+add {o}.xyz, {o}.xyzx, {p}.xyzx
+mad {p}.xyz, {n}.xyzx, l(-2.000000, -2.000000, -2.000000, 0.000000), l(3.000000, 3.000000, 3.000000, 0.000000)
+mul {r}.xyz, {n}.xyzx, {n}.xyzx
+mul {p}.xyz, {p}.xyzx, {r}.xyzx
+ftoi {o}.xyz, {o}.xyzx
+iadd {s}.xyzw, {o}.xxxx, l(0, 1, 0, 1)
+imul null, {s}.xyzw, {s}.xyzw, l(0x8da6b343, 0x8da6b343, 0x8da6b343, 0x8da6b343)
+iadd {t}.xyzw, {o}.yyyy, l(0, 0, 1, 1)
+imul null, {t}.xyzw, {t}.xyzw, l(0xd8163841, 0xd8163841, 0xd8163841, 0xd8163841)
+xor {s}.xyzw, {s}.xyzw, {t}.xyzw
+iadd {t}.xy, {o}.zzzz, l(0, 1, 0, 0)
+imul null, {t}.xy, {t}.xyxx, l(0xcb1ab31f, 0xcb1ab31f, 0, 0)
+xor {v}.xyzw, {s}.xyzw, {t}.xxxx
+xor {u}.xyzw, {s}.xyzw, {t}.yyyy
+iadd {v}.xyzw, {v}.xyzw, l(0x4f1bbcdc, 0x4f1bbcdc, 0x4f1bbcdc, 0x4f1bbcdc)
+ushr {h}.xyzw, {v}.xyzw, l(16, 16, 16, 16)
+xor {v}.xyzw, {v}.xyzw, {h}.xyzw
+imul null, {v}.xyzw, {v}.xyzw, l(0x7feb352d, 0x7feb352d, 0x7feb352d, 0x7feb352d)
+ushr {h}.xyzw, {v}.xyzw, l(15, 15, 15, 15)
+xor {v}.xyzw, {v}.xyzw, {h}.xyzw
+imul null, {v}.xyzw, {v}.xyzw, l(0x846ca68b, 0x846ca68b, 0x846ca68b, 0x846ca68b)
+ushr {h}.xyzw, {v}.xyzw, l(16, 16, 16, 16)
+xor {v}.xyzw, {v}.xyzw, {h}.xyzw
+utof {v}.xyzw, {v}.xyzw
+mul {v}.xyzw, {v}.xyzw, l(2.328306437E-10, 2.328306437E-10, 2.328306437E-10, 2.328306437E-10)
+iadd {u}.xyzw, {u}.xyzw, l(0x4f1bbcdc, 0x4f1bbcdc, 0x4f1bbcdc, 0x4f1bbcdc)
+ushr {h}.xyzw, {u}.xyzw, l(16, 16, 16, 16)
+xor {u}.xyzw, {u}.xyzw, {h}.xyzw
+imul null, {u}.xyzw, {u}.xyzw, l(0x7feb352d, 0x7feb352d, 0x7feb352d, 0x7feb352d)
+ushr {h}.xyzw, {u}.xyzw, l(15, 15, 15, 15)
+xor {u}.xyzw, {u}.xyzw, {h}.xyzw
+imul null, {u}.xyzw, {u}.xyzw, l(0x846ca68b, 0x846ca68b, 0x846ca68b, 0x846ca68b)
+ushr {h}.xyzw, {u}.xyzw, l(16, 16, 16, 16)
+xor {u}.xyzw, {u}.xyzw, {h}.xyzw
+utof {u}.xyzw, {u}.xyzw
+mul {u}.xyzw, {u}.xyzw, l(2.328306437E-10, 2.328306437E-10, 2.328306437E-10, 2.328306437E-10)
+add {u}.xyzw, {u}.xyzw, -{v}.xyzw
+mad {v}.xyzw, {u}.xyzw, {p}.zzzz, {v}.xyzw
+add {u}.xy, {v}.ywyy, -{v}.xzxx
+mad {u}.xy, {u}.xyxx, {p}.xxxx, {v}.xzxx
+add {u}.y, {u}.y, -{u}.x
+mad {j}.z, {u}.y, {p}.y, {u}.x
+dp3 {n}.x, {w}.xyzx, l(0.004771172, -0.000485244, 0.006815049, 0.000000)
+dp3 {n}.y, {w}.xyzx, l(0.006012432, 0.004246301, -0.003906921, 0.000000)
+dp3 {n}.z, {w}.xyzx, l(-0.002433865, 0.005365405, 0.002085960, 0.000000)
+dp3 {o}.x, {d}.xyzx, l(0.004771172, -0.000485244, 0.006815049, 0.000000)
+dp3 {o}.y, {d}.xyzx, l(0.006012432, 0.004246301, -0.003906921, 0.000000)
+dp3 {o}.z, {d}.xyzx, l(-0.002433865, 0.005365405, 0.002085960, 0.000000)
+round_ni {p}.xyz, {o}.xyzx
+add {o}.xyz, {o}.xyzx, -{p}.xyzx
+add {n}.xyz, {n}.xyzx, {o}.xyzx
+round_ni {o}.xyz, {n}.xyzx
+add {n}.xyz, {n}.xyzx, -{o}.xyzx
+add {o}.xyz, {o}.xyzx, {p}.xyzx
+mad {p}.xyz, {n}.xyzx, l(-2.000000, -2.000000, -2.000000, 0.000000), l(3.000000, 3.000000, 3.000000, 0.000000)
+mul {r}.xyz, {n}.xyzx, {n}.xyzx
+mul {p}.xyz, {p}.xyzx, {r}.xyzx
+ftoi {o}.xyz, {o}.xyzx
+iadd {s}.xyzw, {o}.xxxx, l(0, 1, 0, 1)
+imul null, {s}.xyzw, {s}.xyzw, l(0x8da6b343, 0x8da6b343, 0x8da6b343, 0x8da6b343)
+iadd {t}.xyzw, {o}.yyyy, l(0, 0, 1, 1)
+imul null, {t}.xyzw, {t}.xyzw, l(0xd8163841, 0xd8163841, 0xd8163841, 0xd8163841)
+xor {s}.xyzw, {s}.xyzw, {t}.xyzw
+iadd {t}.xy, {o}.zzzz, l(0, 1, 0, 0)
+imul null, {t}.xy, {t}.xyxx, l(0xcb1ab31f, 0xcb1ab31f, 0, 0)
+xor {v}.xyzw, {s}.xyzw, {t}.xxxx
+xor {u}.xyzw, {s}.xyzw, {t}.yyyy
+iadd {v}.xyzw, {v}.xyzw, l(0x1b873593, 0x1b873593, 0x1b873593, 0x1b873593)
+ushr {h}.xyzw, {v}.xyzw, l(16, 16, 16, 16)
+xor {v}.xyzw, {v}.xyzw, {h}.xyzw
+imul null, {v}.xyzw, {v}.xyzw, l(0x7feb352d, 0x7feb352d, 0x7feb352d, 0x7feb352d)
+ushr {h}.xyzw, {v}.xyzw, l(15, 15, 15, 15)
+xor {v}.xyzw, {v}.xyzw, {h}.xyzw
+imul null, {v}.xyzw, {v}.xyzw, l(0x846ca68b, 0x846ca68b, 0x846ca68b, 0x846ca68b)
+ushr {h}.xyzw, {v}.xyzw, l(16, 16, 16, 16)
+xor {v}.xyzw, {v}.xyzw, {h}.xyzw
+utof {v}.xyzw, {v}.xyzw
+mul {v}.xyzw, {v}.xyzw, l(2.328306437E-10, 2.328306437E-10, 2.328306437E-10, 2.328306437E-10)
+iadd {u}.xyzw, {u}.xyzw, l(0x1b873593, 0x1b873593, 0x1b873593, 0x1b873593)
+ushr {h}.xyzw, {u}.xyzw, l(16, 16, 16, 16)
+xor {u}.xyzw, {u}.xyzw, {h}.xyzw
+imul null, {u}.xyzw, {u}.xyzw, l(0x7feb352d, 0x7feb352d, 0x7feb352d, 0x7feb352d)
+ushr {h}.xyzw, {u}.xyzw, l(15, 15, 15, 15)
+xor {u}.xyzw, {u}.xyzw, {h}.xyzw
+imul null, {u}.xyzw, {u}.xyzw, l(0x846ca68b, 0x846ca68b, 0x846ca68b, 0x846ca68b)
+ushr {h}.xyzw, {u}.xyzw, l(16, 16, 16, 16)
+xor {u}.xyzw, {u}.xyzw, {h}.xyzw
+utof {u}.xyzw, {u}.xyzw
+mul {u}.xyzw, {u}.xyzw, l(2.328306437E-10, 2.328306437E-10, 2.328306437E-10, 2.328306437E-10)
+add {u}.xyzw, {u}.xyzw, -{v}.xyzw
+mad {v}.xyzw, {u}.xyzw, {p}.zzzz, {v}.xyzw
+add {u}.xy, {v}.ywyy, -{v}.xzxx
+mad {u}.xy, {u}.xyxx, {p}.xxxx, {v}.xzxx
+add {u}.y, {u}.y, -{u}.x
+mad {j}.w, {u}.y, {p}.y, {u}.x
+mul {A}.yzw, {d}.xxyz, l(0.000000, 0.0009765625, 0.0009765625, 0.0009765625)
+dp3 {A}.y, {A}.yzwy, l(0.874345779, 0.957637787, 0.534712791, 0.000000)
+frc {A}.y, {A}.y
+dp3 {A}.z, {w}.xyzx, l(-0.017700834, 0.039021129, 0.015170618, 0.000000)
+add {A}.y, {A}.y, {A}.z
+mad {A}.y, {j}.z, l(2.000000), {A}.y
+frc {A}.y, {A}.y
+mul {A}.z, {A}.y, l(1.538462)
+mul {A}.z, {A}.z, {A}.z
+mad {A}.w, {A}.y, l(-2.857143), l(2.857143)
+min {A}.z, {A}.z, {A}.w
+mad_sat {A}.w, {j}.w, l(2.857143), l(-0.285714)
+mul {A}.z, {A}.z, {A}.w
+mad_sat {A}.w, {m}.y, l(-0.519480519), l(2.000000)
+mul {A}.z, {A}.z, {A}.w
+mad {A}.x, {A}.z, l(6.000000), {A}.x
+mul {A}.yzw, {d}.xxyz, l(0.000000, 0.0009765625, 0.0009765625, 0.0009765625)
+dp3 {A}.y, {A}.yzwy, l(0.692844391, 0.674224854, 0.973743439, 0.000000)
+frc {A}.y, {A}.y
+dp3 {A}.z, {w}.xyzx, l(-0.043268705, 0.095384983, 0.037083733, 0.000000)
+add {A}.y, {A}.y, {A}.z
+mad {A}.y, {j}.w, l(3.000000), {A}.y
+frc {A}.y, {A}.y
+mul {A}.z, {A}.y, l(1.538462)
+mul {A}.z, {A}.z, {A}.z
+mad {A}.w, {A}.y, l(-2.857143), l(2.857143)
+min {A}.z, {A}.z, {A}.w
+mad_sat {A}.w, {j}.z, l(2.857143), l(-0.285714)
+mul {A}.z, {A}.z, {A}.w
+mad_sat {A}.w, {m}.y, l(-1.269841270), l(2.000000)
+mul {A}.z, {A}.z, {A}.w
+mad {A}.x, {A}.z, l(2.200000), {A}.x
+endif
 endif
 // EDCAS parallax occlusion mapping: z.xy the uv shift, z.z the shadow
 ld_indexable(texture1d)(float,float,float,float) {j}.xyzw, l(514, 0, 0, 0), t120.xyzw
@@ -3141,6 +3283,45 @@ endif
 endif
 ld_indexable(texture1d)(float,float,float,float) {j}.xyzw, l(514, 0, 0, 0), t120.xyzw
 mov {q}.z, {j}.x
+// EDCAS relief shadows: z627 (0 = on, under 0 = off, else a factor)
+deriv_rtx_fine {d}.xyz, v3.xyzx
+deriv_rty_fine {e}.xyz, v3.xyzx
+dp3 {f}.w, {normal}.xyzx, {normal}.xyzx
+rsq {f}.w, {f}.w
+mul {f}.xyz, {normal}.xyzx, {f}.wwww
+mul {g}.xyz, {e}.yzxy, {f}.zxyz
+mad {g}.xyz, -{e}.zxyz, {f}.yzxy, {g}.xyzx
+mul {h}.xyz, {f}.yzxy, {d}.zxyz
+mad {h}.xyz, -{f}.zxyz, {d}.yzxy, {h}.xyzx
+dp3 {j}.x, {d}.xyzx, {g}.xyzx
+dp3 {j}.y, -cb11[42].xyzx, {g}.xyzx
+dp3 {j}.z, -cb11[42].xyzx, {h}.xyzx
+div {y}.xy, {j}.yzyy, {j}.xxxx
+dp3 {y}.z, -cb11[42].xyzx, {f}.xyzx
+dp3 {d}.w, {d}.xyzx, {d}.xyzx
+dp3 {e}.w, {e}.xyzx, {e}.xyzx
+max {d}.w, {d}.w, {e}.w
+sqrt {d}.w, {d}.w
+mad_sat {y}.w, {d}.w, l(-25.000000), l(1.500000)
+ld_indexable(texture1d)(float,float,float,float) {g}.xyzw, l(627, 0, 0, 0), t120.xyzw
+eq {h}.x, {g}.z, l(0.000000)
+movc {g}.z, {h}.x, l(1.000000), {g}.z
+max {g}.z, {g}.z, l(0.000000)
+mul {y}.w, {y}.w, {g}.z
+lt {h}.x, {q}.z, l(1.500000)
+lt {h}.y, l(3.500000), {q}.z
+or {h}.x, {h}.x, {h}.y
+lt {h}.y, l(0.030000), {y}.z
+and {h}.x, {h}.x, {h}.y
+lt {h}.y, l(0.000000000001), |{j}.x|
+and {h}.x, {h}.x, {h}.y
+dp3 {h}.z, cb11[42].xyzx, cb11[42].xyzx
+lt {h}.y, l(0.500000), {h}.z
+and {h}.x, {h}.x, {h}.y
+and {y}.w, {y}.w, {h}.x
+mad_sat {h}.y, {y}.z, l(50.000000), l(-1.500000)
+mul {y}.w, {y}.w, {h}.y
+mov {l}.xyzw, l(0.000000, 0.000000, 0.000000, 0.000000)
 mul {a}.zw, v1.xxxy, {b}.xxxx
 deriv_rtx_fine {d}.xy, {a}.zwzz
 deriv_rty_fine {d}.zw, {a}.zzzw
@@ -3332,6 +3513,82 @@ mad {i}.x, {j}.x, {d}.x, {i}.x
 mad {i}.x, {j}.y, {d}.y, {i}.x
 mad {i}.y, {j}.x, {d}.z, {i}.y
 mad {i}.y, {j}.y, {d}.w, {i}.y
+lt {g}.z, l(0.000000), {y}.w
+if_nz {g}.z
+  ge {g}.x, {u}.x, {u}.y
+  ge {g}.y, {u}.x, {u}.z
+  and {g}.x, {g}.x, {g}.y
+  ge {g}.y, {u}.y, {u}.z
+  movc {h}.x, {g}.y, {n}.y, {n}.z
+  movc {h}.x, {g}.x, {n}.x, {h}.x
+  movc {h}.y, {g}.y, {o}.y, {o}.z
+  movc {h}.y, {g}.x, {o}.x, {h}.y
+  movc {h}.z, {g}.y, {p}.y, {p}.z
+  movc {h}.z, {g}.x, {p}.x, {h}.z
+  movc {h}.w, {g}.y, {r}.y, {r}.z
+  movc {h}.w, {g}.x, {r}.x, {h}.w
+  movc {j}.x, {g}.y, {s}.y, {s}.z
+  movc {j}.x, {g}.x, {s}.x, {j}.x
+  movc {j}.y, {g}.y, {t}.y, {t}.z
+  movc {j}.y, {g}.x, {t}.x, {j}.y
+  add {f}.xy, {a}.zwzz, -{h}.xyxx
+  mul {w}.x, {j}.x, {f}.x
+  mad {w}.x, -{j}.y, {f}.y, {w}.x
+  add {w}.x, {w}.x, {h}.z
+  mul {w}.y, {j}.y, {f}.x
+  mad {w}.y, {j}.x, {f}.y, {w}.y
+  add {w}.y, {w}.y, {h}.w
+  mul {f}.xy, {y}.xxxx, {d}.xyxx
+  mad {f}.xy, {y}.yyyy, {d}.zwzz, {f}.xyxx
+  mul {w}.z, {j}.x, {f}.x
+  mad {w}.z, -{j}.y, {f}.y, {w}.z
+  mul {w}.w, {j}.y, {f}.x
+  mad {w}.w, {j}.x, {f}.y, {w}.w
+  div {j}.z, cb2[0].x, {b}.y
+  mul {j}.z, {j}.z, {i}.w
+  dp2 {j}.w, {w}.zwzz, {w}.zwzz
+  sqrt {j}.w, {j}.w
+  mul {j}.w, {j}.w, l(1024.000000)
+  max {j}.w, {j}.w, l(0.000001)
+  log {j}.w, {j}.w
+  mov {f}.z, l(0.000000)
+  mad {f}.xy, {w}.zwzz, l(0.010000, 0.010000, 0.000000, 0.000000), {w}.xyxx
+  frc {q}.xy, {f}.xyxx
+  add {f}.w, {j}.w, l(-5.643856)
+  max {f}.w, {f}.w, l(0.000000)
+  sample_l_indexable(texture2darray)(float,float,float,float) {g}.xy, {q}.xyzx, t114.xyzw, s0, {f}.w
+  mad {g}.xy, {g}.xyxx, l(2.007874, 2.007874, 0.000000, 0.000000), l(-1.007874, -1.007874, 0.000000, 0.000000)
+  dp2 {g}.z, {g}.xyxx, {w}.zwzz
+  mad {f}.z, {g}.z, l(0.020000), {f}.z
+  mad {l}.x, {f}.z, {j}.z, {l}.x
+  mad {f}.xy, {w}.zwzz, l(0.040000, 0.040000, 0.000000, 0.000000), {w}.xyxx
+  frc {q}.xy, {f}.xyxx
+  add {f}.w, {j}.w, l(-4.643856)
+  max {f}.w, {f}.w, l(0.000000)
+  sample_l_indexable(texture2darray)(float,float,float,float) {g}.xy, {q}.xyzx, t114.xyzw, s0, {f}.w
+  mad {g}.xy, {g}.xyxx, l(2.007874, 2.007874, 0.000000, 0.000000), l(-1.007874, -1.007874, 0.000000, 0.000000)
+  dp2 {g}.z, {g}.xyxx, {w}.zwzz
+  mad {f}.z, {g}.z, l(0.040000), {f}.z
+  mad {l}.y, {f}.z, {j}.z, {l}.y
+  mad {f}.xy, {w}.zwzz, l(0.120000, 0.120000, 0.000000, 0.000000), {w}.xyxx
+  frc {q}.xy, {f}.xyxx
+  add {f}.w, {j}.w, l(-3.058894)
+  max {f}.w, {f}.w, l(0.000000)
+  sample_l_indexable(texture2darray)(float,float,float,float) {g}.xy, {q}.xyzx, t114.xyzw, s0, {f}.w
+  mad {g}.xy, {g}.xyxx, l(2.007874, 2.007874, 0.000000, 0.000000), l(-1.007874, -1.007874, 0.000000, 0.000000)
+  dp2 {g}.z, {g}.xyxx, {w}.zwzz
+  mad {f}.z, {g}.z, l(0.120000), {f}.z
+  mad {l}.z, {f}.z, {j}.z, {l}.z
+  mad {f}.xy, {w}.zwzz, l(0.360000, 0.360000, 0.000000, 0.000000), {w}.xyxx
+  frc {q}.xy, {f}.xyxx
+  add {f}.w, {j}.w, l(-1.473931)
+  max {f}.w, {f}.w, l(0.000000)
+  sample_l_indexable(texture2darray)(float,float,float,float) {g}.xy, {q}.xyzx, t114.xyzw, s0, {f}.w
+  mad {g}.xy, {g}.xyxx, l(2.007874, 2.007874, 0.000000, 0.000000), l(-1.007874, -1.007874, 0.000000, 0.000000)
+  dp2 {g}.z, {g}.xyxx, {w}.zwzz
+  mad {f}.z, {g}.z, l(0.360000), {f}.z
+  mad {l}.w, {f}.z, {j}.z, {l}.w
+endif
 mul {a}.zw, v1.xxxy, {b}.zzzz
 deriv_rtx_fine {d}.xy, {a}.zwzz
 deriv_rty_fine {d}.zw, {a}.zzzw
@@ -3518,6 +3775,82 @@ mad {i}.x, {j}.x, {d}.x, {i}.x
 mad {i}.x, {j}.y, {d}.y, {i}.x
 mad {i}.y, {j}.x, {d}.z, {i}.y
 mad {i}.y, {j}.y, {d}.w, {i}.y
+lt {g}.z, l(0.000000), {y}.w
+if_nz {g}.z
+  ge {g}.x, {u}.x, {u}.y
+  ge {g}.y, {u}.x, {u}.z
+  and {g}.x, {g}.x, {g}.y
+  ge {g}.y, {u}.y, {u}.z
+  movc {h}.x, {g}.y, {n}.y, {n}.z
+  movc {h}.x, {g}.x, {n}.x, {h}.x
+  movc {h}.y, {g}.y, {o}.y, {o}.z
+  movc {h}.y, {g}.x, {o}.x, {h}.y
+  movc {h}.z, {g}.y, {p}.y, {p}.z
+  movc {h}.z, {g}.x, {p}.x, {h}.z
+  movc {h}.w, {g}.y, {r}.y, {r}.z
+  movc {h}.w, {g}.x, {r}.x, {h}.w
+  movc {j}.x, {g}.y, {s}.y, {s}.z
+  movc {j}.x, {g}.x, {s}.x, {j}.x
+  movc {j}.y, {g}.y, {t}.y, {t}.z
+  movc {j}.y, {g}.x, {t}.x, {j}.y
+  add {f}.xy, {a}.zwzz, -{h}.xyxx
+  mul {w}.x, {j}.x, {f}.x
+  mad {w}.x, -{j}.y, {f}.y, {w}.x
+  add {w}.x, {w}.x, {h}.z
+  mul {w}.y, {j}.y, {f}.x
+  mad {w}.y, {j}.x, {f}.y, {w}.y
+  add {w}.y, {w}.y, {h}.w
+  mul {f}.xy, {y}.xxxx, {d}.xyxx
+  mad {f}.xy, {y}.yyyy, {d}.zwzz, {f}.xyxx
+  mul {w}.z, {j}.x, {f}.x
+  mad {w}.z, -{j}.y, {f}.y, {w}.z
+  mul {w}.w, {j}.y, {f}.x
+  mad {w}.w, {j}.x, {f}.y, {w}.w
+  div {j}.z, cb2[0].x, {b}.z
+  mul {j}.z, {j}.z, {i}.z
+  dp2 {j}.w, {w}.zwzz, {w}.zwzz
+  sqrt {j}.w, {j}.w
+  mul {j}.w, {j}.w, l(1024.000000)
+  max {j}.w, {j}.w, l(0.000001)
+  log {j}.w, {j}.w
+  mov {f}.z, l(0.000000)
+  mad {f}.xy, {w}.zwzz, l(0.010000, 0.010000, 0.000000, 0.000000), {w}.xyxx
+  frc {q}.xy, {f}.xyxx
+  add {f}.w, {j}.w, l(-5.643856)
+  max {f}.w, {f}.w, l(0.000000)
+  sample_l_indexable(texture2darray)(float,float,float,float) {g}.xy, {q}.xyzx, t111.xyzw, s0, {f}.w
+  mad {g}.xy, {g}.xyxx, l(2.007874, 2.007874, 0.000000, 0.000000), l(-1.007874, -1.007874, 0.000000, 0.000000)
+  dp2 {g}.z, {g}.xyxx, {w}.zwzz
+  mad {f}.z, {g}.z, l(0.020000), {f}.z
+  mad {l}.x, {f}.z, {j}.z, {l}.x
+  mad {f}.xy, {w}.zwzz, l(0.040000, 0.040000, 0.000000, 0.000000), {w}.xyxx
+  frc {q}.xy, {f}.xyxx
+  add {f}.w, {j}.w, l(-4.643856)
+  max {f}.w, {f}.w, l(0.000000)
+  sample_l_indexable(texture2darray)(float,float,float,float) {g}.xy, {q}.xyzx, t111.xyzw, s0, {f}.w
+  mad {g}.xy, {g}.xyxx, l(2.007874, 2.007874, 0.000000, 0.000000), l(-1.007874, -1.007874, 0.000000, 0.000000)
+  dp2 {g}.z, {g}.xyxx, {w}.zwzz
+  mad {f}.z, {g}.z, l(0.040000), {f}.z
+  mad {l}.y, {f}.z, {j}.z, {l}.y
+  mad {f}.xy, {w}.zwzz, l(0.120000, 0.120000, 0.000000, 0.000000), {w}.xyxx
+  frc {q}.xy, {f}.xyxx
+  add {f}.w, {j}.w, l(-3.058894)
+  max {f}.w, {f}.w, l(0.000000)
+  sample_l_indexable(texture2darray)(float,float,float,float) {g}.xy, {q}.xyzx, t111.xyzw, s0, {f}.w
+  mad {g}.xy, {g}.xyxx, l(2.007874, 2.007874, 0.000000, 0.000000), l(-1.007874, -1.007874, 0.000000, 0.000000)
+  dp2 {g}.z, {g}.xyxx, {w}.zwzz
+  mad {f}.z, {g}.z, l(0.120000), {f}.z
+  mad {l}.z, {f}.z, {j}.z, {l}.z
+  mad {f}.xy, {w}.zwzz, l(0.360000, 0.360000, 0.000000, 0.000000), {w}.xyxx
+  frc {q}.xy, {f}.xyxx
+  add {f}.w, {j}.w, l(-1.473931)
+  max {f}.w, {f}.w, l(0.000000)
+  sample_l_indexable(texture2darray)(float,float,float,float) {g}.xy, {q}.xyzx, t111.xyzw, s0, {f}.w
+  mad {g}.xy, {g}.xyxx, l(2.007874, 2.007874, 0.000000, 0.000000), l(-1.007874, -1.007874, 0.000000, 0.000000)
+  dp2 {g}.z, {g}.xyxx, {w}.zwzz
+  mad {f}.z, {g}.z, l(0.360000), {f}.z
+  mad {l}.w, {f}.z, {j}.z, {l}.w
+endif
 mul {a}.zw, v1.xxxy, {b}.wwww
 deriv_rtx_fine {d}.xy, {a}.zwzz
 deriv_rty_fine {d}.zw, {a}.zzzw
@@ -3617,6 +3950,7 @@ movc {r}.xyz, {w}.xxxx, {o}.xyzx, {r}.xyzx
 movc {u}.xyz, {w}.xxxx, l(1.000000, 0.000000, 0.000000, 0.000000), {u}.xyzx
 movc {v}.xyz, {w}.xxxx, l(1.000000, 0.000000, 0.000000, 0.000000), {v}.xyzx
 mov {e}.w, l(0.000000)
+mov {j}.xy, l(0.000000, 0.000000, 0.000000, 0.000000)
 add {h}.x, {a}.z, -{n}.x
 add {h}.y, {a}.w, -{o}.x
 mul {h}.z, {s}.x, {h}.x
@@ -3636,6 +3970,24 @@ mul {f}.w, {t}.x, {d}.z
 mad {f}.w, {s}.x, {d}.w, {f}.w
 sample_d_indexable(texture2darray)(float,float,float,float) {g}.w, {q}.xyzx, t113.xyxy, s0, {f}.xyxx, {f}.zwzz
 mad {e}.w, {g}.w, {v}.x, {e}.w
+ld_indexable(texture1d)(float,float,float,float) {g}.xyzw, l(514, 0, 0, 0), t120.xyzw
+round_ne {g}.x, {g}.x
+mov {h}.x, l(0)
+eq {h}.y, {g}.x, l(1.000000)
+or {h}.x, {h}.x, {h}.y
+eq {h}.y, {g}.x, l(4.000000)
+or {h}.x, {h}.x, {h}.y
+eq {h}.y, {g}.x, l(5.000000)
+or {h}.x, {h}.x, {h}.y
+if_nz {h}.x
+sample_d_indexable(texture2darray)(float,float,float,float) {g}.xy, {q}.xyzx, t111.xyzw, s0, {f}.xyxx, {f}.zwzz
+mad {g}.xy, {g}.xyxx, l(2.007874, 2.007874, 0.000000, 0.000000), l(-1.007874, -1.007874, 0.000000, 0.000000)
+mul {h}.x, {s}.x, {g}.x
+mad {h}.x, {t}.x, {g}.y, {h}.x
+mul {h}.y, {s}.x, {g}.y
+mad {h}.y, -{t}.x, {g}.x, {h}.y
+mad {j}.xy, {h}.xyxx, {u}.xxxx, {j}.xyxx
+endif
 add {h}.x, {a}.z, -{n}.y
 add {h}.y, {a}.w, -{o}.y
 mul {h}.z, {s}.y, {h}.x
@@ -3655,6 +4007,24 @@ mul {f}.w, {t}.y, {d}.z
 mad {f}.w, {s}.y, {d}.w, {f}.w
 sample_d_indexable(texture2darray)(float,float,float,float) {g}.w, {q}.xyzx, t113.xyxy, s0, {f}.xyxx, {f}.zwzz
 mad {e}.w, {g}.w, {v}.y, {e}.w
+ld_indexable(texture1d)(float,float,float,float) {g}.xyzw, l(514, 0, 0, 0), t120.xyzw
+round_ne {g}.x, {g}.x
+mov {h}.x, l(0)
+eq {h}.y, {g}.x, l(1.000000)
+or {h}.x, {h}.x, {h}.y
+eq {h}.y, {g}.x, l(4.000000)
+or {h}.x, {h}.x, {h}.y
+eq {h}.y, {g}.x, l(5.000000)
+or {h}.x, {h}.x, {h}.y
+if_nz {h}.x
+sample_d_indexable(texture2darray)(float,float,float,float) {g}.xy, {q}.xyzx, t111.xyzw, s0, {f}.xyxx, {f}.zwzz
+mad {g}.xy, {g}.xyxx, l(2.007874, 2.007874, 0.000000, 0.000000), l(-1.007874, -1.007874, 0.000000, 0.000000)
+mul {h}.x, {s}.y, {g}.x
+mad {h}.x, {t}.y, {g}.y, {h}.x
+mul {h}.y, {s}.y, {g}.y
+mad {h}.y, -{t}.y, {g}.x, {h}.y
+mad {j}.xy, {h}.xyxx, {u}.yyyy, {j}.xyxx
+endif
 add {h}.x, {a}.z, -{n}.z
 add {h}.y, {a}.w, -{o}.z
 mul {h}.z, {s}.z, {h}.x
@@ -3674,6 +4044,44 @@ mul {f}.w, {t}.z, {d}.z
 mad {f}.w, {s}.z, {d}.w, {f}.w
 sample_d_indexable(texture2darray)(float,float,float,float) {g}.w, {q}.xyzx, t113.xyxy, s0, {f}.xyxx, {f}.zwzz
 mad {e}.w, {g}.w, {v}.z, {e}.w
+ld_indexable(texture1d)(float,float,float,float) {g}.xyzw, l(514, 0, 0, 0), t120.xyzw
+round_ne {g}.x, {g}.x
+mov {h}.x, l(0)
+eq {h}.y, {g}.x, l(1.000000)
+or {h}.x, {h}.x, {h}.y
+eq {h}.y, {g}.x, l(4.000000)
+or {h}.x, {h}.x, {h}.y
+eq {h}.y, {g}.x, l(5.000000)
+or {h}.x, {h}.x, {h}.y
+if_nz {h}.x
+sample_d_indexable(texture2darray)(float,float,float,float) {g}.xy, {q}.xyzx, t111.xyzw, s0, {f}.xyxx, {f}.zwzz
+mad {g}.xy, {g}.xyxx, l(2.007874, 2.007874, 0.000000, 0.000000), l(-1.007874, -1.007874, 0.000000, 0.000000)
+mul {h}.x, {s}.z, {g}.x
+mad {h}.x, {t}.z, {g}.y, {h}.x
+mul {h}.y, {s}.z, {g}.y
+mad {h}.y, -{t}.z, {g}.x, {h}.y
+mad {j}.xy, {h}.xyxx, {u}.zzzz, {j}.xyxx
+endif
+div {j}.z, cb2[0].x, {b}.w
+mul {j}.z, {j}.z, {i}.z
+ld_indexable(texture1d)(float,float,float,float) {g}.xyzw, l(514, 0, 0, 0), t120.xyzw
+round_ne {g}.x, {g}.x
+mov {h}.x, l(0)
+eq {h}.y, {g}.x, l(1.000000)
+and {h}.y, {h}.y, l(1.000000)
+add {h}.x, {h}.x, {h}.y
+eq {h}.y, {g}.x, l(4.000000)
+and {h}.y, {h}.y, l(0.500000)
+add {h}.x, {h}.x, {h}.y
+eq {h}.y, {g}.x, l(5.000000)
+and {h}.y, {h}.y, l(1.000000)
+add {h}.x, {h}.x, {h}.y
+mul {j}.z, {j}.z, {h}.x
+mul {j}.xy, {j}.xyxx, {j}.zzzz
+mad {i}.x, {j}.x, {d}.x, {i}.x
+mad {i}.x, {j}.y, {d}.y, {i}.x
+mad {i}.y, {j}.x, {d}.z, {i}.y
+mad {i}.y, {j}.y, {d}.w, {i}.y
 ld_indexable(texture1d)(float,float,float,float) {j}.xyzw, l(514, 0, 0, 0), t120.xyzw
 ge {f}.x, {j}.x, l(1.500000)
 lt {f}.y, {j}.x, l(3.500000)
@@ -3888,6 +4296,82 @@ mad {i}.x, {j}.y, {d}.x, {i}.x
 mad {i}.x, {j}.z, {d}.y, {i}.x
 mad {i}.y, {j}.y, {d}.z, {i}.y
 mad {i}.y, {j}.z, {d}.w, {i}.y
+lt {g}.z, l(0.000000), {y}.w
+if_nz {g}.z
+  ge {g}.x, {u}.x, {u}.y
+  ge {g}.y, {u}.x, {u}.z
+  and {g}.x, {g}.x, {g}.y
+  ge {g}.y, {u}.y, {u}.z
+  movc {h}.x, {g}.y, {n}.y, {n}.z
+  movc {h}.x, {g}.x, {n}.x, {h}.x
+  movc {h}.y, {g}.y, {o}.y, {o}.z
+  movc {h}.y, {g}.x, {o}.x, {h}.y
+  movc {h}.z, {g}.y, {p}.y, {p}.z
+  movc {h}.z, {g}.x, {p}.x, {h}.z
+  movc {h}.w, {g}.y, {r}.y, {r}.z
+  movc {h}.w, {g}.x, {r}.x, {h}.w
+  movc {j}.x, {g}.y, {s}.y, {s}.z
+  movc {j}.x, {g}.x, {s}.x, {j}.x
+  movc {j}.y, {g}.y, {t}.y, {t}.z
+  movc {j}.y, {g}.x, {t}.x, {j}.y
+  add {f}.xy, {a}.zwzz, -{h}.xyxx
+  mul {w}.x, {j}.x, {f}.x
+  mad {w}.x, -{j}.y, {f}.y, {w}.x
+  add {w}.x, {w}.x, {h}.z
+  mul {w}.y, {j}.y, {f}.x
+  mad {w}.y, {j}.x, {f}.y, {w}.y
+  add {w}.y, {w}.y, {h}.w
+  mul {f}.xy, {y}.xxxx, {d}.xyxx
+  mad {f}.xy, {y}.yyyy, {d}.zwzz, {f}.xyxx
+  mul {w}.z, {j}.x, {f}.x
+  mad {w}.z, -{j}.y, {f}.y, {w}.z
+  mul {w}.w, {j}.y, {f}.x
+  mad {w}.w, {j}.x, {f}.y, {w}.w
+  div {j}.z, cb2[0].x, {k}.w
+  mul {j}.z, {j}.z, {k}.z
+  dp2 {j}.w, {w}.zwzz, {w}.zwzz
+  sqrt {j}.w, {j}.w
+  mul {j}.w, {j}.w, l(1024.000000)
+  max {j}.w, {j}.w, l(0.000001)
+  log {j}.w, {j}.w
+  mov {f}.z, l(0.000000)
+  mad {f}.xy, {w}.zwzz, l(0.010000, 0.010000, 0.000000, 0.000000), {w}.xyxx
+  frc {q}.xy, {f}.xyxx
+  add {f}.w, {j}.w, l(-5.643856)
+  max {f}.w, {f}.w, l(0.000000)
+  sample_l_indexable(texture2darray)(float,float,float,float) {g}.xy, {q}.xyzx, t112.xyxx, s0, {f}.w
+  mad {g}.xy, {g}.xyxx, l(2.007874, 2.007874, 0.000000, 0.000000), l(-1.007874, -1.007874, 0.000000, 0.000000)
+  dp2 {g}.z, {g}.xyxx, {w}.zwzz
+  mad {f}.z, {g}.z, l(0.020000), {f}.z
+  mad {l}.x, {f}.z, {j}.z, {l}.x
+  mad {f}.xy, {w}.zwzz, l(0.040000, 0.040000, 0.000000, 0.000000), {w}.xyxx
+  frc {q}.xy, {f}.xyxx
+  add {f}.w, {j}.w, l(-4.643856)
+  max {f}.w, {f}.w, l(0.000000)
+  sample_l_indexable(texture2darray)(float,float,float,float) {g}.xy, {q}.xyzx, t112.xyxx, s0, {f}.w
+  mad {g}.xy, {g}.xyxx, l(2.007874, 2.007874, 0.000000, 0.000000), l(-1.007874, -1.007874, 0.000000, 0.000000)
+  dp2 {g}.z, {g}.xyxx, {w}.zwzz
+  mad {f}.z, {g}.z, l(0.040000), {f}.z
+  mad {l}.y, {f}.z, {j}.z, {l}.y
+  mad {f}.xy, {w}.zwzz, l(0.120000, 0.120000, 0.000000, 0.000000), {w}.xyxx
+  frc {q}.xy, {f}.xyxx
+  add {f}.w, {j}.w, l(-3.058894)
+  max {f}.w, {f}.w, l(0.000000)
+  sample_l_indexable(texture2darray)(float,float,float,float) {g}.xy, {q}.xyzx, t112.xyxx, s0, {f}.w
+  mad {g}.xy, {g}.xyxx, l(2.007874, 2.007874, 0.000000, 0.000000), l(-1.007874, -1.007874, 0.000000, 0.000000)
+  dp2 {g}.z, {g}.xyxx, {w}.zwzz
+  mad {f}.z, {g}.z, l(0.120000), {f}.z
+  mad {l}.z, {f}.z, {j}.z, {l}.z
+  mad {f}.xy, {w}.zwzz, l(0.360000, 0.360000, 0.000000, 0.000000), {w}.xyxx
+  frc {q}.xy, {f}.xyxx
+  add {f}.w, {j}.w, l(-1.473931)
+  max {f}.w, {f}.w, l(0.000000)
+  sample_l_indexable(texture2darray)(float,float,float,float) {g}.xy, {q}.xyzx, t112.xyxx, s0, {f}.w
+  mad {g}.xy, {g}.xyxx, l(2.007874, 2.007874, 0.000000, 0.000000), l(-1.007874, -1.007874, 0.000000, 0.000000)
+  dp2 {g}.z, {g}.xyxx, {w}.zwzz
+  mad {f}.z, {g}.z, l(0.360000), {f}.z
+  mad {l}.w, {f}.z, {j}.z, {l}.w
+endif
 mul {k}.w, {a}.y, l(0.090909)
 round_ne {k}.w, {k}.w
 max {k}.w, {k}.w, l(1.000000)
@@ -4078,6 +4562,91 @@ mad {i}.x, {j}.y, {d}.x, {i}.x
 mad {i}.x, {j}.z, {d}.y, {i}.x
 mad {i}.y, {j}.y, {d}.z, {i}.y
 mad {i}.y, {j}.z, {d}.w, {i}.y
+lt {g}.z, l(0.000000), {y}.w
+if_nz {g}.z
+  ge {g}.x, {u}.x, {u}.y
+  ge {g}.y, {u}.x, {u}.z
+  and {g}.x, {g}.x, {g}.y
+  ge {g}.y, {u}.y, {u}.z
+  movc {h}.x, {g}.y, {n}.y, {n}.z
+  movc {h}.x, {g}.x, {n}.x, {h}.x
+  movc {h}.y, {g}.y, {o}.y, {o}.z
+  movc {h}.y, {g}.x, {o}.x, {h}.y
+  movc {h}.z, {g}.y, {p}.y, {p}.z
+  movc {h}.z, {g}.x, {p}.x, {h}.z
+  movc {h}.w, {g}.y, {r}.y, {r}.z
+  movc {h}.w, {g}.x, {r}.x, {h}.w
+  movc {j}.x, {g}.y, {s}.y, {s}.z
+  movc {j}.x, {g}.x, {s}.x, {j}.x
+  movc {j}.y, {g}.y, {t}.y, {t}.z
+  movc {j}.y, {g}.x, {t}.x, {j}.y
+  add {f}.xy, {a}.zwzz, -{h}.xyxx
+  mul {w}.x, {j}.x, {f}.x
+  mad {w}.x, -{j}.y, {f}.y, {w}.x
+  add {w}.x, {w}.x, {h}.z
+  mul {w}.y, {j}.y, {f}.x
+  mad {w}.y, {j}.x, {f}.y, {w}.y
+  add {w}.y, {w}.y, {h}.w
+  mul {f}.xy, {y}.xxxx, {d}.xyxx
+  mad {f}.xy, {y}.yyyy, {d}.zwzz, {f}.xyxx
+  mul {w}.z, {j}.x, {f}.x
+  mad {w}.z, -{j}.y, {f}.y, {w}.z
+  mul {w}.w, {j}.y, {f}.x
+  mad {w}.w, {j}.x, {f}.y, {w}.w
+  div {j}.z, cb2[0].x, {k}.w
+  mul {j}.z, {j}.z, {k}.z
+  dp2 {j}.w, {w}.zwzz, {w}.zwzz
+  sqrt {j}.w, {j}.w
+  mul {j}.w, {j}.w, l(1024.000000)
+  max {j}.w, {j}.w, l(0.000001)
+  log {j}.w, {j}.w
+  mov {f}.z, l(0.000000)
+  mad {f}.xy, {w}.zwzz, l(0.010000, 0.010000, 0.000000, 0.000000), {w}.xyxx
+  frc {q}.xy, {f}.xyxx
+  add {f}.w, {j}.w, l(-5.643856)
+  max {f}.w, {f}.w, l(0.000000)
+  sample_l_indexable(texture2darray)(float,float,float,float) {g}.xy, {q}.xyzx, t112.xyxx, s0, {f}.w
+  mad {g}.xy, {g}.xyxx, l(2.007874, 2.007874, 0.000000, 0.000000), l(-1.007874, -1.007874, 0.000000, 0.000000)
+  dp2 {g}.z, {g}.xyxx, {w}.zwzz
+  mad {f}.z, {g}.z, l(0.020000), {f}.z
+  mad {l}.x, {f}.z, {j}.z, {l}.x
+  mad {f}.xy, {w}.zwzz, l(0.040000, 0.040000, 0.000000, 0.000000), {w}.xyxx
+  frc {q}.xy, {f}.xyxx
+  add {f}.w, {j}.w, l(-4.643856)
+  max {f}.w, {f}.w, l(0.000000)
+  sample_l_indexable(texture2darray)(float,float,float,float) {g}.xy, {q}.xyzx, t112.xyxx, s0, {f}.w
+  mad {g}.xy, {g}.xyxx, l(2.007874, 2.007874, 0.000000, 0.000000), l(-1.007874, -1.007874, 0.000000, 0.000000)
+  dp2 {g}.z, {g}.xyxx, {w}.zwzz
+  mad {f}.z, {g}.z, l(0.040000), {f}.z
+  mad {l}.y, {f}.z, {j}.z, {l}.y
+  mad {f}.xy, {w}.zwzz, l(0.120000, 0.120000, 0.000000, 0.000000), {w}.xyxx
+  frc {q}.xy, {f}.xyxx
+  add {f}.w, {j}.w, l(-3.058894)
+  max {f}.w, {f}.w, l(0.000000)
+  sample_l_indexable(texture2darray)(float,float,float,float) {g}.xy, {q}.xyzx, t112.xyxx, s0, {f}.w
+  mad {g}.xy, {g}.xyxx, l(2.007874, 2.007874, 0.000000, 0.000000), l(-1.007874, -1.007874, 0.000000, 0.000000)
+  dp2 {g}.z, {g}.xyxx, {w}.zwzz
+  mad {f}.z, {g}.z, l(0.120000), {f}.z
+  mad {l}.z, {f}.z, {j}.z, {l}.z
+  mad {f}.xy, {w}.zwzz, l(0.360000, 0.360000, 0.000000, 0.000000), {w}.xyxx
+  frc {q}.xy, {f}.xyxx
+  add {f}.w, {j}.w, l(-1.473931)
+  max {f}.w, {f}.w, l(0.000000)
+  sample_l_indexable(texture2darray)(float,float,float,float) {g}.xy, {q}.xyzx, t112.xyxx, s0, {f}.w
+  mad {g}.xy, {g}.xyxx, l(2.007874, 2.007874, 0.000000, 0.000000), l(-1.007874, -1.007874, 0.000000, 0.000000)
+  dp2 {g}.z, {g}.xyxx, {w}.zwzz
+  mad {f}.z, {g}.z, l(0.360000), {f}.z
+  mad {l}.w, {f}.z, {j}.z, {l}.w
+endif
+lt {h}.x, l(0.000000), {c}.z
+movc {h}.x, {h}.x, {c}.z, l(1.000000)
+mul {g}.xyzw, {l}.xyzw, {h}.xxxx
+mad {g}.xyzw, {y}.zzzz, l(-0.020000, -0.060000, -0.180000, -0.540000), {g}.xyzw
+mul_sat {g}.xyzw, {g}.xyzw, l(1000.000000, 333.333333, 111.111111, 37.037037)
+max {g}.xy, {g}.xyxx, {g}.zwzz
+max {g}.x, {g}.x, {g}.y
+mul {g}.x, {g}.x, {y}.w
+mad {z}.z, {g}.x, l(1.555556), {z}.z
 ld_indexable(texture1d)(float,float,float,float) {j}.xyzw, l(514, 0, 0, 0), t120.xyzw
 ge {f}.x, {j}.x, l(1.500000)
 lt {f}.y, {j}.x, l(3.500000)
@@ -4670,6 +5239,10 @@ deriv_rtx_fine {b}.y, {j}.x
 deriv_rty_fine {b}.z, {j}.x
 add {b}.y, {b}.y, {i}.z
 add {b}.z, {b}.z, {i}.w
+deriv_rtx_fine {A}.y, {A}.x
+deriv_rty_fine {A}.z, {A}.x
+add {b}.y, {b}.y, {A}.y
+add {b}.z, {b}.z, {A}.z
 mul {b}.yz, {b}.xyzx, {j}.wwww
 mul {i}.xy, {i}.xyxx, {v}.yyyy
 add {i}.xy, {i}.xyxx, {b}.yzyy
@@ -4704,6 +5277,40 @@ mul {k}.x, {k}.x, {k}.z
 mul {k}.x, {k}.x, {v}.y
 mad {a}.x, {k}.x, l(0.900000), {a}.x
 add {a}.x, {a}.x, {v}.x
+// EDCAS detail surface: {x}.x the occlusion, {x}.y the roughness, {x}.z where it is lowered
+ld_indexable(texture1d)(float,float,float,float) {b}.xyzw, l(627, 0, 0, 0), t120.xyzw
+eq {d}.xy, {b}.xyxx, l(0.000000, 0.000000, 0.000000, 0.000000)
+movc {b}.xy, {d}.xyxx, l(1.000000, 1.000000, 0.000000, 0.000000), {b}.xyxx
+max {b}.xy, {b}.xyxx, l(0.000000, 0.000000, 0.000000, 0.000000)
+lt {b}.w, l(0.000000), {c}.x
+movc {b}.w, {b}.w, {c}.x, l(1.000000)
+min {b}.w, {b}.w, l(1.000000)
+mul {b}.xy, {b}.xyxx, {b}.wwww
+dp3 {d}.x, {e}.yzwy, l(0.900000, 0.300000, 0.200000, 0.000000)
+mad {d}.x, {k}.x, l(0.900000), {d}.x
+mad_sat {d}.x, {d}.x, l(-3.000000), l(0.000000)
+mul {d}.x, {d}.x, {b}.x
+mad {x}.x, {d}.x, l(-0.500000), l(1.000000)
+max {x}.x, {x}.x, l(0.000000)
+mad_sat {d}.y, |{k}.x|, l(4.000000), l(0.000000)
+round_ne {d}.z, {q}.z
+mov {d}.w, l(0)
+eq {b}.z, {d}.z, l(0.000000)
+and {b}.z, {b}.z, l(0.200000)
+add {d}.w, {d}.w, {b}.z
+eq {b}.z, {d}.z, l(1.000000)
+and {b}.z, {b}.z, l(0.300000)
+add {d}.w, {d}.w, {b}.z
+eq {b}.z, {d}.z, l(4.000000)
+and {b}.z, {b}.z, l(0.300000)
+add {d}.w, {d}.w, {b}.z
+eq {b}.z, {d}.z, l(5.000000)
+and {b}.z, {b}.z, l(0.400000)
+add {d}.w, {d}.w, {b}.z
+mul {d}.y, {d}.y, {d}.w
+mul {d}.y, {d}.y, {b}.y
+mad_sat {x}.y, {d}.y, l(-1.000000), l(1.000000)
+lt {x}.z, {x}.y, l(0.999000)
 lt {a}.y, l(0.000000), {c}.x
 movc {a}.y, {a}.y, {c}.x, l(1.000000)
 mad {a}.x, {a}.x, {a}.y, l(1.000000)
@@ -4725,8 +5332,8 @@ add {d}.xyz, -{src}.xyzx, l(1.000000, 1.000000, 1.000000, 0.000000)
 mad {d}.xyz, {d}.xyzx, {j}.zzzz, {src}.xyzx
 mad {e}.xyz, {j}.yyyy, l(-0.450000, -0.240000, 0.000000, 0.000000), l(1.000000, 1.000000, 1.000000, 0.000000)
 mul {e}.xyz, {e}.xyzx, {src}.xyzx
-mad_sat {b}.w, {k}.w, l(5.000000), l(-1.750000)
-mad {b}.xyz, {b}.wwww, l(-0.840000, -0.760000, -0.680000, 0.000000), l(1.000000, 1.000000, 1.000000, 0.000000)
+mad_sat {b}.w, {k}.w, l(5.000000), l(-0.000000)
+mad {b}.xyz, {b}.wwww, l(-0.700000, -0.580000, -0.450000, 0.000000), l(1.000000, 1.000000, 1.000000, 0.000000)
 mul {e}.xyz, {e}.xyzx, {b}.xyzx
 add {d}.xyz, {d}.xyzx, -{e}.xyzx
 mad {e}.xyz, {d}.xyzx, {m}.xxxx, {e}.xyzx
@@ -4772,6 +5379,32 @@ lt {b}.y, l(0.000000), {a}.w
 rsq {a}.w, {a}.w
 mul {h}.xyz, {h}.xyzx, {a}.wwww
 movc {normal}.xyz, {b}.yyyy, {h}.xyzx, {normal}.xyzx
+ld_indexable(texture1d)(float,float,float,float) {j}.xyzw, l(627, 0, 0, 0), t120.xyzw
+eq {b}.x, {j}.w, l(0.000000)
+movc {j}.w, {b}.x, l(1.000000), {j}.w
+max {j}.w, {j}.w, l(0.000000)
+mul {j}.w, {j}.w, {m}.x
+mul {j}.w, {j}.w, {m}.y
+min {j}.w, {j}.w, l(1.000000)
+dp3 {b}.x, cb11[42].xyzx, cb11[42].xyzx
+lt {b}.y, l(0.500000), {b}.x
+and {j}.w, {j}.w, {b}.y
+dp3 {b}.x, {g}.xyzx, {g}.xyzx
+rsq {b}.x, {b}.x
+dp3 {b}.y, {g}.xyzx, -cb11[42].xyzx
+mul {b}.x, {b}.x, {b}.y
+mad_sat {b}.x, {b}.x, l(10.000000), l(0.500000)
+mul {j}.w, {j}.w, {b}.x
+dp3 {b}.z, {normal}.xyzx, -cb11[42].xyzx
+mul {b}.w, {j}.w, l(0.300000)
+mad {d}.xyz, -cb11[42].xyzx, {b}.wwww, {normal}.xyzx
+dp3 {d}.w, {d}.xyzx, {d}.xyzx
+rsq {d}.w, {d}.w
+mul {normal}.xyz, {d}.xyzx, {d}.wwww
+mad_sat {b}.z, {b}.z, l(-3.000000), l(1.000000)
+mul {b}.z, {b}.z, {j}.w
+mad {d}.xyz, {b}.zzzz, l(-0.220000, -0.100000, 0.000000, 0.000000), l(1.000000, 1.000000, 1.000000, 0.000000)
+mul {src}.xyz, {src}.xyzx, {d}.xyzx
 exp {a}.x, cb2[32].w
 div {a}.y, cb2[0].x, {a}.x
 mul {a}.y, {a}.y, l(0.125000)
@@ -4804,4 +5437,5 @@ eq {j}.w, {c}.y, l(10.000000)
 movc {src}.xyz, {j}.wwww, {z}.zzzz, {src}.xyzx
 else
 mov {m}.x, l(0.000000)
+mov {x}.xyzw, l(1.000000, 1.000000, 0, 0)
 endif

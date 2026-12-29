@@ -78,6 +78,8 @@ pub enum Moment {
     Sampled(String),
     /// A new entry in the codex: what of, in English.
     Codex(String),
+    /// A planet with several kinds of life is left: its name, and what was done there in words.
+    Visited { body: String, done: String },
     // The work of the other trades ([`super::work`]). Sums are credits, and of the whole stop.
     /// What was bought was sold: the profit.
     Sold(i64),
@@ -235,6 +237,46 @@ struct Here {
     scanned: HashSet<i64>,
     new: HashSet<i64>,
     unmapped: HashSet<i64>,
+    /// The bodies nobody had mapped before the commander did.
+    first_maps: HashSet<i64>,
+    /// The bodies with [`LIFE_FIND`] kinds of life or more: name and kinds.
+    life: HashMap<i64, (String, u32)>,
+    /// What was done on them, and on which one the commander is at work.
+    visits: HashMap<i64, Visit>,
+    on: Option<i64>,
+}
+
+/// What was done on a planet with life, over all landings there.
+#[derive(Clone, Default)]
+struct Visit {
+    sampled: HashSet<String>,
+    codex: u32,
+    /// Something came on top since it was last told of, and whether it ever was.
+    news: bool,
+    told: bool,
+}
+
+impl Visit {
+    /// "a first map, 4 of 5 kinds of life sampled, 2 new codex entries".
+    fn in_words(&self, kinds: u32, first_map: bool) -> String {
+        let mut parts = Vec::new();
+        if first_map {
+            parts.push("a first map".to_string());
+        }
+        match self.sampled.len() as u32 {
+            0 => {}
+            2 if kinds == 2 => parts.push("both kinds of life sampled".to_string()),
+            n if n == kinds => parts.push(format!("all {n} kinds of life sampled")),
+            n if n < kinds => parts.push(format!("{n} of {kinds} kinds of life sampled")),
+            n => parts.push(format!("{n} species sampled")),
+        }
+        match self.codex {
+            0 => {}
+            1 => parts.push("one new codex entry".to_string()),
+            n => parts.push(format!("{n} new codex entries")),
+        }
+        parts.join(", ")
+    }
 }
 
 /// What a scan measured of a planet, for the lines that name it.
@@ -271,6 +313,13 @@ fn world_value(class: &str, terraformable: bool) -> Option<u32> {
 
 /// So many kinds of life on one body are a find; one kind is on most bodies with any.
 const LIFE_FIND: u32 = 2;
+/// So many are worth more than a terraformable planet: few bodies have them.
+const LIFE_RICH: u32 = 4;
+
+/// What life on a body is worth beside [`world_value`].
+fn life_value(kinds: u32) -> u32 {
+    if kinds >= LIFE_RICH { 22 + kinds.min(7) } else { 10 + kinds }
+}
 
 /// The distances from Sol that count as a record when first passed, in light years. Marks,
 /// not every jump: on the way out each jump would be a record.
@@ -418,6 +467,32 @@ impl Chronicle {
     /// A body's name as a line says it: without its system's, where that is known.
     fn short(&self, body: &str) -> String {
         super::special::body_name(body, if self.here.name.is_empty() { "\0" } else { &self.here.name })
+    }
+
+    /// The commander is at work on a planet with several kinds of life: one summary will tell of it.
+    pub fn is_visiting(&self) -> bool {
+        self.here.on.is_some()
+    }
+
+    /// The commander is at work on this body; `None`: not one a summary is made of.
+    fn works_on(&mut self, v: &Value, body: &str) -> Option<&mut Visit> {
+        let body = v[body].as_i64().filter(|b| v["SystemAddress"].as_i64() == Some(self.here.address) && self.here.life.contains_key(b))?;
+        self.here.on = Some(body);
+        Some(self.here.visits.entry(body).or_default())
+    }
+
+    /// The planet is left behind: what was done there.
+    fn leave(&mut self) {
+        let Some(body) = self.here.on.take() else { return };
+        let Some((name, kinds)) = self.here.life.get(&body).cloned() else { return };
+        let first_map = self.here.first_maps.contains(&body);
+        let Some(visit) = self.here.visits.get_mut(&body).filter(|v| v.news) else { return };
+        visit.news = false;
+        let done = visit.in_words(kinds, first_map && !visit.told);
+        visit.told = true;
+        if self.loaded {
+            self.happened(Moment::Visited { body: self.short(&name), done });
+        }
     }
 
     /// The name of the system the commander is in; empty where it isn't known.
@@ -757,9 +832,15 @@ impl Chronicle {
     fn signals(&mut self, v: &Value) {
         let life: u64 = v["Signals"].as_array().into_iter().flatten().filter(|s| s["Type"].as_str().is_some_and(|t| t.contains("Biological"))).filter_map(|s| s["Count"].as_u64()).sum();
         let life = u32::try_from(life).unwrap_or(u32::MAX);
+        let name = v["BodyName"].as_str().unwrap_or_default();
+        if let Some(body) = v["BodyID"].as_i64().filter(|_| life >= LIFE_FIND) {
+            // The signals of a body may come before the first scan in its system.
+            self.enter(v["SystemAddress"].as_i64().unwrap_or(0), "");
+            self.here.life.insert(body, (name.to_string(), life));
+        }
         if life >= LIFE_FIND && self.loaded {
-            let body = self.short(v["BodyName"].as_str().unwrap_or_default());
-            self.happened(Moment::Find(Find { topic: Topic::Life, body, fact: format!("{life} kinds of life"), value: 10 + life.min(9), more: More::default() }));
+            let body = self.short(name);
+            self.happened(Moment::Find(Find { topic: Topic::Life, body, fact: format!("{life} kinds of life"), value: life_value(life), more: More::default() }));
         }
     }
 }
@@ -797,6 +878,9 @@ impl JournalLog for Chronicle {
         b"\"event\":\"RepairAll\"",
         b"\"event\":\"RepairDrone\"",
         b"\"event\":\"LaunchSRV\"",
+        // The Nomad, a lander; it docks as an SRV does.
+        b"\"event\":\"LaunchVessel\"",
+        b"\"event\":\"StartJump\"",
         b"\"event\":\"DockSRV\"",
         b"\"event\":\"SRVDestroyed\"",
         // How the commander plays ([`super::play`]). Left out for what they cost: `ShipTargeted`,
@@ -901,6 +985,7 @@ impl JournalLog for Chronicle {
             "Location" | "CarrierJump" => {
                 if text("event") == "Location" {
                     self.around.on_foot = yes("OnFoot");
+                    self.in_srv = yes("InSRV");
                 }
                 let first = self.at(v, false);
                 // Where they log in they have been before.
@@ -939,6 +1024,7 @@ impl JournalLog for Chronicle {
                 }
                 let (system, body) = (v["SystemAddress"].as_i64().unwrap_or(0), v["BodyID"].as_i64().unwrap_or(-1));
                 if system == self.here.address && self.here.unmapped.remove(&body) {
+                    self.here.first_maps.insert(body);
                     let probes = u32::try_from(v["ProbesUsed"].as_u64().unwrap_or(0)).unwrap_or(0);
                     let name = self.short(text("BodyName"));
                     if self.loaded && probes > 0 {
@@ -968,10 +1054,16 @@ impl JournalLog for Chronicle {
                     self.happened(Moment::SystemDone { bodies, new });
                 }
             }
-            "ScanOrganic" if text("ScanType") == "Log" => self.met(Met::Genus(text("Genus")), false),
+            "ScanOrganic" if text("ScanType") == "Log" => {
+                self.works_on(v, "Body");
+                self.met(Met::Genus(text("Genus")), false);
+            }
             "ScanOrganic" if text("ScanType") == "Analyse" => {
                 self.leg.sampled += 1;
                 let species = edcas_common::exobiology::species_of_codex(text("Species")).map_or_else(|| text("Species_Localised").to_string(), |s| s.name.clone());
+                if let Some(visit) = self.works_on(v, "Body").filter(|_| !species.is_empty()) {
+                    visit.news |= visit.sampled.insert(species.clone());
+                }
                 if self.loaded && !species.is_empty() {
                     self.happened(Moment::Sampled(species));
                 }
@@ -982,6 +1074,11 @@ impl JournalLog for Chronicle {
                 let species = edcas_common::exobiology::species_of_codex(symbol);
                 let name = species.map(|s| s.name.as_str()).or_else(|| lore::codex_name(symbol));
                 if let Some(name) = name.filter(|_| yes("IsNewEntry")) {
+                    // (From space a planet or a star is an entry too: that is no visit.)
+                    if let Some(visit) = v["Latitude"].is_number().then(|| self.works_on(v, "BodyID")).flatten() {
+                        visit.codex += 1;
+                        visit.news = true;
+                    }
                     self.happened(Moment::Codex(name.to_string()));
                 }
                 self.met(species.map_or(Met::Codex(symbol), |s| Met::Genus(&s.genus)), false);
@@ -1004,7 +1101,12 @@ impl JournalLog for Chronicle {
                 self.live.landings += u64::from(self.loaded);
                 self.first(|r| &mut r.landed, Moment::FirstLanding);
             }
-            "Embark" => self.around.on_foot = false,
+            // Into supercruise or away: the system is still the old one.
+            "StartJump" if !yes("Taxi") => self.leave(),
+            "Embark" => {
+                self.around.on_foot = false;
+                self.in_srv = yes("SRV");
+            }
             "Disembark" => {
                 self.around.on_foot = true;
                 if yes("OnPlanet") {
@@ -1059,6 +1161,7 @@ impl JournalLog for Chronicle {
             "JetConeBoost" if v["BoostValue"].as_f64().unwrap_or(0.0) >= NEUTRON => self.happened(Moment::NeutronBoost),
             "Resurrect" => {
                 self.hull = None;
+                self.here.on = None;
                 if text("Option") == "rebuy" {
                     self.happened(Moment::Rebuy);
                 }
@@ -1081,7 +1184,7 @@ impl JournalLog for Chronicle {
             }
             // How whole it is after a limpet isn't told; the next damage tells.
             "RepairDrone" => self.hull = None,
-            "LaunchSRV" => self.in_srv = true,
+            "LaunchSRV" | "LaunchVessel" => self.in_srv = true,
             "DockSRV" | "SRVDestroyed" => self.in_srv = false,
             _ => {}
         }
@@ -1347,6 +1450,11 @@ pub(super) mod tests {
         assert_eq!(after(&[], &[ship.clone()]).hull(), Some(0.39));
         assert_eq!(after(&[], &[hit(r#""PlayerPilot":true, "Fighter":true"#)]).hull(), None, "the fighter's");
         assert_eq!(after(&[], &[ev(0, "LaunchSRV", ""), ship.clone()]).hull(), None, "the SRV's");
+        let nomad = ev(0, "LaunchVessel", r#""VesselType":"lander01", "PlayerControlled":true"#);
+        assert_eq!(after(&[], &[nomad.clone(), ship.clone()]).hull(), None, "the Nomad's");
+        assert_eq!(after(&[], &[nomad, ev(1, "Disembark", r#""SRV":true"#), ev(2, "Embark", r#""SRV":true"#), ship.clone()]).hull(), None, "the Nomad's after a walk");
+        assert_eq!(after(&[], &[ev(0, "Location", r#""InSRV":true"#), ship.clone()]).hull(), None, "logged in there");
+        assert_eq!(after(&[], &[ev(0, "LaunchVessel", ""), ev(1, "DockSRV", ""), ship.clone()]).hull(), Some(0.39), "back in the ship");
         assert_eq!(after(&[], &[ship.clone(), ev(1, "Repair", r#""Items":[ "Hull", "Wear" ]"#)]).hull(), Some(1.0));
         assert_eq!(after(&[], &[ship.clone(), ev(1, "Repair", r#""Item":"Paint""#)]).hull(), Some(0.39));
         assert_eq!(after(&[], &[ship, ev(1, "RepairAll", "")]).hull(), Some(1.0));
@@ -1427,6 +1535,34 @@ pub(super) mod tests {
         assert_eq!(explored(&[world(3, &[]), signals(1)]), []);
         let life = Moment::Find(Find { topic: Topic::Life, body: "3 a".into(), fact: "2 kinds of life".into(), value: 12, more: More::default() });
         assert_eq!(explored(&[world(3, &[]), signals(2)]), [life]);
+    }
+
+    #[test]
+    fn a_planet_with_life_is_summed_up_when_it_is_left() {
+        let signals = |n: u32| ev(0, "FSSBodySignals", &format!(r#""BodyName":"X 3 a", "BodyID":8, "SystemAddress":42, "Signals":[ {{ "Type":"$SAA_SignalType_Biological;", "Count":{n} }} ]"#));
+        let organic = |kind: &str, species: &str| ev(0, "ScanOrganic", &format!(r#""ScanType":"{kind}", "Species":"{species}", "Species_Localised":"{species}", "SystemAddress":42, "Body":8"#));
+        let codex = |at: &str| ev(0, "CodexEntry", &format!(r#""Name":"$Codex_Ent_Bacterial_01_L_Name;", "SystemAddress":42, "BodyID":8, "IsNewEntry":true{at}"#));
+        let (away, ground) = (ev(9, "StartJump", r#""JumpType":"Supercruise""#), r#", "Latitude":1.5"#);
+        let visited = |live: &[String]| explored(&[&[world(1, &[])], live].concat()).into_iter().filter_map(|m| if let Moment::Visited { body, done } = m { Some((body, done)) } else { None }).collect::<Vec<_>>();
+        let one = |done: &str| ("3 a".to_string(), done.to_string());
+        let work = [signals(2), codex(ground), organic("Log", "A"), organic("Analyse", "A"), away.clone()];
+        assert_eq!(visited(&work), [one("1 of 2 kinds of life sampled, one new codex entry")]);
+        // Back again: only when something came on top, and then all of it but the map.
+        assert_eq!(visited(&[&work[..], &[organic("Log", "B"), away.clone()]].concat()).len(), 1);
+        assert_eq!(visited(&[&work[..], &[organic("Analyse", "B"), away.clone()]].concat())[1], one("both kinds of life sampled, one new codex entry"));
+        // One kind of life, or nothing done, is no summary; nor is an entry made from space.
+        assert_eq!(visited(&[signals(1), organic("Analyse", "A"), away.clone()]), []);
+        assert_eq!(visited(&[signals(2), organic("Log", "A"), away.clone()]), []);
+        assert_eq!(visited(&[signals(2), codex(""), away.clone()]), []);
+        let own = ev(0, "Scan", r#""ScanType":"Detailed", "BodyName":"X 3 a", "BodyID":8, "StarSystem":"X", "SystemAddress":42, "PlanetClass":"Rocky body", "WasDiscovered":true, "WasMapped":false"#);
+        let map = ev(0, "SAAScanComplete", r#""BodyName":"X 3 a", "SystemAddress":42, "BodyID":8, "ProbesUsed":4, "EfficiencyTarget":6"#);
+        assert_eq!(visited(&[own, signals(2), map, organic("Analyse", "A"), away.clone(), organic("Analyse", "B"), away]), [one("a first map, 1 of 2 kinds of life sampled"), one("both kinds of life sampled")]);
+    }
+
+    #[test]
+    fn rich_life_is_worth_more_than_a_terraformable_planet_and_less_than_water() {
+        let (land, water) = (world_value("High metal content body", true).unwrap(), world_value("Water world", false).unwrap());
+        assert!(life_value(3) < land && life_value(4) > land && life_value(40) < water);
     }
 
     #[test]

@@ -31,6 +31,11 @@ cbuffer cb1 : register(b1)
 // passes half the direct view on and scatters the light around it back, about twice what one
 // direction brings (the cockpit's light comes from all round).
 #define FROST_VEIL 1.5
+// By day (see `day` in main): the light around a point at which the night's gains are half gone, and the share
+// of the view thick frost hides then. The scale is Elite's: tried live in low sun at 1, 0.01, 0.001 and 0.00001
+// (target/sheets/n26/k.jpg): flames at 1 and 0.01, a pale veil at 0.001, nearly nothing at 0.00001.
+#define FROST_DAY 0.001
+#define FROST_DAY_COVER 0.35
 
 // The cockpit's light: the picture before the glass, shrunk to a sixteenth and blurred
 // (edcas_cockpit_light.hlsl).
@@ -124,7 +129,19 @@ void main(float3 masks : __USER_KEY_COCKPITGLASSMASKS0,
 	// frame (the 16 x 16 blur mixes the narrow frame with the dark around it); 1, 2, 4 and 8 tried
 	// live, 4 looked right (2026-10-28).
 	float shine = params.y > 0 ? params.y : 4;
-	float3 lit = 0.85 * shine * (frostLight(normal, position) + 0.5 * cockpitLight(screen.xy));
+	// Both gains are the night's: there the frost is lit by a narrow frame in the dark, and four times that and
+	// the view brightened 2.5 times make it show. By day the light around it is the bright picture itself: the
+	// frost stood two to four times as bright as the scene, and under a red star it read as flames along the
+	// canopy's frame (the running game, Antliae Sector TY-S b3-3 1 in low sun inside a cloud, 2026-12-26;
+	// y509 at 1 changed little, the view's gain did it). A diffuser is no brighter than what lights it: as
+	// the light around the point grows (`day`, FROST_DAY its half point on the scene's scale), the gains fall
+	// to 1 and the frost takes FROST_DAY_COVER of the view away, scattering the mean of the picture around it.
+	float3 around = cockpitLight(screen.xy);
+	float day = dot(around, float3(0.2126, 0.7152, 0.0722));
+	day = day / (day + FROST_DAY);
+	shine = lerp(shine, 1, day);
+	float veil = lerp(FROST_VEIL, -FROST_DAY_COVER, day);
+	float3 lit = 0.85 * shine * (frostLight(normal, position) + 0.5 * around);
 
 	// The frost: everything along the frame whose mask is above the front, which moves inwards
 	// as the frost grows; the crystals fray the front and give the frost its grain.
@@ -137,7 +154,7 @@ void main(float3 masks : __USER_KEY_COCKPITGLASSMASKS0,
 	if (edge < front - 0.1) {
 		float mist = contact * 0.04;
 		o0 = float4(lit * mist, 0);
-		glassLight = 1 + FROST_VEIL * mist;
+		glassLight = 1 + veil * mist;
 		if (mist <= 0)
 			discard;
 		return;
@@ -177,7 +194,7 @@ void main(float3 masks : __USER_KEY_COCKPITGLASSMASKS0,
 	// thick frost along the bottom of the frame looked like breaking waves (2026-10-27).
 	float scatter = max(contact * 0.04, cover * (0.25 + 0.4 * crystal) * 0.75);
 	o0 = float4(lit * scatter * float3(0.95, 0.98, 1), 0);
-	glassLight = 1 + FROST_VEIL * scatter * float4(0.95, 0.98, 1, 0);
+	glassLight = 1 + veil * scatter * float4(0.95, 0.98, 1, 0);
 	if (scatter <= 0)
 		discard;
 }

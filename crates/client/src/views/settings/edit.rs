@@ -100,7 +100,7 @@ impl SettingsView {
                         }
                     }
                 }
-                SettingsSection::GameGraphics => match self.row_label(settings).as_deref() {
+                section if section.is_graphics() => match self.row_label(settings).as_deref() {
                     Some("  Tint Strength %") => match value.trim().trim_end_matches('%').trim().parse::<u8>() {
                         Ok(n) if n <= 100 => {
                             settings.game_graphics.ground_tint_strength = n;
@@ -115,7 +115,7 @@ impl SettingsView {
                         }
                         _ => self.feedback = Some("Must be a whole number 0-100".to_string()),
                     },
-                    Some(label @ ("  Cloud Thickness (%)" | "  Cloud Edge Softness (%)" | "  Fog Density (%)" | "  Dust Strength (%)" | "  Detail Strength (%)" | "  Canopy Frost Strength (%)" | "  Lamp Glow in Fog (%)" | "  Star Light Strength (%)")) => {
+                    Some(label @ ("  Cloud Thickness (%)" | "  Cloud Edge Softness (%)" | "  Fog Density (%)" | "  Dust Strength (%)" | "  Dust Height (%)" | "  Dust Between Gusts (%)" | "  Sand Grains (%)" | "  Detail Strength (%)" | "  Canopy Frost Strength (%)" | "  Lamp Glow in Fog (%)" | "  Star Light Strength (%)")) => {
                         match value.trim().trim_end_matches('%').trim().parse::<u16>() {
                             Ok(n) if n <= MAX_LOOK_PERCENT => {
                                 let g = &mut settings.game_graphics;
@@ -126,6 +126,10 @@ impl SettingsView {
                                     "  Lamp Glow in Fog (%)" => g.planet_lamp_glow = n,
                                     "  Star Light Strength (%)" => g.set_star_light_strength(n),
                                     "  Dust Strength (%)" => g.planet_dust_strength = n,
+                                    "  Dust Height (%)" => g.planet_dust_height = n,
+                                    "  Dust Between Gusts (%)" => g.planet_dust_steady = n,
+                                    "  Sand Grains (%)" => g.planet_dust_grains = n,
+                                    "  Aurora Strength (%)" => g.planet_aurora_strength = n,
                                     "  Detail Strength (%)" => g.ground_detail_strength = n,
                                     _ => g.planet_fog_density = n,
                                 }
@@ -339,7 +343,17 @@ impl SettingsView {
                     },
                     Some("Game Folder") => {
                         info!("Updated game folder: '{}'", value.trim());
+                        // The folder named until now keeps nothing of EDCAS's in its dxvk.conf.
+                        let before = crate::ground_tint::game_dir(settings);
                         settings.game_graphics.game_folder = value.trim().to_string();
+                        if let Some(before) = before.filter(|b| crate::ground_tint::game_dir(settings).as_ref() != Some(b)) {
+                            match crate::dxvk_config::sync(&before, false) {
+                                Ok(o) if o.changed() => info!("DXVK setting, the folder before: {}", o.message().0),
+                                Ok(_) => {}
+                                Err(e) => warn!("DXVK setting, the folder before: {e}"),
+                            }
+                        }
+                        self.sync_dxvk(settings);
                     }
                     Some("Graphics Folder") => {
                         info!("Updated game graphics folder: '{}'", value.trim());
@@ -442,7 +456,7 @@ impl SettingsView {
     /// Toggles the boolean setting at the focused section/row.
     pub(super) fn toggle_bool(&mut self, settings: &mut Settings) {
         match self.section {
-            SettingsSection::GameGraphics => match self.row_label(settings).as_deref() {
+            section if section.is_graphics() => match self.row_label(settings).as_deref() {
                 Some("Planet Ground Tint") => {
                     let g = &mut settings.game_graphics;
                     g.ground_tint = !g.ground_tint;
@@ -473,10 +487,26 @@ impl SettingsView {
                     g.planet_fog = !g.planet_fog;
                     info!("Toggled planet ground fog: {}", g.planet_fog);
                 }
+                Some("Aurora") => {
+                    let g = &mut settings.game_graphics;
+                    g.planet_aurora = !g.planet_aurora;
+                    info!("Toggled the aurora: {}", g.planet_aurora);
+                }
                 Some("Wind-blown Dust") => {
                     let g = &mut settings.game_graphics;
                     g.planet_dust = !g.planet_dust;
                     info!("Toggled wind-blown dust: {}", g.planet_dust);
+                }
+                Some(crate::thread_placement::LABEL) => {
+                    let g = &mut settings.game_graphics;
+                    g.thread_placement = !g.thread_placement;
+                    info!("Toggled the thread placement: {}", g.thread_placement);
+                }
+                Some(crate::dxvk_config::LABEL) => {
+                    let g = &mut settings.game_graphics;
+                    g.dxvk_cached_buffers = !g.dxvk_cached_buffers;
+                    info!("Toggled DXVK's faster buffer reads: {}", g.dxvk_cached_buffers);
+                    self.sync_dxvk(settings);
                 }
                 Some("Canopy Frost") => {
                     let g = &mut settings.game_graphics;
@@ -545,6 +575,11 @@ impl SettingsView {
                     let g = &mut settings.game_graphics;
                     g.star_light_rainbow = !g.star_light_rainbow;
                     info!("Toggled witch space rainbow: {}", g.star_light_rainbow);
+                }
+                Some("Atmosphere in Analysis Mode") => {
+                    let g = &mut settings.game_graphics;
+                    g.analysis_air = !g.analysis_air;
+                    info!("Toggled atmosphere in analysis mode: {}", g.analysis_air);
                 }
                 Some("Black Hole Lens and Disc") => {
                     let g = &mut settings.game_graphics;

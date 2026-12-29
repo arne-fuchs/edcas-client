@@ -124,6 +124,7 @@ pub(super) fn load_previous_scans_for_system(
                         surface_temperature: 0.0,
                         surface_gravity: 0.0,
                         tidal_lock: false,
+                        rotation_period: 0.0,
                         volcanism: String::new(),
                         atmosphere: String::new(),
                         terraform_state: String::new(),

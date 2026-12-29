@@ -73,6 +73,17 @@ pub fn star_light(asm: &str, source: &str) -> Result<String, String> {
     let screen = source == "cb2[40]" && lines.iter().any(|l| l == "dcl_input_ps linear v0.xy");
     let mut block = tint_block(&reg, &clock, screen.then_some("v0"));
     block.push(format!("mul {reg}.xyz, {reg}.xyzx, {source}.xyzx"));
+    // The sky pass keeps its air in analysis mode (air_block).
+    if source == "cb1[8]" {
+        let read = format!(", {AIR_STRENGTH}");
+        let air: Vec<usize> = lines.iter().enumerate().filter(|(_, l)| l.ends_with(&read)).map(|(i, _)| i).collect();
+        for &i in &air {
+            lines[i] = lines[i].replace(AIR_STRENGTH, &format!("{reg}.w"));
+        }
+        if !air.is_empty() {
+            block.extend(air_block(&reg, &clock));
+        }
+    }
     // And the sun pass takes the sun off the ground it has set on (sunset_block).
     // And the clouds' shadow off what lies under them (cloud_block).
     if screen {
@@ -97,6 +108,21 @@ pub fn star_light(asm: &str, source: &str) -> Result<String, String> {
     let last_buffer = lines.iter().rposition(|l| l.starts_with("dcl_constantbuffer ")).expect("checked above");
     lines.insert(last_buffer + 1, &decl);
     Ok(lines.join("\n"))
+}
+
+/// The strength of the air's light in the sky pass: Elite multiplies all of it by this, 0.7 in combat mode and 0 in
+/// analysis mode, where the air is drawn all the same and black (ed_frame22740, ed_frame25605, 2026-12-29).
+pub(super) const AIR_STRENGTH: &str = "cb1[24].x";
+
+/// The strength of the air's light in `reg.w`: Elite's, but at least `y527` ([`crate::ground_tint::AIR_KEPT`] with the
+/// player's switch on; 0, the row unset, leaves Elite's). `clock` is scratch, and `reg.w` is free behind the tint.
+/// Port of `star_light.air_block`.
+pub(super) fn air_block(reg: &str, clock: &str) -> Vec<String> {
+    vec![
+        "// EDCAS air in analysis mode: y527 the least strength of the air's light (0 = Elite's, which is 0 there)".to_string(),
+        format!("ld_indexable(texture1d)(float,float,float,float) {clock}.x, l(527, 0, 0, 0), t120.yxxx"),
+        format!("max {reg}.w, {clock}.x, {AIR_STRENGTH}"),
+    ]
 }
 
 /// The declarations of the two textures of ours the sun pass reads: the terrain mask (t118: `edcas.ini`
@@ -576,7 +602,7 @@ pub fn gloss(asm: &str) -> Result<String, String> {
         is_register(r).then(|| r.to_string())
     });
     // The normal's encoding (its register is the world normal, which the sparkle changes).
-    let (Some((temps_line, n)), Some(rough), Some((encode_line, normal)), true) = (dcl_temps(&lines), rough, encode_of(&lines), asm.contains("t120")) else {
+    let (Some((_, n)), Some(rough), Some((_, normal)), true) = (dcl_temps(&lines), rough, encode_of(&lines), asm.contains("t120")) else {
         return Err(UNKNOWN.into());
     };
     // The ground colour (after the tint), which the debug views paint.
@@ -584,11 +610,36 @@ pub fn gloss(asm: &str) -> Result<String, String> {
         return Err("gloss: the move of the ground colour into o1 is missing".into());
     };
     let r = |m: u32| format!("r{}", n + m);
-    let (a, b, c, d, e, f, g, h, i) = (r(0), r(1), r(2), r(3), r(4), r(5), r(6), r(7), r(8));
+    let (a, b, c, d, e, f, g, h, i, o) = (r(0), r(1), r(2), r(3), r(4), r(5), r(6), r(7), r(8), r(9));
     // The snow crust (the detail's mask, the register its comment line names) is matte: the broad gloss (the sheen lobe)
     // only where the ice is polished, its weight in b.z; the sparkle's glints (a.x: strength and ice types) are not times 1 - mask.
     let crust = lines.iter().find_map(|l| l.strip_prefix("// EDCAS crust mask: ")?.strip_suffix(".x").filter(|r| is_register(r)).map(str::to_string));
     let crust_lines: Vec<String> = crust.map(|r| vec![format!("add {b}.y, -{r}.x, l(1.000000)"), format!("mul {b}.z, {a}.x, {b}.y")]).unwrap_or_else(|| vec![format!("mov {b}.z, {a}.x")]);
+    // The detail's surface (its comment line names the register; `ground_tint.py` OCCLUSION, STONE_SMOOTH): the
+    // roughness's factor on what the game and the ice gloss made, and the occlusion's on `o2.w`, wherever the
+    // shader writes that: the component the whole move takes for it (`z` when the move is `.xywz`), or, in the
+    // shader that writes `o2.w` itself long before the detail, the product kept in `o.x` and written by the block.
+    let surface = lines.iter().find_map(|l| l.strip_prefix("// EDCAS detail surface: ")?.split_once(".x the occlusion").map(|(r, _)| r).filter(|r| is_register(r)).map(str::to_string));
+    let mut own_occlusion = false;
+    if let Some(x) = &surface {
+        let whole = lines.iter().position(|l| {
+            l.strip_prefix("mov o2.xyzw, ").and_then(|r| r.strip_suffix(".xyzw").or_else(|| r.strip_suffix(".xywz"))).is_some_and(is_register)
+        });
+        let own = lines.iter().position(|l| l.strip_prefix("mul o2.w, ").is_some_and(|rest| rest.split(", ").count() == 2 && rest.split(", ").all(|t| t.split_once('.').is_some_and(|(r, c)| is_register(r) && c.len() == 1))));
+        match (whole, own) {
+            (Some(at), _) => {
+                let reg = lines[at]["mov o2.xyzw, ".len()..].split('.').next().unwrap_or_default().to_string();
+                let c = if lines[at].ends_with(".xywz") { 'z' } else { 'w' };
+                lines.insert(at, format!("mul {reg}.{c}, {reg}.{c}, {x}.x"));
+            }
+            (None, Some(at)) => {
+                lines[at] = format!("mul {o}.x, {}", &lines[at]["mul o2.w, ".len()..]);
+                own_occlusion = true;
+            }
+            _ => return Err("gloss: no write of the occlusion o2.w that it knows; the game may have changed the shader".into()),
+        }
+    }
+    let (Some((temps_line, _)), Some((encode_line, _))) = (dcl_temps(&lines), encode_of(&lines)) else { return Err(UNKNOWN.into()) };
     let (game, dest) = match copy {
         Some(r) => (r.clone(), format!("{r}.xy")),
         None => {
@@ -626,6 +677,7 @@ pub fn gloss(asm: &str) -> Result<String, String> {
         format!("movc {a}.y, {b}.y, l({ICE_ROUGHNESS:.6}), {a}.y"),
         format!("add {b}.x, {a}.y, -{rough}.w"),
         format!("mad {b}.x, {b}.z, {b}.x, {rough}.w"),
+        "@roughness".to_string(),
         "@sparkle".to_string(),
         format!("mov {a}.x, {b}.z"),
         // Specular anti-aliasing (ground_tint.py `specular_aa`, SPEC_AA_*, client 0.43.207): the roughness widened by the spread of the normal
@@ -641,6 +693,7 @@ pub fn gloss(asm: &str) -> Result<String, String> {
         format!("ge {f}.y, {f}.x, l(1.500000)"),
         format!("lt {f}.z, {f}.x, l(3.500000)"),
         format!("and {f}.y, {f}.y, {f}.z"),
+        "@lowered".to_string(),
         format!("and {e}.x, {e}.x, {f}.y"),
         format!("mul {e}.y, {b}.x, {b}.x"),
         format!("mul {e}.y, {e}.y, {e}.y"),
@@ -656,6 +709,7 @@ pub fn gloss(asm: &str) -> Result<String, String> {
         // F0: the game's own (rock's term included) towards ice's, by the strength; 0 = the game's.
         format!("add {b}.yz, l(0.000000, {ice}, {ice}, 0.000000), -{game}.xxyx"),
         format!("mad {dest}, {a}.xxxx, {b}.yzyy, {game}.xyxx"),
+        "@occlusion".to_string(),
         // Debug views (y511 = 7: white where a glint's weight is above 0, y511 = 8: the sparkle's weight as
         // grey), painted into the ground colour.
         format!("ld_indexable(texture1d)(float,float,float,float) {e}.xyzw, l(511, 0, 0, 0), t120.xyzw"),
@@ -669,12 +723,21 @@ pub fn gloss(asm: &str) -> Result<String, String> {
     let at = block.iter().position(|l| l == "@crust").expect("the crust marker");
     let mut block = block.to_vec();
     block.splice(at..=at, crust_lines);
+    // The surface's three lines, where there is one: the roughness's factor, the anti-aliasing where it is lowered, the kept occlusion.
+    for (marker, line) in [
+        ("@roughness", surface.as_ref().map(|x| format!("mul {b}.x, {b}.x, {x}.y"))),
+        ("@lowered", surface.as_ref().map(|x| format!("or {f}.y, {f}.y, {x}.z"))),
+        ("@occlusion", surface.as_ref().filter(|_| own_occlusion).map(|x| format!("mul o2.w, {o}.x, {x}.x"))),
+    ] {
+        let at = block.iter().position(|l| l == marker).expect("the surface's marker");
+        block.splice(at..=at, line);
+    }
     let at = block.iter().position(|l| l == "@sparkle").expect("the sparkle marker");
     block.splice(at..=at, sparkle_lines(&a, &b, &d, &e, &f, &g, &h, &i, &normal));
     let refs: Vec<&str> = block.iter().map(String::as_str).collect();
     check_operands(&refs)?;
     lines.splice(encode_line..encode_line, block);
-    lines[temps_line] = format!("dcl_temps {}", n + 9);
+    lines[temps_line] = format!("dcl_temps {}", n + 10);
     Ok(lines.join("\n"))
 }
 

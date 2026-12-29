@@ -12,7 +12,7 @@
 use eframe::egui::{self, pos2, vec2, Align, Align2, Color32, Id, Rect, RichText, Sense, Shape, Stroke, Ui};
 use egui_extras::{Column, Size, StripBuilder, TableBuilder};
 
-use super::{mods_installed, CellType, GridRow, FocusArea, SettingsSection, SettingsView, GRAPHICS_TOPICS, MOD_TOPICS};
+use super::{mods_installed, CellType, GridRow, FocusArea, SettingsSection, SettingsView, CLOUDS_FOG, GAME_OPTIMIZATIONS, GRAPHICS_OVERRIDES, PICTURE_EFFECTS, SHADER_PAGES};
 use crate::event_shim::{KeyCode, KeyEvent};
 use crate::gui::theme::{self, accent, accent_dim, accent_hi, accent_mute, alpha, BG, CYAN, GREEN, GREY, RED, TEXT, TEXT_DIM};
 use crate::gui::widgets;
@@ -26,25 +26,19 @@ const LOGO_PNG: &[u8] = include_bytes!("../../../../../assets/graphics/logo/edca
 const SIDEBAR_W: f32 = 200.0;
 /// The room of the sidebar's three key hints, with a gap over them.
 const KEY_HINTS_H: f32 = 96.0;
-/// Where the Game Graphics page keeps which topic it shows at its top, for the sidebar's mark.
-const TOPIC_SHOWN: &str = "settings-graphics-topic";
 const LABEL_W: f32 = 240.0;
-/// The width (points) from which the Post Effects topic's groups flow into two columns, and the gap between them.
+/// The width (points) from which the Picture Effects page's groups flow into two columns, and the gap between them.
 const TWO_COLUMNS_MIN_W: f32 = 1250.0;
 const COLUMN_GAP: f32 = 28.0;
 
 /// What the rows of a page share while it is drawn.
 struct RowState {
-    /// A line a little under the view's top: the topic whose header lies above it is the one shown.
-    view_top: f32,
-    /// The furthest Game Graphics topic whose header has scrolled past `view_top`.
-    shown: usize,
     graphics: bool,
     locked: bool,
     moved: bool,
 }
 
-/// The groups of the Post Effects topic (each group header with its rows), for its two columns.
+/// The groups of the Picture Effects page (each group header with its rows), for its two columns.
 fn groups_of(grid: &[GridRow], rows: std::ops::Range<usize>) -> Vec<std::ops::Range<usize>> {
     let mut blocks = Vec::new();
     let mut start = rows.start;
@@ -116,13 +110,13 @@ const TINT_PRESETS: [(&str, &str); 7] = [
     ("ash", "#8a8580"),
 ];
 
-/// The help under a Game Graphics topic, after its last row (2026-11-19: they stood together at the
-/// page's end, far from what they explain).
+/// The help under a page of the game's graphics (a page of Shader Mods, Game Optimizations, Graphics Overrides),
+/// after its last row.
 fn topic_hint(ui: &mut Ui, topic: &str) {
     let text = match topic {
-        "Weather" => "Clouds are rare: they form only where a gas of the planet's air is cold enough to freeze, \
+        CLOUDS_FOG => "Clouds are rare: they form only where a gas of the planet's air is cold enough to freeze, \
              and most planets with an atmosphere are too warm for that. The ✓ lines under Planet Surface \
-             and Weather say what the planet you are at gets. Ground fog shows only on such planets, near the ground (below about \
+             and on this page say what the planet you are at gets. Ground fog shows only on such planets, near the ground (below about \
              10 km, none from 25 km up), at night and until the sun is about 20° up, filling the lowest \
              ground in view up to Fog Depth (on a high ridge you can be above it). At night it is as dark \
              as the night: switch on the ship's lights or the suit torch to see it.",
@@ -133,14 +127,16 @@ fn topic_hint(ui: &mut Ui, topic: &str) {
              Hologram Colour the target's, left of it. Ship Kit in Hologram adds your ship kit's parts (bumper, spoiler, wings, tail) to your own ship's hologram, which Elite shows without them. A gauge with the look Colour takes one colour, or two or three that fade into each other along the gauge (the power distributor green at the bottom, orange, red at the top: pick 3 Colours in the colour's picker, or type green > orange > red). A gauge or a hologram with a look of its own keeps it where Elite would change the colour, as \
              a warning say. Everything here but Ship Kit in Hologram is off until you switch it on, and with another HUD mod (EDHM) in the \
              game folder EDCAS leaves the HUD to it.",
-        "Graphics Overrides" => "Elite Dangerous reads GraphicsConfigurationOverride.xml when it starts: its values replace the \
+        GRAPHICS_OVERRIDES => "Elite Dangerous reads GraphicsConfigurationOverride.xml when it starts: its values replace the \
              game's own, beyond what the in-game menu offers. With Manage on, EDCAS writes the overrides you \
              switch on into every quality level, removes the ones you switch off, and leaves everything else in \
              the file alone. Your original file is kept next to it (.edcas-original); Restore puts it back. \
-             Restart the game after a change. Model Draw Distance is not in that file: the game keeps it in \
+             Restart the game after a change. Model Draw Distance is not in that file and has its own switch, which works without Manage: the game keeps it in \
              Custom.x.y.fxcfg beside it and writes that file itself, so EDCAS changes its one line only while \
              the game is closed, sets it again at its start and when this page opens if the game put its own \
              back, keeps the original as .edcas-original and puts its value back when you switch it off.",
+        GAME_OPTIMIZATIONS => "Both count from the game's next start. Faster Buffer Reads adds one line to dxvk.conf in the game folder \
+             and takes it out again when you switch it off; your own lines stay.",
         _ => return,
     };
     ui.add_space(6.0);
@@ -178,7 +174,9 @@ impl SettingsView {
                         SettingsSection::Update => "downloads · changes to the game folder",
                         SettingsSection::Icons => "symbol · colour · shown",
                         SettingsSection::Stars | SettingsSection::Planets => "colour · shown",
-                        SettingsSection::GameGraphics => "opt in · pick your value",
+                        SettingsSection::ShaderMods => SHADER_PAGES[self.page],
+                        SettingsSection::GameOptimizations => "opt in · more frames",
+                        SettingsSection::GraphicsOverrides => "opt in · pick your value",
                         _ => "changes save at once",
                     };
                     widgets::hud_panel(ui, self.section.title(), caption, |ui| self.content_ui(ui, settings, &mut ev));
@@ -187,8 +185,8 @@ impl SettingsView {
         ev
     }
 
-    /// The section list over the key hints. It scrolls where the window is too low for all of it (Game Graphics
-    /// unfolds its topics there), following the keyboard.
+    /// The section list over the key hints. It scrolls where the window is too low for all of it (Shader Mods
+    /// unfolds its pages there), following the keyboard.
     fn sidebar_ui(&mut self, ui: &mut Ui, settings: &mut Settings, ev: &mut ViewEvent) {
         ui.add_space(2.0);
         let focus_id = Id::unique("settings-sidebar-focus");
@@ -233,32 +231,35 @@ impl SettingsView {
                 if i != self.sidebar_focus {
                     self.sidebar_focus = i;
                     self.section = section;
+                    self.page = 0;
                     self.reset_content_position(settings);
                 }
             }
-            if section == SettingsSection::GameGraphics && self.section == SettingsSection::GameGraphics {
-                self.topics_ui(ui);
+            if section == SettingsSection::ShaderMods && self.section == SettingsSection::ShaderMods {
+                self.pages_ui(ui, settings, ev);
             }
         }
     }
 
-    /// The Game Graphics page's topics under its sidebar entry: a click scrolls the page to the
-    /// topic's header; the topic the page shows at its top is marked (as the page found it last frame).
-    fn topics_ui(&mut self, ui: &mut Ui) {
-        let shown = ui.ctx().data(|d| d.get_temp::<usize>(Id::unique(TOPIC_SHOWN)));
-        for (t, topic) in GRAPHICS_TOPICS.iter().enumerate() {
-            let here = shown == Some(t);
+    /// The Shader Mods section's pages under its sidebar entry: a click shows the page, as the arrow keys do there.
+    fn pages_ui(&mut self, ui: &mut Ui, settings: &mut Settings, ev: &mut ViewEvent) {
+        for (p, page) in SHADER_PAGES.iter().enumerate() {
+            let here = self.page == p;
             let resp = widgets::selectable_row(ui, false, 24.0, |ui| {
                 ui.add_space(16.0);
                 let col = if here { accent_hi() } else { TEXT_DIM };
                 let font = if here { theme::body_semi(14.5) } else { theme::body(14.5) };
-                ui.add(egui::Label::new(RichText::new(*topic).font(font).color(col)).selectable(false));
+                ui.add(egui::Label::new(RichText::new(*page).font(font).color(col)).selectable(false));
             });
             if here {
                 ui.painter().rect_filled(Rect::from_min_size(resp.rect.min + vec2(6.0, 4.0), vec2(2.0, resp.rect.height() - 8.0)), 0.0, accent());
             }
-            if resp.clicked() {
-                self.jump_to = Some(topic);
+            if resp.clicked() && !here {
+                keep(ev, self.finish_open_edit(settings));
+                self.feedback = None;
+                self.focus = FocusArea::Sidebar;
+                self.page = p;
+                self.reset_content_position(settings);
             }
         }
     }
@@ -326,9 +327,9 @@ impl SettingsView {
     /// Whether the keyboard cursor moved since the last frame (to scroll it into view).
     fn cursor_moved(&self, ui: &Ui) -> bool {
         let id = Id::unique("settings-cursor");
-        let now = (self.sidebar_focus, self.row, matches!(self.focus, FocusArea::Content));
+        let now = (self.sidebar_focus, self.page, self.row, matches!(self.focus, FocusArea::Content));
         let before = ui.ctx().data_mut(|d| {
-            let before = d.get_temp::<(usize, usize, bool)>(id);
+            let before = d.get_temp::<(usize, usize, usize, bool)>(id);
             d.insert_temp(id, now);
             before
         });
@@ -340,11 +341,11 @@ impl SettingsView {
     fn fields_ui(&mut self, ui: &mut Ui, settings: &mut Settings, ev: &mut ViewEvent) {
         let grid = self.build_grid(settings);
         let moved = self.cursor_moved(ui);
-        let graphics = self.section == SettingsSection::GameGraphics;
+        let graphics = self.section.is_graphics();
         // Without the shader mods in the game folder, what they would do is greyed out and locked.
-        let locked = (graphics || self.section == SettingsSection::Cuppy) && !mods_installed(settings);
+        let locked = matches!(self.section, SettingsSection::ShaderMods | SettingsSection::Cuppy) && !mods_installed(settings);
         egui::ScrollArea::vertical()
-            .id_salt(("settings-fields", self.sidebar_focus))
+            .id_salt(("settings-fields", self.sidebar_focus, self.page))
             .auto_shrink([false, false])
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
             .show(ui, |ui| {
@@ -359,13 +360,8 @@ impl SettingsView {
                     widgets::hint(ui, "Switches, choices, sliders, swatches and picked colours save at once. Text fields save on Enter or when you click elsewhere; Esc cancels.");
                 }
                 ui.add_space(6.0);
-                let mut state = RowState { view_top: ui.clip_rect().top() + 40.0, shown: 0, graphics, locked, moved };
+                let mut state = RowState { graphics, locked, moved };
                 self.section_ui(ui, &grid, 0..grid.len(), &mut state, settings, ev);
-                if graphics {
-                    ui.ctx().data_mut(|d| d.insert_temp(Id::unique(TOPIC_SHOWN), state.shown));
-                    // Room under the last topic, so that a jump to it can bring its header to the top.
-                    ui.add_space(ui.clip_rect().height() * 0.6);
-                }
                 if self.section == SettingsSection::Appearance {
                     self.accent_extras(ui, settings, ev);
                 }
@@ -383,16 +379,21 @@ impl SettingsView {
     }
 
     /// One section of the page: its header (if it has one), its rows, and its topic's note after them.
-    /// The page's rows in one column, but for the Post Effects topic's groups, which flow into two columns on a
+    /// The page's rows in one column, but for the Picture Effects page's groups, which flow into two columns on a
     /// wide window (the owner, 2026-11-26: the whole page in two columns was confusing; only the post effects'
     /// long list gains from it). The keyboard still walks the rows in order: the first column down, then the second.
     fn section_ui(&mut self, ui: &mut Ui, grid: &[GridRow], rows: std::ops::Range<usize>, state: &mut RowState, settings: &mut Settings, ev: &mut ViewEvent) {
-        let mut topic: Option<&str> = None;
+        // The two sections without pages have their note by their name; a Shader Mods page by its header.
+        let mut topic: Option<&str> = match self.section {
+            SettingsSection::GameOptimizations => Some(GAME_OPTIMIZATIONS),
+            SettingsSection::GraphicsOverrides => Some(GRAPHICS_OVERRIDES),
+            _ => None,
+        };
         let mut idx = rows.start;
         while idx < rows.end {
-            if state.graphics && topic == Some(crate::views::settings::POST_EFFECTS) && ui.available_width() >= TWO_COLUMNS_MIN_W {
-                // the topic's rows up to the next topic
-                let end = (idx..rows.end).find(|&i| matches!(grid[i].cells.first(), Some(CellType::Header(t)) if GRAPHICS_TOPICS.contains(&&**t))).unwrap_or(rows.end);
+            if topic == Some(PICTURE_EFFECTS) && ui.available_width() >= TWO_COLUMNS_MIN_W {
+                // the page's rows after its header
+                let end = rows.end;
                 let blocks = groups_of(grid, idx..end);
                 if blocks.len() > 1 {
                     let (left, right) = blocks.split_at(column_split(&blocks));
@@ -424,15 +425,15 @@ impl SettingsView {
         }
     }
 
-    /// One row of the page; `topic` is the Game Graphics topic it stands under (set at a topic's header, whose
-    /// note is drawn when the next topic starts).
+    /// One row of the page; `topic` is the Shader Mods page it stands on (set at the page's header), whose note
+    /// is drawn after the last row.
     #[allow(clippy::too_many_arguments)]
     fn row_ui(&mut self, ui: &mut Ui, grid: &[GridRow], idx: usize, state: &mut RowState, topic: &mut Option<&'static str>, settings: &mut Settings, ev: &mut ViewEvent) {
         {
             let row = &grid[idx];
             match row.cells.first() {
-                Some(CellType::Header(title)) if state.graphics && !GRAPHICS_TOPICS.contains(title) => {
-                    // A group under its topic (the override file's groups, the post effects' kinds).
+                Some(CellType::Header(title)) if state.graphics && !SHADER_PAGES.contains(title) => {
+                    // A group on its page (the override file's groups, the post effects' kinds).
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
                         ui.add_space(10.0);
@@ -440,25 +441,14 @@ impl SettingsView {
                     });
                 }
                 Some(CellType::Header(title)) => {
-                    if let Some(done) = topic.take() {
-                        topic_hint(ui, done);
-                    }
                     ui.add_space(8.0);
-                    let at = ui.next_widget_position();
                     widgets::section(ui, title, None);
-                    if let Some(t) = GRAPHICS_TOPICS.iter().position(|t| t == title).filter(|_| state.graphics) {
-                        *topic = Some(GRAPHICS_TOPICS[t]);
-                        if at.y <= state.view_top {
-                            state.shown = state.shown.max(t);
-                        }
-                        if self.jump_to == Some(GRAPHICS_TOPICS[t]) {
-                            self.jump_to = None;
-                            ui.scroll_to_rect(Rect::from_min_size(at, vec2(1.0, 24.0)), Some(Align::TOP));
-                        }
-                        if state.locked && MOD_TOPICS.contains(&GRAPHICS_TOPICS[t]) {
+                    if let Some(page) = SHADER_PAGES.iter().find(|p| *p == title).filter(|_| state.graphics) {
+                        *topic = Some(page);
+                        if state.locked && self.page != 0 {
                             ui.horizontal(|ui| {
                                 ui.add_space(10.0);
-                                ui.label(RichText::new("Install the shader mods (Shader Mods, above) to change these.").font(theme::body(14.5)).color(TEXT_DIM));
+                                ui.label(RichText::new("Install the shader mods (Shader Mods, Installation) to change these.").font(theme::body(14.5)).color(TEXT_DIM));
                             });
                         }
                     }
@@ -472,7 +462,7 @@ impl SettingsView {
                 }
                 Some(CellType::Label(label)) => {
                     let values = row.cells[1..].to_vec();
-                    if state.locked && self.needs_mods(label, *topic) {
+                    if state.locked && self.needs_mods(label) {
                         ui.add_enabled_ui(false, |ui| {
                             ui.multiply_opacity(0.45);
                             self.field_row(ui, idx, label, values, state.moved, settings, ev);
@@ -490,7 +480,7 @@ impl SettingsView {
     /// last edit of this row failed.
     #[allow(clippy::too_many_arguments)]
     fn field_row(&mut self, ui: &mut Ui, idx: usize, label: &str, values: Vec<CellType>, moved: bool, settings: &mut Settings, ev: &mut ViewEvent) {
-        let graphics_option = if self.section == SettingsSection::GameGraphics { crate::game_graphics::option_by_label(label) } else { None };
+        let graphics_option = if self.section.is_graphics() { crate::game_graphics::option_by_label(label) } else { None };
         let cursor = self.cursor_on(idx);
         let bg = ui.painter().add(Shape::Noop);
         let mut notes_below = false;
@@ -821,6 +811,22 @@ impl SettingsView {
                     let v = settings.game_graphics.planet_dust_strength;
                     self.ranged_slider(ui, idx, v, 0..=MAX_LOOK_PERCENT, " %", "How thick the wind-blown dust is, 100 % as the planet's air works out (none on airless planets) — drag, or click the number to type", settings, ev);
                 }
+                "  Dust Height (%)" => {
+                    let v = settings.game_graphics.planet_dust_height;
+                    self.ranged_slider(ui, idx, v, 0..=MAX_LOOK_PERCENT, " %", "How high the lifted dust stands in the air, 100 % as the weather sets it (about 3 m in calm weather, 8 m in windy, 40 m inside a storm) — drag, or click the number to type", settings, ev);
+                }
+                "  Dust Between Gusts (%)" => {
+                    let v = settings.game_graphics.planet_dust_steady;
+                    self.ranged_slider(ui, idx, v, 0..=MAX_LOOK_PERCENT, " %", "How much dust hangs in the air between the gusts, 100 % as the weather sets it (little in calm weather, much inside a storm; 0 leaves the gusts' puffs alone) — drag, or click the number to type", settings, ev);
+                }
+                "  Sand Grains (%)" => {
+                    let v = settings.game_graphics.planet_dust_grains;
+                    self.ranged_slider(ui, idx, v, 0..=MAX_LOOK_PERCENT, " %", "How many sand grains fly past you in the wind, on foot and past the canopy of a ship that is low and slow, 100 % as tuned (0 is none) — drag, or click the number to type", settings, ev);
+                }
+                "  Aurora Strength (%)" => {
+                    let v = settings.game_graphics.planet_aurora_strength;
+                    self.ranged_slider(ui, idx, v, 0..=MAX_LOOK_PERCENT, " %", "How bright the aurora is, 100 % as it works out for the planet (only planets with air, a magnetic field and a star's wind have one) — drag, or click the number to type", settings, ev);
+                }
                 "  Dust Reach (km)" => {
                     let v = settings.game_graphics.planet_dust_reach_km;
                     self.ranged_slider(ui, idx, v, DUST_REACH_RANGE, " km", "How far away the dust drifting over the land is drawn, in kilometres (the dust close by always reaches 400 m) — drag, or click the number to type", settings, ev);
@@ -837,7 +843,7 @@ impl SettingsView {
                     let v = settings.game_graphics.planet_canopy_frost_strength;
                     self.ranged_slider(ui, idx, v, 0..=MAX_LOOK_PERCENT, " %", "How strong the frost on the cockpit glass is in cloud and fog, 100 % the usual (0 is practically none) — drag, or click the number to type", settings, ev);
                 }
-                _ if self.section == SettingsSection::GameGraphics && crate::post_effects::EFFECTS.iter().any(|e| e.strength_label == Some(label)) => {
+                _ if self.section.is_graphics() && crate::post_effects::EFFECTS.iter().any(|e| e.strength_label == Some(label)) => {
                     if let Some(e) = crate::post_effects::EFFECTS.iter().find(|e| e.strength_label == Some(label)) {
                         let v = settings.game_graphics.post.list().iter().find(|(n, _)| *n == e.name).map_or(100, |(_, x)| x.strength);
                         self.ranged_slider(ui, idx, v.min(e.max), 0..=e.max, " %", &format!("{}. 100 % is the effect's usual strength — drag, or click the number to type", e.about), settings, ev);
@@ -866,13 +872,13 @@ impl SettingsView {
                     let stored = crate::theme::parse_rgb(&value).unwrap_or_else(crate::theme::accent_rgb);
                     self.colour_cell(ui, idx, col, &value, stored, 180.0, "name, #rrggbb or r,g,b", true, "", settings, ev);
                 }
-                _ if self.section == SettingsSection::GameGraphics && crate::game_graphics::option_by_label(label).is_some_and(|o| !o.choices.is_empty()) => {
+                _ if self.section.is_graphics() && crate::game_graphics::option_by_label(label).is_some_and(|o| !o.choices.is_empty()) => {
                     if let Some(o) = crate::game_graphics::option_by_label(label) {
                         self.choice_cell(ui, idx, col, o, &value, settings, ev);
                     }
                 }
                 _ => {
-                    let option = crate::game_graphics::option_by_label(label).filter(|_| self.section == SettingsSection::GameGraphics);
+                    let option = crate::game_graphics::option_by_label(label).filter(|_| self.section.is_graphics());
                     let width = match (self.section, option) {
                         (_, Some(_)) => 150.0,
                         (SettingsSection::Appearance, _) => 220.0,
@@ -899,7 +905,7 @@ impl SettingsView {
                     ui.add(egui::Label::new(RichText::new(about).color(TEXT_DIM).font(theme::body(14.5))).wrap());
                     return;
                 }
-                let about = if self.section == SettingsSection::GameGraphics { crate::post_effects::about(label) } else { None };
+                let about = if self.section.is_graphics() { crate::post_effects::about(label) } else { None };
                 let details = about.and_then(|_| crate::post_effects::details(label));
                 let tip = details.map_or_else(|| "Click to toggle (space)".to_string(), |a| format!("{a} — click to toggle (space)"));
                 if switch(ui, on, cursor).on_hover_text(tip).clicked() {
@@ -924,7 +930,7 @@ impl SettingsView {
                     "[ Copy Path ]" => "Copies the location of the diagnostics zip just saved, to paste into your bug report (space)",
                     "[ Forget ]" => "Deletes what Cuppy remembers of your time together; asks once more. It then counts from 0 (space)",
                     "[ Really Forget? ]" => "Deletes it for good (space)",
-                    super::OPEN_MODS => "Goes to Game Graphics, Shader Mods, where they are installed and updated (space)",
+                    super::OPEN_MODS => "Goes to Shader Mods, Installation, where they are installed and updated (space)",
                     "[ Copy ]" => "Copies the Steam launch option to the clipboard (space)",
                     _ => "Opens the newest journal file in your default app (space)",
                 };
@@ -990,7 +996,7 @@ impl SettingsView {
     /// the keyboard cursor); then it edits `edit_buffer` in the view's edit mode.
     #[allow(clippy::too_many_arguments)]
     fn text_cell(&mut self, ui: &mut Ui, row: usize, col: usize, value: &str, width: f32, hint: &str, settings: &mut Settings, ev: &mut ViewEvent) {
-        let id = Id::unique(("settings-cell", self.sidebar_focus, row, col));
+        let id = Id::unique(("settings-cell", self.sidebar_focus, self.page, row, col));
         let editing_here = self.editing && self.cursor_on(row) && self.col == col;
         let invalid = editing_here && self.feedback.is_some();
         if editing_here {
@@ -1028,7 +1034,7 @@ impl SettingsView {
     /// it is dragged and saved when the pointer lets go; `stored` is the colour `value` means.
     #[allow(clippy::too_many_arguments)]
     fn colour_cell(&mut self, ui: &mut Ui, row: usize, col: usize, value: &str, stored: colour_picker::Rgb, width: f32, hint: &str, brightness: bool, note: &str, settings: &mut Settings, ev: &mut ViewEvent) {
-        let id = Id::unique(("settings-colour", self.sidebar_focus, row, col));
+        let id = Id::unique(("settings-colour", self.sidebar_focus, self.page, row, col));
         let (resp, picked) = colour_picker::button(ui, id, stored, brightness, note);
         if resp.clicked() {
             keep(ev, self.finish_open_edit(settings));
@@ -1046,7 +1052,7 @@ impl SettingsView {
     /// is one colour, or `first > second`.
     #[allow(clippy::too_many_arguments)]
     fn fade_cell(&mut self, ui: &mut Ui, row: usize, col: usize, value: &str, stored: colour_picker::Rgb, fade: Fade, width: f32, hint: &str, note: &str, settings: &mut Settings, ev: &mut ViewEvent) {
-        let id = Id::unique(("settings-colour", self.sidebar_focus, row, col));
+        let id = Id::unique(("settings-colour", self.sidebar_focus, self.page, row, col));
         let (resp, picked) = if fade.three { colour_picker::fade3_button(ui, id, stored, fade.mid, fade.to, note) } else { colour_picker::fade_button(ui, id, stored, fade.to, note) };
         if resp.clicked() {
             keep(ev, self.finish_open_edit(settings));
@@ -1455,7 +1461,7 @@ fn update_ui(ui: &mut Ui, settings: &mut Settings, ev: &mut ViewEvent) {
             "Update the shader mods in the game folder automatically",
             "When an older EDCAS installed the shader mods, this one brings them to its own version by itself, at its start \
              and when the game closes. Off: the game folder keeps the installed version until you press Update in \
-             Settings > Game Graphics.",
+             Settings > Shader Mods.",
         );
         if changed {
             *ev = ViewEvent::SettingsChanged;

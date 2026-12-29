@@ -76,7 +76,7 @@ Settings > Update also holds two switches, both on unless changed (client 0.43.3
 - **Update the shader mods in the game folder automatically**: when an older client
   installed the shader mods, this one brings them to its own version at its start and
   when the game closes. Off: the game folder keeps the installed version until "Update"
-  in Settings > Game Graphics is pressed.
+  in Settings > Shader Mods is pressed.
 
 ## Install
 
